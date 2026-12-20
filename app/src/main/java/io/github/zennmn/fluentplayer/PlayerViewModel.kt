@@ -76,6 +76,7 @@ import io.github.zennmn.fluentplayer.core.AudioMetadata
 import io.github.zennmn.fluentplayer.core.AudioTagReader
 import io.github.zennmn.fluentplayer.core.CachedOnlineLyric
 import io.github.zennmn.fluentplayer.core.CjkSemanticLayout
+import io.github.zennmn.fluentplayer.core.CrashLogStore
 import io.github.zennmn.fluentplayer.core.LyricDocumentLoader
 import io.github.zennmn.fluentplayer.core.LyricFileDecoder
 import io.github.zennmn.fluentplayer.core.LyricMatchTarget
@@ -412,6 +413,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 return
             }
             _uiState.update { it.copy(isPlaying = false) }
+            CrashLogStore.recordError("ExoPlayer", "onPlayerError: ${error.errorCodeName} track=${current?.displayTitle.orEmpty()}", error)
             lyricsView?.syncPlayback(player.currentPosition.coerceAtLeast(0L), false)
             showToast("播放失败：${error.errorCodeName}")
         }

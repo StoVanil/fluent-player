@@ -3,6 +3,7 @@ package io.github.zennmn.fluentplayer
 import android.Manifest
 import android.app.Activity
 import android.content.ComponentName
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
@@ -79,9 +80,10 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import dev.chrisbanes.haze.HazeState
-import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
+import eightbitlab.com.blurview.BlurTarget
 import io.github.zennmn.fluentplayer.core.AudioMetadata
+import io.github.zennmn.fluentplayer.core.CrashLogStore
 import io.github.zennmn.fluentplayer.core.PlayerActionButton
 import io.github.zennmn.fluentplayer.core.RepeatMode
 import io.github.zennmn.fluentplayer.core.ncm.NcmSong
@@ -97,6 +99,7 @@ import io.github.zennmn.fluentplayer.ui.components.FluentSongWikiSheet
 import io.github.zennmn.fluentplayer.ui.components.FluentUpdateDialog
 import io.github.zennmn.fluentplayer.ui.components.FluentAccentButton
 import io.github.zennmn.fluentplayer.ui.components.FluentAcrylicSurface
+import io.github.zennmn.fluentplayer.ui.components.FluentBlurSourceBox
 import io.github.zennmn.fluentplayer.ui.components.LocalBlurPipeline
 import io.github.zennmn.fluentplayer.ui.components.LocalMotionCurvePreset
 import io.github.zennmn.fluentplayer.ui.components.PlayerControlsStyle
@@ -134,6 +137,15 @@ import io.github.zennmn.fluentplayer.ui.theme.resolveFluentWindowInfo
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (CrashLogStore.hasPendingCrash(this)) {
+            startActivity(
+                Intent(this, CrashSafeModeActivity::class.java).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+                },
+            )
+            finish()
+            return
+        }
         enableEdgeToEdge()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             window.isNavigationBarContrastEnforced = false
@@ -304,6 +316,7 @@ private fun FluentPlayerApp(viewModel: PlayerViewModel = viewModel()) {
                     val isTabletLayout = windowInfo.useDesktopTransportBar
                     val isPhoneLandscape = windowInfo.layoutClass == FluentLayoutClass.PHONE_LANDSCAPE
                     val mainHazeState = rememberHazeState()
+                    var mainBlurTarget by remember { mutableStateOf<BlurTarget?>(null) }
                     val paneExpanded = if (isTabletLayout) {
                         paneExpandedPref ?: windowInfo.expandSideNavByDefault
                     } else {
@@ -329,11 +342,12 @@ private fun FluentPlayerApp(viewModel: PlayerViewModel = viewModel()) {
                                         nowPlayingTitle = currentTrack?.let { "正在播放" },
                                         onOpenNowPlaying = currentTrack?.let { { isPlayerExpanded = true } },
                                     )
-                                    Box(
+                                    FluentBlurSourceBox(
+                                        hazeState = mainHazeState,
+                                        onBlurTargetChanged = { mainBlurTarget = it },
                                         modifier = Modifier
                                             .weight(1f)
-                                            .fillMaxSize()
-                                            .hazeSource(mainHazeState),
+                                            .fillMaxSize(),
                                     ) {
                                         MainTabContent(
                                             selectedTab = selectedTab,
@@ -379,6 +393,7 @@ private fun FluentPlayerApp(viewModel: PlayerViewModel = viewModel()) {
                                         state = state,
                                         viewModel = viewModel,
                                         hazeState = mainHazeState,
+                                        blurTarget = mainBlurTarget,
                                         onExpand = { isPlayerExpanded = true },
                                         onOpenQueue = { showQueueSheet = true },
                                         onOpenOnlineLyrics = { showOnlineLyricsSheet = true },
@@ -409,11 +424,12 @@ private fun FluentPlayerApp(viewModel: PlayerViewModel = viewModel()) {
                                         .weight(1f)
                                         .fillMaxSize(),
                                 ) {
-                                    Box(
+                                    FluentBlurSourceBox(
+                                        hazeState = mainHazeState,
+                                        onBlurTargetChanged = { mainBlurTarget = it },
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .weight(1f)
-                                            .hazeSource(mainHazeState),
+                                            .weight(1f),
                                     ) {
                                         MainTabContent(
                                             selectedTab = selectedTab,
@@ -457,6 +473,7 @@ private fun FluentPlayerApp(viewModel: PlayerViewModel = viewModel()) {
                                         FluentCompactLandscapeBar(
                                             state = state,
                                             hazeState = mainHazeState,
+                                            blurTarget = mainBlurTarget,
                                             onExpand = { isPlayerExpanded = true },
                                             onTogglePlayPause = { viewModel.togglePlayPause() },
                                             onSkipNext = { viewModel.skipNext() },
@@ -474,46 +491,50 @@ private fun FluentPlayerApp(viewModel: PlayerViewModel = viewModel()) {
                                 val contentBottomPad = PaddingValues(
                                     bottom = if (currentTrack != null) 142.dp else 64.dp,
                                 )
-                                MainTabContent(
-                                    selectedTab = selectedTab,
-                                    ncmSubTab = ncmSubTab,
-                                    onChangeNcmSubTab = { ncmSubTab = it },
-                                    settingsCategory = settingsCategory,
-                                    onSelectSettingsCategory = setSettingsCategory,
-                                    state = state,
-                                    viewModel = viewModel,
-                                    bottomInsetPadding = contentBottomPad,
-                                    onImportAudio = { openAudioLauncher.launch(arrayOf("audio/*")) },
-                                    onSelectTrack = { id ->
-                                        viewModel.selectLocalTrack(id, autoPlay = true)
-                                        isPlayerExpanded = true
-                                    },
-                                    onOpenTrackTags = { id ->
-                                        tagsTrackId = id
-                                        showTagsSheet = true
-                                    },
-                                    onOpenCustomizeButtons = { showCustomizeButtonsSheet = true },
-                                    onOpenNcmLogin = {
-                                        ncmLoginForVipSlot = false
-                                        showNcmLoginSheet = true
-                                    },
-                                    onOpenVipLogin = {
-                                        ncmLoginForVipSlot = true
-                                        showNcmLoginSheet = true
-                                    },
-                                    onExpandPlayer = { isPlayerExpanded = true },
-                                    onOpenAbout = { showAboutDialog = true },
-                                    onOpenStats = {
-                                        viewModel.refreshListeningStats(fetchNetease = true)
-                                        showListeningStatsSheet = true
-                                    },
-                                    onOpenDownloads = { showDownloadManageSheet = true },
-                                    onOpenSleepTimer = { showSleepTimerSheet = true },
-                                    onRequestDownload = { song -> downloadTargetSong = song },
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .hazeSource(mainHazeState),
-                                )
+                                FluentBlurSourceBox(
+                                    hazeState = mainHazeState,
+                                    onBlurTargetChanged = { mainBlurTarget = it },
+                                    modifier = Modifier.fillMaxSize(),
+                                ) {
+                                    MainTabContent(
+                                        selectedTab = selectedTab,
+                                        ncmSubTab = ncmSubTab,
+                                        onChangeNcmSubTab = { ncmSubTab = it },
+                                        settingsCategory = settingsCategory,
+                                        onSelectSettingsCategory = setSettingsCategory,
+                                        state = state,
+                                        viewModel = viewModel,
+                                        bottomInsetPadding = contentBottomPad,
+                                        onImportAudio = { openAudioLauncher.launch(arrayOf("audio/*")) },
+                                        onSelectTrack = { id ->
+                                            viewModel.selectLocalTrack(id, autoPlay = true)
+                                            isPlayerExpanded = true
+                                        },
+                                        onOpenTrackTags = { id ->
+                                            tagsTrackId = id
+                                            showTagsSheet = true
+                                        },
+                                        onOpenCustomizeButtons = { showCustomizeButtonsSheet = true },
+                                        onOpenNcmLogin = {
+                                            ncmLoginForVipSlot = false
+                                            showNcmLoginSheet = true
+                                        },
+                                        onOpenVipLogin = {
+                                            ncmLoginForVipSlot = true
+                                            showNcmLoginSheet = true
+                                        },
+                                        onExpandPlayer = { isPlayerExpanded = true },
+                                        onOpenAbout = { showAboutDialog = true },
+                                        onOpenStats = {
+                                            viewModel.refreshListeningStats(fetchNetease = true)
+                                            showListeningStatsSheet = true
+                                        },
+                                        onOpenDownloads = { showDownloadManageSheet = true },
+                                        onOpenSleepTimer = { showSleepTimerSheet = true },
+                                        onRequestDownload = { song -> downloadTargetSong = song },
+                                        modifier = Modifier.fillMaxSize(),
+                                    )
+                                }
                                 Column(
                                     modifier = Modifier
                                         .align(Alignment.BottomCenter)
@@ -523,6 +544,7 @@ private fun FluentPlayerApp(viewModel: PlayerViewModel = viewModel()) {
                                         FluentMiniPlayerBar(
                                             state = state,
                                             hazeState = mainHazeState,
+                                            blurTarget = mainBlurTarget,
                                             onExpand = { isPlayerExpanded = true },
                                             onTogglePlayPause = { viewModel.togglePlayPause() },
                                             onSkipNext = { viewModel.skipNext() },
@@ -538,6 +560,7 @@ private fun FluentPlayerApp(viewModel: PlayerViewModel = viewModel()) {
                                         onSelect = { selectedTab = it },
                                         acrylicEnabled = state.acrylicEnabled,
                                         hazeState = mainHazeState,
+                                        blurTarget = mainBlurTarget,
                                     )
                                 }
                             }
@@ -987,6 +1010,7 @@ private fun FluentDesktopTransportBar(
     state: PlayerUiState,
     viewModel: PlayerViewModel,
     hazeState: HazeState?,
+    blurTarget: BlurTarget? = null,
     onExpand: () -> Unit,
     onOpenQueue: () -> Unit,
     onOpenOnlineLyrics: () -> Unit,
@@ -999,6 +1023,7 @@ private fun FluentDesktopTransportBar(
     FluentAcrylicSurface(
         acrylicEnabled = state.acrylicEnabled,
         hazeState = hazeState,
+        blurTarget = blurTarget,
         blurRadius = 26.dp,
         showTopHighlight = true,
         showBottomDivider = false,
@@ -1230,6 +1255,7 @@ private fun FluentDesktopTransportBar(
 private fun FluentCompactLandscapeBar(
     state: PlayerUiState,
     hazeState: HazeState?,
+    blurTarget: BlurTarget? = null,
     onExpand: () -> Unit,
     onTogglePlayPause: () -> Unit,
     onSkipNext: () -> Unit,
@@ -1246,6 +1272,7 @@ private fun FluentCompactLandscapeBar(
     FluentAcrylicSurface(
         acrylicEnabled = state.acrylicEnabled,
         hazeState = hazeState,
+        blurTarget = blurTarget,
         blurRadius = 24.dp,
         showTopHighlight = true,
         ambientColor = state.artworkSeedColor ?: colors.accent,
@@ -1388,6 +1415,7 @@ private fun FluentCompactLandscapeBar(
 private fun FluentMiniPlayerBar(
     state: PlayerUiState,
     hazeState: HazeState?,
+    blurTarget: BlurTarget? = null,
     onExpand: () -> Unit,
     onTogglePlayPause: () -> Unit,
     onSkipNext: () -> Unit,
@@ -1418,6 +1446,7 @@ private fun FluentMiniPlayerBar(
     FluentAcrylicSurface(
         acrylicEnabled = state.acrylicEnabled,
         hazeState = hazeState,
+        blurTarget = blurTarget,
         blurRadius = 28.dp,
         shape = shape,
         borderColor = colors.cardStroke,

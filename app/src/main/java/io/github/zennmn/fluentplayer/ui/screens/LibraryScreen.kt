@@ -50,8 +50,8 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
+import io.github.zennmn.fluentplayer.ui.components.conditionalHazeSource
 import io.github.zennmn.fluentplayer.core.TrackItem
 import io.github.zennmn.fluentplayer.formatTime
 import io.github.zennmn.fluentplayer.ui.components.CardRevealOrigin
@@ -201,7 +201,7 @@ fun LibraryScreen(
                         state = gridState,
                         modifier = Modifier
                             .fillMaxSize()
-                            .hazeSource(listHazeState),
+                            .conditionalHazeSource(listHazeState),
                         contentPadding = PaddingValues(
                             start = hPad,
                             end = hPad,
@@ -255,7 +255,7 @@ fun LibraryScreen(
                         state = listState,
                         modifier = Modifier
                             .fillMaxSize()
-                            .hazeSource(listHazeState),
+                            .conditionalHazeSource(listHazeState),
                         contentPadding = PaddingValues(
                             start = hPad,
                             end = hPad,

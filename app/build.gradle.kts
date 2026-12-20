@@ -12,8 +12,8 @@ android {
         applicationId = "io.github.zennmn.fluentplayer"
         minSdk = 26
         targetSdk = 35
-        versionCode = 15
-        versionName = "1.10.0"
+        versionCode = 16
+        versionName = "1.10.1"
         buildConfigField("String", "GITHUB_REPO", "\"StoVanil/fluent-player\"")
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64")
@@ -76,7 +76,7 @@ dependencies {
     implementation("androidx.media3:media3-exoplayer:1.5.1")
     implementation("androidx.media3:media3-session:1.5.1")
     implementation("dev.chrisbanes.haze:haze-android:1.7.2")
-    implementation("com.github.Dimezis:BlurView:version-2.0.6")
+    implementation("com.github.Dimezis:BlurView:version-4.0.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.1")
 
     testImplementation("junit:junit:4.13.2")

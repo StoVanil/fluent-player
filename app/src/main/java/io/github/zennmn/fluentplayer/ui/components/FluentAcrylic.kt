@@ -1,24 +1,24 @@
 package io.github.zennmn.fluentplayer.ui.components
 
-import android.app.Activity
-import android.content.ContextWrapper
+import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapShader
+import android.graphics.Canvas
 import android.graphics.Shader
-import android.os.Build
+import android.view.View
 import android.view.ViewGroup
-import androidx.compose.foundation.Canvas
+import android.widget.FrameLayout
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.remember
-import androidx.compose.ui.Alignment
+import androidx.compose.runtime.rememberCompositionContext
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
@@ -30,6 +30,8 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -38,10 +40,12 @@ import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.HazeStyle
 import dev.chrisbanes.haze.HazeTint
 import dev.chrisbanes.haze.hazeEffect
+import dev.chrisbanes.haze.hazeSource
+import eightbitlab.com.blurview.BlurTarget
 import eightbitlab.com.blurview.BlurView
-import eightbitlab.com.blurview.RenderEffectBlur
-import eightbitlab.com.blurview.RenderScriptBlur
+import io.github.zennmn.fluentplayer.core.CrashLogStore
 import io.github.zennmn.fluentplayer.ui.theme.FluentTheme
+import java.lang.ref.WeakReference
 import kotlin.random.Random
 
 enum class BlurPipeline(
@@ -50,7 +54,7 @@ enum class BlurPipeline(
     val desc: String,
 ) {
     RENDER_EFFECT("render_effect", "RenderEffect", "官方硬件模糊管线（Haze / API 31+）"),
-    BLUR_VIEW("blur_view", "BlurView", "Dimezis BlurView 兼容实时高斯模糊"),
+    BLUR_VIEW("blur_view", "BlurView", "Dimezis BlurView 4 硬件 RenderNode 模糊"),
     OFF("off", "关闭", "关闭背景模糊以降低功耗");
 
     companion object {
@@ -61,24 +65,148 @@ enum class BlurPipeline(
 
 val LocalBlurPipeline = compositionLocalOf { BlurPipeline.RENDER_EFFECT }
 
-private fun android.content.Context.findActivity(): Activity? {
-    var ctx = this
-    while (ctx is ContextWrapper) {
-        if (ctx is Activity) return ctx
-        ctx = ctx.baseContext
+/** Ambient Haze state shared with nested surfaces when RenderEffect/Haze pipeline is active. */
+val LocalFluentHazeState = compositionLocalOf<HazeState?> { null }
+
+/** Ambient BlurView 4 [BlurTarget] shared with sibling surfaces when BlurView pipeline is active. */
+val LocalFluentBlurTarget = compositionLocalOf<BlurTarget?> { null }
+
+/**
+ * Only attaches `Modifier.hazeSource` when the official Haze/RenderEffect pipeline is selected,
+ * preventing redundant GraphicsLayer recording while using BlurView or Off.
+ */
+@Composable
+fun Modifier.conditionalHazeSource(hazeState: HazeState): Modifier {
+    return if (LocalBlurPipeline.current == BlurPipeline.RENDER_EFFECT) {
+        this.hazeSource(hazeState)
+    } else {
+        this
     }
-    return null
 }
 
 /**
- * Ambient Haze state shared with nested surfaces when a screen provides a live
- * backdrop blur source via `Modifier.hazeSource(...)`.
+ * Fault-tolerant [BlurTarget] wrapper that records errors to [CrashLogStore] and avoids
+ * crashing if an OEM GPU driver throws during RenderNode recording.
  */
-val LocalFluentHazeState = compositionLocalOf<HazeState?> { null }
+class SafeBlurTarget(context: Context) : BlurTarget(context) {
+    override fun dispatchDraw(canvas: Canvas) {
+        if (width <= 0 || height <= 0) return
+        try {
+            super.dispatchDraw(canvas)
+        } catch (t: Throwable) {
+            CrashLogStore.recordError("BlurTarget", "dispatchDraw failed, skipping blur snapshot", t)
+            runCatching {
+                for (i in 0 until childCount) {
+                    val child = getChildAt(i)
+                    if (child.visibility == View.VISIBLE) {
+                        drawChild(canvas, child, drawingTime)
+                    }
+                }
+            }
+        }
+    }
+}
 
 /**
- * Lightweight 64x64 tileable monochrome noise texture for WinUI 3 Acrylic fallback
- * when no HazeState source is available.
+ * Fault-tolerant [BlurView] wrapper that catches rendering exceptions, logs them to
+ * [CrashLogStore], and falls back to drawing a solid translucent tint color.
+ */
+class SafeBlurView(context: Context) : BlurView(context) {
+    var fallbackOverlayColor: Int = android.graphics.Color.TRANSPARENT
+    var boundTargetRef: WeakReference<BlurTarget>? = null
+
+    override fun draw(canvas: Canvas) {
+        if (width <= 0 || height <= 0) return
+        try {
+            super.draw(canvas)
+        } catch (t: Throwable) {
+            CrashLogStore.recordError("BlurView", "draw failed, falling back to solid tint", t)
+            runCatching { canvas.drawColor(fallbackOverlayColor) }
+        }
+    }
+}
+
+private fun isViewDescendantOf(child: View, potentialAncestor: ViewGroup): Boolean {
+    var cur = child.parent
+    while (cur != null) {
+        if (cur === potentialAncestor) return true
+        cur = cur.parent
+    }
+    return false
+}
+
+/**
+ * Unified blur backdrop source container supporting:
+ * - [BlurPipeline.RENDER_EFFECT]: `Modifier.hazeSource(hazeState)`
+ * - [BlurPipeline.BLUR_VIEW]: Dimezis BlurView 4 hardware [SafeBlurTarget] wrapping a child [ComposeView]
+ * - [BlurPipeline.OFF]: zero-overhead plain [Box]
+ */
+@Composable
+fun FluentBlurSourceBox(
+    hazeState: HazeState,
+    onBlurTargetChanged: (BlurTarget?) -> Unit,
+    modifier: Modifier = Modifier,
+    content: @Composable BoxScope.() -> Unit,
+) {
+    val blurPipeline = LocalBlurPipeline.current
+    val parentContext = rememberCompositionContext()
+    val latestContent = rememberUpdatedState(content)
+    val latestCallback = rememberUpdatedState(onBlurTargetChanged)
+
+    DisposableEffect(blurPipeline) {
+        if (blurPipeline != BlurPipeline.BLUR_VIEW) {
+            latestCallback.value(null)
+        }
+        onDispose {
+            if (blurPipeline == BlurPipeline.BLUR_VIEW) {
+                latestCallback.value(null)
+            }
+        }
+    }
+
+    when (blurPipeline) {
+        BlurPipeline.RENDER_EFFECT -> {
+            Box(modifier = modifier.hazeSource(hazeState), content = content)
+        }
+        BlurPipeline.OFF -> {
+            Box(modifier = modifier, content = content)
+        }
+        BlurPipeline.BLUR_VIEW -> {
+            AndroidView(
+                modifier = modifier,
+                factory = { ctx ->
+                    SafeBlurTarget(ctx).apply {
+                        val composeView = ComposeView(ctx).apply {
+                            setViewCompositionStrategy(
+                                ViewCompositionStrategy.DisposeOnDetachedFromWindowOrReleasedFromPool,
+                            )
+                            setParentCompositionContext(parentContext)
+                            setContent {
+                                Box(modifier = Modifier.fillMaxSize()) {
+                                    latestContent.value.invoke(this)
+                                }
+                            }
+                        }
+                        addView(
+                            composeView,
+                            FrameLayout.LayoutParams(
+                                ViewGroup.LayoutParams.MATCH_PARENT,
+                                ViewGroup.LayoutParams.MATCH_PARENT,
+                            ),
+                        )
+                        latestCallback.value(this)
+                    }
+                },
+                onRelease = {
+                    latestCallback.value(null)
+                },
+            )
+        }
+    }
+}
+
+/**
+ * Lightweight 64x64 tileable monochrome noise texture for WinUI 3 Acrylic fallback.
  */
 private object AcrylicNoiseProvider {
     val shader: BitmapShader by lazy {
@@ -104,16 +232,17 @@ private object AcrylicNoiseProvider {
 }
 
 /**
- * True real-time background-blurring WinUI 3 Acrylic surface powered by Haze 1.7.2:
- * - When [acrylicEnabled] and [hazeState] is provided, renders live GPU backdrop blur
- *   of the underlying `hazeSource` content (RenderEffect on API 31+, graceful fallback below).
- * - Adds subtle luminosity tint, noise grain, crisp top specular highlight, and hairline borders.
+ * Multi-pipeline WinUI 3 Acrylic surface supporting:
+ * - Official Haze/RenderEffect (`BlurPipeline.RENDER_EFFECT`)
+ * - Dimezis BlurView 4 hardware `BlurTarget` (`BlurPipeline.BLUR_VIEW`) with crash-safe fallback
+ * - Flat translucent surface (`BlurPipeline.OFF`)
  */
 @Composable
 fun FluentAcrylicSurface(
     modifier: Modifier = Modifier,
     acrylicEnabled: Boolean = true,
     hazeState: HazeState? = LocalFluentHazeState.current,
+    blurTarget: BlurTarget? = LocalFluentBlurTarget.current,
     shape: Shape = RectangleShape,
     tintColor: Color? = null,
     borderColor: Color? = null,
@@ -131,7 +260,7 @@ fun FluentAcrylicSurface(
     val effectivePipeline = if (!acrylicEnabled) BlurPipeline.OFF else blurPipeline
     val fallbackBg = if (colors.isDark) colors.layerFill else colors.cardFill
     val effectiveTint = tintColor ?: if (effectivePipeline != BlurPipeline.OFF) {
-        if (hazeState != null || effectivePipeline == BlurPipeline.BLUR_VIEW) {
+        if (hazeState != null || (effectivePipeline == BlurPipeline.BLUR_VIEW && blurTarget != null)) {
             if (colors.isDark) Color(0xFF2C2C2C).copy(alpha = 0.72f)
             else Color(0xFFFCFCFC).copy(alpha = 0.78f)
         } else {
@@ -176,43 +305,56 @@ fun FluentAcrylicSurface(
                     .matchParentSize()
                     .background(effectiveTint),
             )
-        } else if (effectivePipeline == BlurPipeline.BLUR_VIEW) {
+        } else if (effectivePipeline == BlurPipeline.BLUR_VIEW && blurTarget != null) {
             val radiusPx = blurRadius.value.coerceIn(1f, 25f)
             val overlayArgb = effectiveTint.toArgb()
             AndroidView(
                 modifier = Modifier.matchParentSize(),
                 factory = { ctx ->
-                    BlurView(ctx).apply {
+                    SafeBlurView(ctx).apply {
+                        fallbackOverlayColor = overlayArgb
                         setOverlayColor(overlayArgb)
-                        val activity = ctx.findActivity()
-                        val root = activity?.window?.decorView?.findViewById<ViewGroup>(android.R.id.content)
-                        if (root != null) {
-                            runCatching {
-                                @Suppress("DEPRECATION")
-                                val algorithm = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                                    RenderEffectBlur()
-                                } else {
-                                    RenderScriptBlur(ctx)
-                                }
-                                setupWith(root, algorithm)
-                                    .setFrameClearDrawable(activity.window.decorView.background)
-                                    .setBlurRadius(radiusPx)
-                                    .setBlurAutoUpdate(true)
-                            }
-                        } else {
-                            setBackgroundColor(overlayArgb)
-                        }
                     }
                 },
                 update = { view ->
+                    view.fallbackOverlayColor = overlayArgb
+                    if (blurTarget.isAttachedToWindow &&
+                        !isViewDescendantOf(view, blurTarget)
+                    ) {
+                        val currentBound = view.boundTargetRef?.get()
+                        if (currentBound !== blurTarget) {
+                            runCatching {
+                                view.setupWith(blurTarget)
+                                    .setBlurRadius(radiusPx)
+                                    .setBlurAutoUpdate(true)
+                                view.setOverlayColor(overlayArgb)
+                                view.boundTargetRef = WeakReference(blurTarget)
+                            }.onFailure { err ->
+                                CrashLogStore.recordError("BlurView", "setupWith failed", err)
+                                view.setBackgroundColor(overlayArgb)
+                            }
+                        } else {
+                            runCatching {
+                                view.setOverlayColor(overlayArgb)
+                                view.setBlurRadius(radiusPx)
+                            }.onFailure { err ->
+                                CrashLogStore.recordError("BlurView", "update failed", err)
+                            }
+                        }
+                    } else {
+                        view.setBackgroundColor(overlayArgb)
+                    }
+                },
+                onRelease = { view ->
                     runCatching {
-                        view.setOverlayColor(overlayArgb)
-                        view.setBlurRadius(radiusPx)
+                        view.setBlurEnabled(false)
+                        view.setBlurAutoUpdate(false)
+                        view.boundTargetRef = null
                     }
                 },
             )
-        } else if (hazeState == null) {
-            // Fallback translucent luminosity tint + subtle grain when no hazeSource is attached
+        } else if (effectivePipeline == BlurPipeline.BLUR_VIEW || hazeState == null) {
+            // Frosted translucent Acrylic + subtle grain fallback when no BlurTarget/HazeState is bound
             Box(
                 modifier = Modifier
                     .matchParentSize()
@@ -262,115 +404,5 @@ fun FluentAcrylicSurface(
         }
 
         content()
-    }
-}
-
-/**
- * Progressive blurred Acrylic edge masks overlaid at the top and bottom of the
- * lyrics viewport. Uses `HazeProgressive.verticalGradient` when [hazeState] is attached.
- */
-@Composable
-fun LyricsAcrylicEdgeMask(
-    topColor: Color,
-    bottomColor: Color,
-    enabled: Boolean,
-    hazeState: HazeState? = null,
-    topHeight: Dp = 46.dp,
-    bottomHeight: Dp = 56.dp,
-    modifier: Modifier = Modifier,
-) {
-    if (!enabled) return
-    val topStyle = remember(topColor) {
-        HazeStyle(
-            backgroundColor = Color.Transparent,
-            tints = listOf(HazeTint(topColor.copy(alpha = 0.28f))),
-            blurRadius = 20.dp,
-            noiseFactor = 0.06f,
-        )
-    }
-    val bottomStyle = remember(bottomColor) {
-        HazeStyle(
-            backgroundColor = Color.Transparent,
-            tints = listOf(HazeTint(bottomColor.copy(alpha = 0.34f))),
-            blurRadius = 22.dp,
-            noiseFactor = 0.06f,
-        )
-    }
-
-    Box(modifier = modifier.fillMaxSize()) {
-        if (hazeState != null) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .fillMaxWidth()
-                    .height(topHeight)
-                    .hazeEffect(state = hazeState, style = topStyle) {
-                        progressive = HazeProgressive.verticalGradient(
-                            startIntensity = 1f,
-                            endIntensity = 0f,
-                        )
-                    },
-            )
-            Box(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .height(bottomHeight)
-                    .hazeEffect(state = hazeState, style = bottomStyle) {
-                        progressive = HazeProgressive.verticalGradient(
-                            startIntensity = 0f,
-                            endIntensity = 1f,
-                        )
-                    },
-            )
-        } else {
-            val noisePaint = remember { AcrylicNoiseProvider.nativePaint }
-            Canvas(
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .fillMaxWidth()
-                    .height(topHeight),
-            ) {
-                drawRect(
-                    brush = Brush.verticalGradient(
-                        colors = listOf(
-                            topColor.copy(alpha = 0.72f),
-                            topColor.copy(alpha = 0.28f),
-                            Color.Transparent,
-                        ),
-                    ),
-                )
-                drawIntoCanvas { canvas ->
-                    noisePaint.alpha = 40
-                    canvas.nativeCanvas.drawRect(0f, 0f, size.width, size.height * 0.55f, noisePaint)
-                }
-            }
-            Canvas(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .height(bottomHeight),
-            ) {
-                drawRect(
-                    brush = Brush.verticalGradient(
-                        colors = listOf(
-                            Color.Transparent,
-                            bottomColor.copy(alpha = 0.30f),
-                            bottomColor.copy(alpha = 0.76f),
-                        ),
-                    ),
-                )
-                drawIntoCanvas { canvas ->
-                    noisePaint.alpha = 46
-                    canvas.nativeCanvas.drawRect(
-                        0f,
-                        size.height * 0.45f,
-                        size.width,
-                        size.height,
-                        noisePaint,
-                    )
-                }
-            }
-        }
     }
 }

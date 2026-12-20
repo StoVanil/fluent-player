@@ -17,6 +17,7 @@ import androidx.media3.exoplayer.analytics.PlayerId
 import androidx.media3.exoplayer.audio.AudioOffloadSupport
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
+import io.github.zennmn.fluentplayer.core.CrashLogStore
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
@@ -169,6 +170,7 @@ class NativePcmAudioSink(
         }.getOrDefault(0L)
 
         if (handle == 0L) {
+            CrashLogStore.recordError("AudioPipeline", "${pipeline.label} nativeCreate failed (rate=$sampleRate, ch=$channelCount, float=$isFloat, exclusive=$exclusiveMode)")
             switchToFallback("${pipeline.label} 初始化失败 · 已回退 AudioTrack")
             fallbackSink.configure(inputFormat, specifiedBufferSize, outputChannels)
             return
@@ -286,6 +288,7 @@ class NativePcmAudioSink(
             toWrite.remaining(),
         )
         if (written < 0) {
+            CrashLogStore.recordError("AudioPipeline", "${pipeline.label} nativeWrite error=$written")
             listener?.onAudioSinkError(IllegalStateException("${pipeline.label} write error=$written"))
             return false
         }

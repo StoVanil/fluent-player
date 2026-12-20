@@ -56,8 +56,8 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
+import io.github.zennmn.fluentplayer.ui.components.conditionalHazeSource
 import io.github.zennmn.fluentplayer.PlayerUiState
 import io.github.zennmn.fluentplayer.PlayerViewModel
 import io.github.zennmn.fluentplayer.core.ArtworkImageLoader
@@ -131,7 +131,7 @@ fun NeteaseScreen(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .hazeSource(ncmHazeState),
+                .conditionalHazeSource(ncmHazeState),
         ) {
         val curvePreset = LocalMotionCurvePreset.current
         val selectedArtist = state.ncmSelectedArtist

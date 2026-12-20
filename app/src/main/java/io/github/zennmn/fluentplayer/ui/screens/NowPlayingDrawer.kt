@@ -87,8 +87,8 @@ import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.HazeStyle
 import dev.chrisbanes.haze.HazeTint
 import dev.chrisbanes.haze.hazeEffect
-import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
+import eightbitlab.com.blurview.BlurTarget
 import io.github.zennmn.fluentplayer.PlayerUiState
 import io.github.zennmn.fluentplayer.PlayerViewModel
 import io.github.zennmn.fluentplayer.core.PlayerActionButton
@@ -100,6 +100,7 @@ import io.github.zennmn.fluentplayer.ui.components.CoverSwipeCarousel
 import io.github.zennmn.fluentplayer.ui.components.FadingMarqueeText
 import io.github.zennmn.fluentplayer.ui.components.FluentAccentButton
 import io.github.zennmn.fluentplayer.ui.components.FluentAcrylicSurface
+import io.github.zennmn.fluentplayer.ui.components.FluentBlurSourceBox
 import io.github.zennmn.fluentplayer.ui.components.FluentBadge
 import io.github.zennmn.fluentplayer.ui.components.FluentDuration
 import io.github.zennmn.fluentplayer.ui.components.FluentEasing
@@ -167,6 +168,7 @@ fun NowPlayingDrawer(
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
     val playerHazeState = rememberHazeState()
+    var playerBlurTarget by remember { mutableStateOf<BlurTarget?>(null) }
     val lyricTypography = remember(
         state.lyricFontSizeOffsetSp,
         state.lyricLineSpacingOffsetDp,
@@ -369,11 +371,12 @@ fun NowPlayingDrawer(
                 .offset { IntOffset(0, drawerOffsetY.value.roundToInt().coerceAtLeast(0)) }
                 .graphicsLayer { alpha = backdropAlpha.coerceAtLeast(0.18f) },
         ) {
-            // Live Haze source: ambient blurred artwork + glowing gradients
-            Box(
+            // Live blur source (Haze RenderEffect or Dimezis BlurView 4 BlurTarget): ambient blurred artwork + glowing gradients
+            FluentBlurSourceBox(
+                hazeState = playerHazeState,
+                onBlurTargetChanged = { playerBlurTarget = it },
                 modifier = Modifier
                     .fillMaxSize()
-                    .hazeSource(playerHazeState)
                     .background(darkBase),
             ) {
                 if (artwork != null) {
@@ -692,6 +695,7 @@ fun NowPlayingDrawer(
                                     viewModel = viewModel,
                                     pureMode = true,
                                     hazeState = playerHazeState,
+                                    blurTarget = playerBlurTarget,
                                     tintSeed = seed,
                                     whitePalette = whitePalette,
                                     accentColor = playerAccent,
@@ -1144,6 +1148,7 @@ private fun LyricsDockHost(
     viewModel: PlayerViewModel,
     pureMode: Boolean,
     hazeState: HazeState,
+    blurTarget: BlurTarget? = null,
     tintSeed: Color,
     whitePalette: ImmersiveWhitePalette,
     accentColor: Color,
@@ -1180,6 +1185,7 @@ private fun LyricsDockHost(
                 onAccentColor = onAccentColor,
                 leftAction = bottomActions.getOrNull(0) ?: PlayerActionButton.QUEUE,
                 rightAction = bottomActions.getOrNull(1) ?: PlayerActionButton.PURE_MODE,
+                blurTarget = blurTarget,
                 onAction = onAction,
             )
         }
@@ -1196,6 +1202,7 @@ private fun LyricsDockControls(
     onAccentColor: Color,
     leftAction: PlayerActionButton,
     rightAction: PlayerActionButton,
+    blurTarget: BlurTarget? = null,
     onAction: (PlayerActionButton) -> Unit,
 ) {
     val duration = state.durationMs.coerceAtLeast(1L)
@@ -1209,6 +1216,7 @@ private fun LyricsDockControls(
     FluentAcrylicSurface(
         acrylicEnabled = state.acrylicEnabled,
         hazeState = hazeState,
+        blurTarget = blurTarget,
         blurRadius = 28.dp,
         shape = RoundedCornerShape(FluentTheme.shapes.cardRadius),
         tintColor = Color(0xB8202020),
@@ -1324,6 +1332,7 @@ private fun AppleImmersiveWhiteControls(
     viewModel: PlayerViewModel,
     pureMode: Boolean,
     hazeState: HazeState,
+    blurTarget: BlurTarget? = null,
     tintSeed: Color,
     palette: ImmersiveWhitePalette,
     bottomActions: List<PlayerActionButton>,
@@ -1669,6 +1678,7 @@ private fun TabletControlsPane(
     viewModel: PlayerViewModel,
     pureMode: Boolean,
     hazeState: HazeState,
+    blurTarget: BlurTarget? = null,
     tintSeed: Color,
     whitePalette: ImmersiveWhitePalette,
     accentColor: Color,
@@ -1775,6 +1785,7 @@ private fun PhoneLandscapeControlsPane(
     viewModel: PlayerViewModel,
     pureMode: Boolean,
     hazeState: HazeState,
+    blurTarget: BlurTarget? = null,
     tintSeed: Color,
     whitePalette: ImmersiveWhitePalette,
     accentColor: Color,
@@ -1965,6 +1976,7 @@ private fun AlbumControlsHost(
     viewModel: PlayerViewModel,
     pureMode: Boolean,
     hazeState: HazeState,
+    blurTarget: BlurTarget? = null,
     tintSeed: Color,
     whitePalette: ImmersiveWhitePalette,
     accentColor: Color,

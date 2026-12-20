@@ -94,6 +94,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import dev.chrisbanes.haze.HazeState
+import eightbitlab.com.blurview.BlurTarget
 import io.github.zennmn.fluentplayer.ui.theme.FluentIcons
 import io.github.zennmn.fluentplayer.ui.theme.FluentTheme
 import com.microsoft.fluentui.theme.token.controlTokens.BasicCardInfo
@@ -782,6 +783,7 @@ fun FluentNavigationBar(
     onSelect: (Int) -> Unit,
     acrylicEnabled: Boolean = true,
     hazeState: HazeState? = null,
+    blurTarget: BlurTarget? = LocalFluentBlurTarget.current,
     modifier: Modifier = Modifier,
 ) {
     val colors = FluentTheme.colors
@@ -789,6 +791,7 @@ fun FluentNavigationBar(
     FluentAcrylicSurface(
         acrylicEnabled = acrylicEnabled,
         hazeState = hazeState,
+        blurTarget = blurTarget,
         tintColor = if (acrylicEnabled) null else colors.layerFill,
         blurRadius = 28.dp,
         borderColor = null,

@@ -11,6 +11,17 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.text.selection.SelectionContainer
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.widget.Toast
+import androidx.compose.ui.text.font.FontFamily
+import io.github.zennmn.fluentplayer.CrashSafeModeActivity
+import io.github.zennmn.fluentplayer.core.CrashLogStore
+import io.github.zennmn.fluentplayer.ui.components.FluentBottomSheet
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -1869,6 +1880,128 @@ private fun AboutSection(
                     tint = colors.textSecondary,
                     modifier = Modifier.size(16.dp),
                 )
+            }
+        }
+
+        // Persistent error log & Crash Safe Mode entry
+        var showErrorLogSheet by remember { mutableStateOf(false) }
+        var hasLogs by remember { mutableStateOf(CrashLogStore.hasAnyLogs(context)) }
+        FluentCard(
+            modifier = Modifier.fillMaxWidth(),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+        ) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        FluentText("报错日志与安全模式", style = FluentTheme.typography.bodyStrong, color = colors.textPrimary)
+                        FluentText(
+                            text = if (hasLogs) "检测到已保存的报错或崩溃记录，可查看并复制" else "全局崩溃捕获已启用（当前无异常记录）",
+                            style = FluentTheme.typography.caption,
+                            color = colors.textSecondary,
+                        )
+                    }
+                    FluentBadge(
+                        text = if (hasLogs) "有记录" else "正常",
+                        containerColor = if (hasLogs) colors.danger.copy(alpha = 0.14f) else colors.accentContainer,
+                        contentColor = if (hasLogs) colors.danger else colors.accent,
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    FluentAccentButton(
+                        onClick = { showErrorLogSheet = true },
+                        modifier = Modifier.weight(1f),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                    ) {
+                        FluentText("查看 / 复制日志", style = FluentTheme.typography.caption, color = colors.onAccent, maxLines = 1, softWrap = false)
+                    }
+                    FluentStandardButton(
+                        onClick = {
+                            context.startActivity(Intent(context, CrashSafeModeActivity::class.java))
+                        },
+                        modifier = Modifier.weight(1f),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                    ) {
+                        FluentText("进入安全模式", style = FluentTheme.typography.caption, color = colors.textPrimary, maxLines = 1, softWrap = false)
+                    }
+                }
+            }
+        }
+
+        if (showErrorLogSheet) {
+            var logText by remember { mutableStateOf(CrashLogStore.buildFullDiagnosticLog(context)) }
+            FluentBottomSheet(
+                visible = true,
+                onDismiss = { showErrorLogSheet = false },
+                title = "报错与崩溃日志",
+                subtitle = "支持滚动查看、长按选择或一键复制全部日志",
+            ) {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(280.dp)
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(colors.controlFill)
+                            .border(1.dp, colors.controlStroke, RoundedCornerShape(6.dp))
+                            .padding(10.dp),
+                    ) {
+                        SelectionContainer {
+                            FluentText(
+                                text = logText,
+                                style = FluentTheme.typography.badge.copy(
+                                    fontFamily = FontFamily.Monospace,
+                                    lineHeight = 16.sp,
+                                ),
+                                color = colors.textPrimary,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .verticalScroll(rememberScrollState())
+                                    .horizontalScroll(rememberScrollState()),
+                            )
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        FluentAccentButton(
+                            onClick = {
+                                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                cm?.setPrimaryClip(ClipData.newPlainText("FluentPlayer Diagnostic Log", logText))
+                                Toast.makeText(context, "已复制完整报错日志", Toast.LENGTH_SHORT).show()
+                            },
+                            modifier = Modifier.weight(1f),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 9.dp),
+                        ) {
+                            FluentText("复制日志", style = FluentTheme.typography.caption, color = colors.onAccent, maxLines = 1, softWrap = false)
+                        }
+                        FluentStandardButton(
+                            onClick = {
+                                CrashLogStore.clearAllLogs(context)
+                                logText = CrashLogStore.buildFullDiagnosticLog(context)
+                                hasLogs = CrashLogStore.hasAnyLogs(context)
+                                Toast.makeText(context, "已清空日志", Toast.LENGTH_SHORT).show()
+                            },
+                            modifier = Modifier.weight(1f),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 9.dp),
+                        ) {
+                            FluentText("清空日志", style = FluentTheme.typography.caption, color = colors.danger, maxLines = 1, softWrap = false)
+                        }
+                    }
+                }
             }
         }
     }
