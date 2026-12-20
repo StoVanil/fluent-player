@@ -723,8 +723,10 @@ fun NowPlayingDrawer(
                     var topBarHeightPx by remember { mutableIntStateOf(with(density) { 64.dp.roundToPx() }) }
                     var miniHeaderHeightPx by remember { mutableIntStateOf(with(density) { 62.dp.roundToPx() }) }
                     var bottomControlsHeightPx by remember { mutableIntStateOf(with(density) { 166.dp.roundToPx() }) }
+                    // Subtract empty upper touch padding inside the slider so lyrics reach right to the top of the progress bar control.
+                    val progressBarTopInsetPx = with(density) { (if (isAppleImmersive) 8.dp else 9.dp).toPx() }
                     val effectiveTopObsPx = (topBarHeightPx + if (activeTab == 1) miniHeaderHeightPx else 0) * chromeAlpha
-                    val effectiveBottomObsPx = bottomControlsHeightPx * chromeAlpha
+                    val effectiveBottomObsPx = (bottomControlsHeightPx - progressBarTopInsetPx).coerceAtLeast(0f) * chromeAlpha
                     val bottomReserveDp = with(density) { bottomControlsHeightPx.toDp() }
                     val topReserveDp = with(density) { topBarHeightPx.toDp() }
 
@@ -811,7 +813,7 @@ fun NowPlayingDrawer(
                                                 translationY = -topShiftPx * (1f - chromeAlpha)
                                             }
                                             .pullDownToDismiss(onPullDrag, onPullRelease)
-                                            .padding(horizontal = 16.dp, vertical = 4.dp),
+                                            .padding(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 0.dp),
                                     ) {
                                         Row(
                                             modifier = Modifier
@@ -897,7 +899,7 @@ fun NowPlayingDrawer(
                                     scaleY = s
                                 }
                                 .navigationBarsPadding()
-                                .padding(horizontal = 20.dp, vertical = 10.dp),
+                                .padding(start = 20.dp, end = 20.dp, top = 0.dp, bottom = 10.dp),
                         ) {
                             AlbumControlsHost(
                                 state = state,
@@ -928,7 +930,7 @@ fun NowPlayingDrawer(
                                     translationY = -topShiftPx * (1f - chromeAlpha)
                                 }
                                 .pullDownToDismiss(onPullDrag, onPullRelease)
-                                .padding(horizontal = 16.dp, vertical = 8.dp),
+                                .padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 4.dp),
                         ) {
                             Box(
                                 modifier = Modifier
@@ -1343,7 +1345,7 @@ private fun AppleImmersiveWhiteControls(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 4.dp, vertical = 4.dp),
+            .padding(start = 4.dp, end = 4.dp, top = 0.dp, bottom = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(if (compact) 10.dp else 14.dp),
     ) {

@@ -117,6 +117,7 @@ fun LyricsSurface(
             update = {
                 lyricsView.requireDoubleTapToSeek = true
                 lyricsView.showRowPressHighlight = false
+                lyricsView.edgeBlurHideEnabled = !lightweightMode
                 lyricsView.onSingleTap = onSingleTapLyrics
                 lyricsView.onUserScrollStateChanged = onUserScrollLyrics
                 lyricsView.onLyricLineLongPress = if (onCopyLyricLine != null) {
@@ -198,18 +199,6 @@ fun LyricsSurface(
                     lyricsView.setLightweightMode(lightweightMode)
                 }
             },
-        )
-
-        LyricsAcrylicEdgeMask(
-            topColor = acrylicEdgeColor,
-            bottomColor = acrylicEdgeColor,
-            enabled = acrylicEnabled,
-            hazeState = hazeState,
-            topHeight = 46.dp,
-            bottomHeight = 54.dp,
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(top = topObsDp, bottom = botObsDp),
         )
 
         if (!hasLyrics) {

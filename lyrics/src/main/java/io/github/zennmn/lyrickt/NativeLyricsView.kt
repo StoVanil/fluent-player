@@ -46,6 +46,34 @@ private const val PRESENTATION_DEFER_BACKGROUND_SLIDE = 1 shl 5
 private const val PRESENTATION_ACTIVE_RANGE = 1 shl 6
 
 /**
+ * Computes progressive blur radius (in dp) for a lyric row entering the top or bottom
+ * fade band so rows softly blur out right as they dissolve into the viewport edge.
+ */
+fun computeLyricEdgeBlurDp(
+    childTop: Float,
+    childBottom: Float,
+    visibleTop: Float,
+    topFadeEnd: Float,
+    bottomFadeStart: Float,
+    visibleBottom: Float,
+    maxEdgeBlurDp: Float = 5.5f,
+): Float {
+    if (visibleBottom <= visibleTop) return 0f
+    val rowHeight = (childBottom - childTop).coerceAtLeast(0f)
+    val rowCenter = (childTop + childBottom) * 0.5f
+    val tTop = if (topFadeEnd > visibleTop && childTop < topFadeEnd) {
+        val sampleY = minOf(rowCenter, childTop + rowHeight * 0.35f)
+        ((topFadeEnd - sampleY) / (topFadeEnd - visibleTop)).coerceIn(0f, 1f)
+    } else 0f
+    val tBottom = if (visibleBottom > bottomFadeStart && childBottom > bottomFadeStart) {
+        val sampleY = maxOf(rowCenter, childBottom - rowHeight * 0.35f)
+        ((sampleY - bottomFadeStart) / (visibleBottom - bottomFadeStart)).coerceIn(0f, 1f)
+    } else 0f
+    val t = maxOf(tTop, tBottom)
+    return maxEdgeBlurDp * t * t
+}
+
+/**
  * Native Android lyrics surface. A host supplies a parsed song and its media clock, and owns
  * playback and seeking. Click and long-press callbacks report the original lyric line time.
  */
@@ -355,7 +383,9 @@ open class NativeLyricsView @JvmOverloads constructor(
     private val visibleBottom get() = (height - bottomObstruction).coerceAtLeast(visibleTop)
     private var topFadeEnd = 0f
     private var topFadeShaderTop = -1f
+    private var topFadeShaderEnd = -1f
     private var bottomFadeStart = 0f
+    private var bottomFadeShaderStart = -1f
     private var bottomFadeShaderBottom = -1f
     private var horizontalFadeWidth = 0f
     private var viewportShaderWidth = -1
@@ -373,6 +403,14 @@ open class NativeLyricsView @JvmOverloads constructor(
     var requireDoubleTapToSeek: Boolean = false
     /** When false, hides the rectangular row press/selection box when tapping a lyric line. */
     var showRowPressHighlight: Boolean = false
+    /** When true (API 31+), rows entering the top/bottom fade zones progressively blur out. */
+    var edgeBlurHideEnabled: Boolean = true
+        set(value) {
+            if (field == value) return
+            field = value
+            invalidate()
+            scheduleFrame()
+        }
     var onSingleTap: (() -> Unit)? = null
     var onUserScroll: (() -> Unit)? = null
     var onUserScrollStateChanged: ((isScrolling: Boolean) -> Unit)? = null
@@ -1491,9 +1529,13 @@ open class NativeLyricsView @JvmOverloads constructor(
         val topEdge = visibleTop
         val bottomEdge = visibleBottom.coerceAtLeast(topEdge)
         val usableHeight = (bottomEdge - topEdge).coerceAtLeast(0f)
-        val topFadeHeight = maxOf(usableHeight * 0.14f, dp(44f).toFloat()).coerceAtMost(usableHeight * 0.24f)
+        val topFadeHeight = (usableHeight * 0.10f)
+            .coerceIn(dp(34f).toFloat(), dp(52f).toFloat())
+            .coerceAtMost(usableHeight * 0.22f)
         val nextTopFadeEnd = (topEdge + topFadeHeight).coerceAtMost(bottomEdge)
-        val bottomFadeHeight = maxOf(usableHeight * 0.16f, dp(52f).toFloat()).coerceAtMost(usableHeight * 0.26f)
+        val bottomFadeHeight = (usableHeight * 0.11f)
+            .coerceIn(dp(38f).toFloat(), dp(58f).toFloat())
+            .coerceAtMost(usableHeight * 0.24f)
         val nextBottomFadeStart = (bottomEdge - bottomFadeHeight).coerceAtLeast(nextTopFadeEnd)
         val baseTopPadding = topInsetPx?.coerceIn(0, height) ?: when {
             timed -> (focusCenter ?: nextTopFadeEnd).coerceIn(topEdge, bottomEdge).roundToInt()
@@ -1518,23 +1560,40 @@ open class NativeLyricsView @JvmOverloads constructor(
             invalidate = true
         }
         if (applyViewportFade && (viewportShaderWidth != width || viewportShaderHeight != height ||
-                topFadeShaderTop != topEdge || bottomFadeShaderBottom != bottomEdge)
+                topFadeShaderTop != topEdge || topFadeShaderEnd != nextTopFadeEnd ||
+                bottomFadeShaderStart != nextBottomFadeStart || bottomFadeShaderBottom != bottomEdge)
         ) {
             viewportShaderWidth = width
             viewportShaderHeight = height
             topFadeShaderTop = topEdge
+            topFadeShaderEnd = nextTopFadeEnd
+            bottomFadeShaderStart = nextBottomFadeStart
             bottomFadeShaderBottom = bottomEdge
             frameWork?.let { it.viewportShaderBuilds++ }
             verticalFade.shader = LinearGradient(
                 0f, topEdge, 0f, nextTopFadeEnd.coerceAtLeast(topEdge + 1f),
-                intArrayOf(0x00000000, 0x26000000, 0x7A000000, 0xD9000000.toInt(), 0xFF000000.toInt()),
-                floatArrayOf(0f, 0.22f, 0.50f, 0.78f, 1f),
+                intArrayOf(
+                    0x00000000,
+                    0x1A000000,
+                    0x54000000,
+                    0xAB000000.toInt(),
+                    0xE6000000.toInt(),
+                    0xFF000000.toInt(),
+                ),
+                floatArrayOf(0f, 0.18f, 0.38f, 0.62f, 0.84f, 1f),
                 Shader.TileMode.CLAMP,
             )
             bottomFade.shader = LinearGradient(
                 0f, nextBottomFadeStart, 0f, bottomEdge.coerceAtLeast(nextBottomFadeStart + 1f),
-                intArrayOf(0xFF000000.toInt(), 0xD9000000.toInt(), 0x7A000000, 0x26000000, 0x00000000),
-                floatArrayOf(0f, 0.22f, 0.50f, 0.78f, 1f),
+                intArrayOf(
+                    0xFF000000.toInt(),
+                    0xE6000000.toInt(),
+                    0xAB000000.toInt(),
+                    0x54000000,
+                    0x1A000000,
+                    0x00000000,
+                ),
+                floatArrayOf(0f, 0.18f, 0.38f, 0.62f, 0.84f, 1f),
                 Shader.TileMode.CLAMP,
             )
             horizontalFade.shader = LinearGradient(0f, 0f, width.toFloat(), 0f,
@@ -1695,9 +1754,9 @@ open class NativeLyricsView @JvmOverloads constructor(
         // or leave it invisible until another presentation event makes it redraw.
         updateWrapperOpacity(holder, row, foregroundActive, now)
         if (positioned && !previewFocus) {
-            // Match AMLL's layout instructions. A spring crossing a viewport edge
-            // does not change where the row is going or restart its blur transition.
-            val inViewport = isInViewport(view, ignoreTranslation = true, bottom = visibleBottom)
+            // Pass the translated visible bounds so rows crossing top/bottom fade zones
+            // smoothly receive edge-blur hiding as they scroll or spring into the edge.
+            val inViewport = isInViewport(view, ignoreTranslation = false, top = visibleTop, bottom = visibleBottom)
             val creditsAtEnd = line == null && current?.isEndOfSong == true
             updateBlur(holder, row, current, foregroundActive || inActiveRange || creditsAtEnd, inViewport, now)
         }
@@ -1713,24 +1772,41 @@ open class NativeLyricsView @JvmOverloads constructor(
         snap: Boolean = false,
     ) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
+        val view = holder.itemView as LyricInkView
         // AMLL measures the footer's distance from the focus as the row after the last lyric.
         val line = row.line ?: displayLines.size
         val focus = current?.let { overlapFocusFloor ?: it.scrollToIndex }
         val density = resources.displayMetrics.density
-        val target = when {
+        val distanceTarget = when {
             lightweightMode || !distanceBlurEnabled || focus == null || browsing || !inViewport || visuallyActive -> 0f
             else -> {
                 val latest = current.latestHighlightedIndex ?: focus
                 (amllBlurLevel(line, focus, latest) + distanceBlurOffsetPx / density).coerceAtLeast(0f)
             }
         }
+        val edgeTarget = if (!lightweightMode && edgeBlurHideEnabled && applyViewportFade && view.isLaidOut) {
+            val childTop = view.top + view.translationY
+            val childBottom = view.bottom + view.translationY
+            computeLyricEdgeBlurDp(
+                childTop = childTop,
+                childBottom = childBottom,
+                visibleTop = visibleTop,
+                topFadeEnd = topFadeEnd,
+                bottomFadeStart = bottomFadeStart,
+                visibleBottom = visibleBottom,
+            )
+        } else 0f
+        val target = maxOf(distanceTarget, edgeTarget)
+        val edgeDriven = edgeTarget > distanceTarget || browsing || anyMoving
         if (target != holder.blurTo) {
             holder.blurFrom = holder.blur
             holder.blurTo = target
             holder.blurAt = now
         }
         if (holder.blur == holder.blurTo) return
-        val fraction = if (snap || !animate) 1f else ((now - holder.blurAt) / AMLL_ROW_TRANSITION_MS).coerceIn(0f, 1f)
+        val transitionMs = if (edgeDriven) 100f else AMLL_ROW_TRANSITION_MS
+        val fraction = if (snap || !animate || (edgeDriven && (browsing || anyMoving))) 1f
+            else ((now - holder.blurAt) / transitionMs).coerceIn(0f, 1f)
         val eased = AmllWordMotion.rowEase(fraction)
         frameWork?.let { it.blurEases++ }
         holder.blur = if (fraction == 1f) holder.blurTo else
@@ -1740,7 +1816,7 @@ open class NativeLyricsView @JvmOverloads constructor(
             frameWork?.let { it.blurRadiusChanges++ }
             holder.blurRadius = radius
             val cache = blurRenderCache ?: BlurRenderCache().also { blurRenderCache = it }
-            cache.apply(holder.itemView as LyricInkView, radius)
+            cache.apply(view, radius)
         }
     }
 
@@ -1795,12 +1871,17 @@ open class NativeLyricsView @JvmOverloads constructor(
             (holder.wrapperAlphaTo - holder.wrapperAlphaFrom) * eased
     }
 
-    private fun isInViewport(view: View, ignoreTranslation: Boolean = false, bottom: Float = height.toFloat()): Boolean {
-        if (bottom <= 0f) return false
+    private fun isInViewport(
+        view: View,
+        ignoreTranslation: Boolean = false,
+        top: Float = visibleTop,
+        bottom: Float = height.toFloat(),
+    ): Boolean {
+        if (bottom <= top) return false
         if (!view.isLaidOut) return true
         val translation = if (ignoreTranslation) 0f else view.translationY
-        val top = view.top + translation
-        return view.bottom + translation > 0f && top < bottom
+        val viewTop = view.top + translation
+        return view.bottom + translation > top && viewTop < bottom
     }
 
     private fun dp(value: Float) = (value * resources.displayMetrics.density).roundToInt()
