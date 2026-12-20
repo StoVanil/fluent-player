@@ -1,0 +1,2218 @@
+package io.github.zennmn.fluentplayer.ui.screens
+
+import android.os.Build
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.basicMarquee
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitVerticalTouchSlopOrCancellation
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.verticalDrag
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.displayCutoutPadding
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.BlurredEdgeTreatment
+import androidx.compose.ui.draw.blur
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.HazeStyle
+import dev.chrisbanes.haze.HazeTint
+import dev.chrisbanes.haze.hazeEffect
+import dev.chrisbanes.haze.hazeSource
+import dev.chrisbanes.haze.rememberHazeState
+import io.github.zennmn.fluentplayer.PlayerUiState
+import io.github.zennmn.fluentplayer.PlayerViewModel
+import io.github.zennmn.fluentplayer.core.PlayerActionButton
+import io.github.zennmn.fluentplayer.core.PlayerCustomActions
+import io.github.zennmn.fluentplayer.core.RepeatMode
+import io.github.zennmn.fluentplayer.formatTime
+import io.github.zennmn.fluentplayer.ui.components.FluentAccentButton
+import io.github.zennmn.fluentplayer.ui.components.FluentAcrylicSurface
+import io.github.zennmn.fluentplayer.ui.components.FluentBadge
+import io.github.zennmn.fluentplayer.ui.components.FluentDuration
+import io.github.zennmn.fluentplayer.ui.components.FluentEasing
+import io.github.zennmn.fluentplayer.ui.components.FluentIcon
+import io.github.zennmn.fluentplayer.ui.components.FluentPivotTabs
+import io.github.zennmn.fluentplayer.ui.components.FluentSlider
+import io.github.zennmn.fluentplayer.ui.components.FluentStandardButton
+import io.github.zennmn.fluentplayer.ui.components.FluentSubtleIconButton
+import io.github.zennmn.fluentplayer.ui.components.FluentText
+import io.github.zennmn.fluentplayer.ui.components.ImmersiveWhitePalette
+import io.github.zennmn.fluentplayer.ui.components.LocalMotionCurvePreset
+import io.github.zennmn.fluentplayer.ui.components.LyricsSurface
+import io.github.zennmn.fluentplayer.ui.components.PlayerControlsStyle
+import io.github.zennmn.fluentplayer.ui.components.PlayerLayoutStyle
+import io.github.zennmn.fluentplayer.ui.components.computeImmersiveWhitePalette
+import io.github.zennmn.fluentplayer.ui.components.fluentCrossfadeTransition
+import io.github.zennmn.fluentplayer.ui.components.fluentTabSlideTransition
+import io.github.zennmn.fluentplayer.ui.components.profile
+import io.github.zennmn.fluentplayer.ui.theme.FluentIcons
+import io.github.zennmn.fluentplayer.ui.theme.FluentTheme
+import io.github.zennmn.fluentplayer.ui.theme.LocalFluentWindowInfo
+import io.github.zennmn.lyrickt.LyricTypography
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
+
+/**
+ * Full-screen slide-up Now Playing drawer with:
+ * - Touch sink preventing clicks from leaking to underlying library/NetEase screens.
+ * - Continuous Animatable offset + velocity-aware pull-down dismiss (no flicker/snap).
+ * - Live Haze GPU backdrop blur behind controls & progressive lyrics edge masks.
+ * - Apple Music–style luminance-adaptive white playback controls.
+ * - Zero-jump 680ms fade-out / 320ms fade-in for pure mode chrome overlays.
+ */
+@Composable
+fun NowPlayingDrawer(
+    visible: Boolean,
+    activeTab: Int,
+    onChangeTab: (Int) -> Unit,
+    viewModel: PlayerViewModel,
+    state: PlayerUiState,
+    pureMode: Boolean,
+    onTogglePureMode: () -> Unit,
+    onDismiss: () -> Unit,
+    onOpenQueue: () -> Unit,
+    onOpenOnlineLyrics: () -> Unit,
+    onOpenTags: () -> Unit,
+    onImportLyrics: () -> Unit,
+    onOpenMore: () -> Unit,
+    onOpenViper: () -> Unit = {},
+) {
+    if (visible) {
+        BackHandler(onBack = onDismiss)
+    }
+
+    val context = LocalContext.current
+    val windowInfo = LocalFluentWindowInfo.current
+    val density = LocalDensity.current
+    val scope = rememberCoroutineScope()
+    val playerHazeState = rememberHazeState()
+    val lyricTypography = remember(
+        state.lyricFontSizeOffsetSp,
+        state.lyricLineSpacingOffsetDp,
+        state.lyricPronunciationAsPrimary,
+    ) {
+        LyricTypography(
+            textSizeOffsetSp = state.lyricFontSizeOffsetSp,
+            lineSpacingOffsetDp = state.lyricLineSpacingOffsetDp,
+            pronunciationAsPrimary = state.lyricPronunciationAsPrimary,
+        )
+    }
+
+    val isAppleImmersive = state.playerControlsStyle == PlayerControlsStyle.MACOS_IMMERSIVE
+    val rawAccent = FluentTheme.colors.accent
+    val playerAccent = if (rawAccent.luminance() < 0.36f) lerp(rawAccent, Color.White, 0.38f) else rawAccent
+    val playerAccentLight = lerp(playerAccent, Color.White, 0.34f)
+    val onPlayerAccent = if (playerAccent.luminance() > 0.46f) Color(0xFF0E131A) else Color.White
+
+    val seed = state.artworkSeedColor ?: rawAccent
+    val darkBase = if (isAppleImmersive) lerp(Color(0xFF1A1F29), seed, 0.48f) else lerp(Color(0xFF141820), seed, 0.24f)
+    val accentGlow = lerp(seed, playerAccent, 0.35f)
+    val effectiveBackdropLuminance = remember(seed, isAppleImmersive) {
+        val raw = seed.luminance()
+        if (isAppleImmersive) (raw * 0.85f + 0.12f).coerceIn(0.05f, 0.92f)
+        else (raw * 0.45f + 0.08f).coerceIn(0.05f, 0.72f)
+    }
+    val whitePalette = remember(effectiveBackdropLuminance) {
+        computeImmersiveWhitePalette(effectiveBackdropLuminance)
+    }
+
+    // Pure mode 3s auto-hide timer
+    val motionProfile = LocalMotionCurvePreset.current.profile()
+    var controlsVisibleInPure by remember { mutableStateOf(true) }
+    var pureTouchNonce by remember { mutableIntStateOf(0) }
+    LaunchedEffect(pureMode, visible) {
+        if (pureMode && visible) {
+            controlsVisibleInPure = true
+            pureTouchNonce++
+        } else {
+            controlsVisibleInPure = true
+        }
+    }
+    LaunchedEffect(pureMode, controlsVisibleInPure, pureTouchNonce, visible) {
+        if (pureMode && visible && controlsVisibleInPure) {
+            delay(3_000L)
+            controlsVisibleInPure = false
+        }
+    }
+    val bumpPureTimer = {
+        if (pureMode) {
+            controlsVisibleInPure = true
+            pureTouchNonce++
+        }
+    }
+
+    val topRightActions = remember(state.topRightActions) {
+        PlayerCustomActions.normalizeTopRightActions(state.topRightActions)
+    }
+    val bottomActions = remember(state.bottomActions) {
+        PlayerCustomActions.normalizeBottomActions(state.bottomActions)
+    }
+
+    val dispatchAction: (PlayerActionButton) -> Unit = { action ->
+        bumpPureTimer()
+        when (action) {
+            PlayerActionButton.QUEUE -> onOpenQueue()
+            PlayerActionButton.ONLINE_LYRICS -> onOpenOnlineLyrics()
+            PlayerActionButton.AUDIO_TAGS -> onOpenTags()
+            PlayerActionButton.IMPORT_LYRICS -> onImportLyrics()
+            PlayerActionButton.PURE_MODE -> onTogglePureMode()
+            PlayerActionButton.INCOGNITO -> viewModel.setIncognitoMode(!state.incognitoMode)
+            PlayerActionButton.REPEAT_MODE -> viewModel.cycleRepeatMode()
+            PlayerActionButton.SPEED -> {
+                val speeds = listOf(0.75f, 1.0f, 1.25f, 1.5f)
+                val idx = speeds.indexOfFirst { kotlin.math.abs(it - state.playbackSpeed) < 0.05f }
+                viewModel.setPlaybackSpeed(speeds[(idx + 1) % speeds.size])
+            }
+            PlayerActionButton.EMBEDDED_LYRICS -> viewModel.applyEmbeddedLyricsFromCurrent()
+            PlayerActionButton.MORE -> onOpenMore()
+        }
+    }
+
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val screenHeightPx = with(density) { maxHeight.toPx() }.coerceAtLeast(1f)
+        val drawerOffsetY = remember { Animatable(screenHeightPx) }
+        var isRendered by remember { mutableStateOf(visible) }
+
+        LaunchedEffect(visible, screenHeightPx) {
+            if (visible) {
+                isRendered = true
+                if (drawerOffsetY.value > screenHeightPx) {
+                    drawerOffsetY.snapTo(screenHeightPx)
+                }
+                drawerOffsetY.animateTo(
+                    targetValue = 0f,
+                    animationSpec = tween(durationMillis = motionProfile.drawerEnterDurationMs, easing = motionProfile.enterSpatial),
+                )
+            } else if (isRendered) {
+                drawerOffsetY.animateTo(
+                    targetValue = screenHeightPx,
+                    animationSpec = tween(durationMillis = motionProfile.drawerExitDurationMs, easing = motionProfile.exit),
+                )
+                isRendered = false
+            }
+        }
+
+        if (!isRendered) return@BoxWithConstraints
+
+        val dismissThresholdPx = minOf(screenHeightPx * 0.16f, with(density) { 96.dp.toPx() })
+        val dismissVelocityPxPerSec = with(density) { 850.dp.toPx() }
+        val backdropAlpha = (1f - (drawerOffsetY.value / screenHeightPx) * 0.85f).coerceIn(0f, 1f)
+
+        val onPullDrag: (Float) -> Unit = { deltaY ->
+            scope.launch {
+                val next = (drawerOffsetY.value + deltaY).coerceIn(0f, screenHeightPx)
+                drawerOffsetY.snapTo(next)
+            }
+        }
+        val onPullRelease: (Float) -> Unit = { velocityY ->
+            if (drawerOffsetY.value > dismissThresholdPx || velocityY > dismissVelocityPxPerSec) {
+                onDismiss()
+            } else {
+                scope.launch {
+                    drawerOffsetY.animateTo(
+                        targetValue = 0f,
+                        animationSpec = tween(durationMillis = motionProfile.enterDurationMs, easing = motionProfile.backBounce),
+                    )
+                }
+            }
+        }
+
+        val currentTrack = state.queue.currentTrack
+        val artwork = state.artworkBitmap
+        val isSplit = windowInfo.useSplitNowPlaying
+        val showChrome = !pureMode || controlsVisibleInPure
+
+        // Continuous zero-jump 680ms fade-out / 320ms fade-in using Fluent 2 curves
+        val chromeAlpha by animateFloatAsState(
+            targetValue = if (showChrome) 1f else 0f,
+            animationSpec = tween(
+                durationMillis = if (showChrome) FluentDuration.PureFadeIn else FluentDuration.PureFadeOut,
+                easing = if (showChrome) motionProfile.enterOpacity else motionProfile.standard,
+            ),
+            label = "pureChromeAlpha",
+        )
+        val topShiftPx = with(density) { 8.dp.toPx() }
+        val bottomShiftPx = with(density) { 12.dp.toPx() }
+
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .offset { IntOffset(0, drawerOffsetY.value.roundToInt().coerceAtLeast(0)) }
+                .graphicsLayer { alpha = backdropAlpha.coerceAtLeast(0.18f) },
+        ) {
+            // Live Haze source: ambient blurred artwork + glowing gradients
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .hazeSource(playerHazeState)
+                    .background(darkBase),
+            ) {
+                if (artwork != null) {
+                    val blurMod = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                        Modifier.blur(56.dp, edgeTreatment = BlurredEdgeTreatment.Rectangle)
+                    } else Modifier
+                    Image(
+                        bitmap = artwork.asImageBitmap(),
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        alpha = if (isAppleImmersive) 0.56f else 0.28f,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .then(blurMod),
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .drawBehind {
+                            drawRect(
+                                brush = Brush.radialGradient(
+                                    colors = listOf(accentGlow.copy(alpha = if (isAppleImmersive) 0.50f else 0.42f), Color.Transparent),
+                                    center = Offset(size.width * 0.20f, size.height * 0.16f),
+                                    radius = size.maxDimension * 0.78f,
+                                ),
+                            )
+                            drawRect(
+                                brush = Brush.radialGradient(
+                                    colors = listOf(seed.copy(alpha = if (isAppleImmersive) 0.42f else 0.34f), Color.Transparent),
+                                    center = Offset(size.width * 0.86f, size.height * 0.78f),
+                                    radius = size.maxDimension * 0.82f,
+                                ),
+                            )
+                            drawRect(
+                                brush = Brush.verticalGradient(
+                                    colors = if (isAppleImmersive) {
+                                        listOf(
+                                            Color.Black.copy(alpha = 0.22f + whitePalette.contrastScrimAlpha * 0.5f),
+                                            Color.Black.copy(alpha = 0.16f + whitePalette.contrastScrimAlpha * 0.4f),
+                                            Color.Black.copy(alpha = 0.34f + whitePalette.contrastScrimAlpha * 0.6f),
+                                        )
+                                    } else {
+                                        listOf(Color(0x78101319), Color(0x5E101319), Color(0x880C0F14))
+                                    },
+                                ),
+                            )
+                        },
+                )
+            }
+
+            // TouchSink as first interactive child: consumes any unhandled taps/drags so they
+            // NEVER leak to underlying LibraryScreen / NeteaseScreen rows.
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .pointerInput(Unit) {
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Main)
+                            down.consume()
+                            while (true) {
+                                val event = awaitPointerEvent(pass = PointerEventPass.Main)
+                                event.changes.forEach { it.consume() }
+                                if (event.changes.none { it.pressed }) break
+                            }
+                        }
+                    },
+            )
+
+            // Main content area (zero layout jumps when pure-mode chrome fades!)
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .pointerInput(pureMode) {
+                        if (!pureMode) return@pointerInput
+                        awaitEachGesture {
+                            awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                            controlsVisibleInPure = true
+                            pureTouchNonce++
+                        }
+                    }
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
+                    .displayCutoutPadding(),
+            ) {
+                if (isSplit) {
+                    // Wide / Landscape body (either full-bleed pure lyrics or split-screen)
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        if (pureMode) {
+                            LyricsSurface(
+                                viewModel = viewModel,
+                                hasLyrics = state.preparedLyric != null,
+                                lyricVersion = state.lyricVersion,
+                                preparedSong = state.preparedLyric,
+                                protectedPhrases = state.protectedPhrases,
+                                showTranslation = state.showTranslation,
+                                showPronunciation = state.showPronunciation,
+                                distanceBlur = state.distanceBlur,
+                                lightweightMode = state.lightweightMode,
+                                topInsetPx = with(density) { 54.dp.roundToPx() },
+                                topObstructionPx = with(density) { 54.dp.toPx() } * chromeAlpha,
+                                bottomObstructionPx = with(density) { 120.dp.toPx() } * chromeAlpha,
+                                focusCenterRatio = state.lyricFocusCenterRatio,
+                                typography = lyricTypography,
+                                fontWeight = state.lyricFontWeight,
+                                blurRadiusOffsetPx = state.lyricBlurOffsetPx,
+                                lyricOffsetMs = state.lyricOffsetMs,
+                                acrylicEnabled = state.acrylicEnabled,
+                                acrylicEdgeColor = darkBase,
+                                hazeState = playerHazeState,
+                                onSingleTapLyrics = {
+                                    if (controlsVisibleInPure) controlsVisibleInPure = false
+                                    else bumpPureTimer()
+                                },
+                                onCopyLyricLine = { primary, trans -> viewModel.copyLyricLine(context, primary, trans) },
+                                onSearchOnlineLyrics = onOpenOnlineLyrics,
+                                onImportLyrics = onImportLyrics,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        } else {
+                            val leftWeight = if (windowInfo.isShortHeight) 0.46f else 0.44f
+                            val rightWeight = 1f - leftWeight
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(top = if (windowInfo.isShortHeight) 48.dp else 56.dp),
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .weight(leftWeight)
+                                        .fillMaxHeight()
+                                        .pullDownToDismiss(onPullDrag, onPullRelease)
+                                        .padding(
+                                            horizontal = if (windowInfo.isShortHeight) 16.dp else 24.dp,
+                                            vertical = if (windowInfo.isShortHeight) 8.dp else 16.dp,
+                                        ),
+                                ) {
+                                    if (windowInfo.isShortHeight) {
+                                        PhoneLandscapeControlsPane(
+                                            state = state,
+                                            viewModel = viewModel,
+                                            pureMode = pureMode,
+                                            hazeState = playerHazeState,
+                                            tintSeed = seed,
+                                            whitePalette = whitePalette,
+                                            accentColor = playerAccent,
+                                            accentLightColor = playerAccentLight,
+                                            onAccentColor = onPlayerAccent,
+                                            bottomActions = bottomActions,
+                                            onAction = dispatchAction,
+                                        )
+                                    } else {
+                                        TabletControlsPane(
+                                            state = state,
+                                            viewModel = viewModel,
+                                            pureMode = pureMode,
+                                            hazeState = playerHazeState,
+                                            tintSeed = seed,
+                                            whitePalette = whitePalette,
+                                            accentColor = playerAccent,
+                                            accentLightColor = playerAccentLight,
+                                            onAccentColor = onPlayerAccent,
+                                            bottomActions = bottomActions,
+                                            onAction = dispatchAction,
+                                        )
+                                    }
+                                }
+
+                                Box(
+                                    modifier = Modifier
+                                        .width(1.dp)
+                                        .fillMaxHeight()
+                                        .padding(vertical = 12.dp)
+                                        .background(Color.White.copy(alpha = 0.12f)),
+                                )
+
+                                LyricsSurface(
+                                    viewModel = viewModel,
+                                    hasLyrics = state.preparedLyric != null,
+                                    lyricVersion = state.lyricVersion,
+                                    preparedSong = state.preparedLyric,
+                                    protectedPhrases = state.protectedPhrases,
+                                    showTranslation = state.showTranslation,
+                                    showPronunciation = state.showPronunciation,
+                                    distanceBlur = state.distanceBlur,
+                                    lightweightMode = state.lightweightMode,
+                                    topInsetPx = 0,
+                                    topObstructionPx = 0f,
+                                    bottomObstructionPx = 0f,
+                                    focusCenterRatio = state.lyricFocusCenterRatio,
+                                    typography = lyricTypography,
+                                    fontWeight = state.lyricFontWeight,
+                                    blurRadiusOffsetPx = state.lyricBlurOffsetPx,
+                                    lyricOffsetMs = state.lyricOffsetMs,
+                                    acrylicEnabled = state.acrylicEnabled,
+                                    acrylicEdgeColor = darkBase,
+                                    hazeState = playerHazeState,
+                                    onCopyLyricLine = { primary, trans -> viewModel.copyLyricLine(context, primary, trans) },
+                                    onSearchOnlineLyrics = onOpenOnlineLyrics,
+                                    onImportLyrics = onImportLyrics,
+                                    modifier = Modifier
+                                        .weight(rightWeight)
+                                        .fillMaxHeight()
+                                        .padding(horizontal = 8.dp),
+                                )
+                            }
+                        }
+
+                        // Floating wide top bar (zero-jump fade)
+                        if (chromeAlpha > 0.01f) {
+                            Row(
+                                modifier = Modifier
+                                    .align(Alignment.TopCenter)
+                                    .fillMaxWidth()
+                                    .graphicsLayer {
+                                        alpha = chromeAlpha
+                                        translationY = -topShiftPx * (1f - chromeAlpha)
+                                    }
+                                    .pullDownToDismiss(onPullDrag, onPullRelease)
+                                    .padding(
+                                        horizontal = 18.dp,
+                                        vertical = if (windowInfo.isShortHeight) 6.dp else 10.dp,
+                                    ),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                FluentSubtleIconButton(
+                                    onClick = onDismiss,
+                                    imageVector = FluentIcons.ChevronDown,
+                                    contentDescription = "收起播放器",
+                                    tint = Color.White,
+                                    containerColor = if (isAppleImmersive) Color.Transparent else Color.White.copy(alpha = 0.10f),
+                                    size = 36.dp,
+                                    iconSize = 19.dp,
+                                )
+                                TrackSwipeContainer(
+                                    trackKey = currentTrack?.id ?: "",
+                                    onSwipeNext = { viewModel.skipNext() },
+                                    onSwipePrevious = { viewModel.skipPrevious() },
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(if (isAppleImmersive) Color.Transparent else Color.White.copy(alpha = 0.08f))
+                                            .then(
+                                                if (!isAppleImmersive) Modifier.border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(10.dp))
+                                                else Modifier,
+                                            )
+                                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        FluentText(
+                                            text = currentTrack?.displayTitle ?: "未选择曲目",
+                                            style = FluentTheme.typography.bodyStrong,
+                                            color = Color.White.copy(alpha = whitePalette.primaryAlpha),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f, fill = false),
+                                        )
+                                        FluentText(
+                                            text = "·",
+                                            style = FluentTheme.typography.caption,
+                                            color = Color.White.copy(alpha = 0.45f),
+                                        )
+                                        FluentText(
+                                            text = state.lyricSourceLabel,
+                                            style = FluentTheme.typography.badge,
+                                            color = if (isAppleImmersive) Color.White.copy(alpha = whitePalette.secondaryAlpha) else playerAccentLight,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        if (state.incognitoMode) {
+                                            FluentBadge(
+                                                text = "无痕",
+                                                containerColor = Color.White.copy(alpha = 0.22f),
+                                                contentColor = Color.White,
+                                            )
+                                        }
+                                    }
+                                }
+                                TopRightActionButtons(
+                                    actions = topRightActions,
+                                    state = state,
+                                    pureMode = pureMode,
+                                    isAppleImmersive = isAppleImmersive,
+                                    whitePalette = whitePalette,
+                                    accentColor = playerAccent,
+                                    accentLightColor = playerAccentLight,
+                                    compact = false,
+                                    onAction = dispatchAction,
+                                )
+                            }
+                        }
+
+                        // Floating pure-mode bottom dock (zero-jump fade)
+                        if (pureMode && chromeAlpha > 0.01f) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .fillMaxWidth()
+                                    .graphicsLayer {
+                                        alpha = chromeAlpha
+                                        translationY = bottomShiftPx * (1f - chromeAlpha)
+                                        val s = 0.985f + 0.015f * chromeAlpha
+                                        scaleX = s
+                                        scaleY = s
+                                    }
+                                    .padding(horizontal = 24.dp, vertical = 12.dp),
+                            ) {
+                                LyricsDockHost(
+                                    state = state,
+                                    viewModel = viewModel,
+                                    pureMode = true,
+                                    hazeState = playerHazeState,
+                                    tintSeed = seed,
+                                    whitePalette = whitePalette,
+                                    accentColor = playerAccent,
+                                    onAccentColor = onPlayerAccent,
+                                    bottomActions = bottomActions,
+                                    onAction = dispatchAction,
+                                )
+                            }
+                        }
+                    }
+                } else if (state.playerLayoutStyle != PlayerLayoutStyle.CLASSIC_FLUENT) {
+                    // Style 2 (Lyrics Integrated, Ref Image 2) & Style 3 (Minimal Cover, Ref Image 3)
+                    IntegratedPortraitPlayerBody(
+                        state = state,
+                        viewModel = viewModel,
+                        layoutStyle = state.playerLayoutStyle,
+                        hazeState = playerHazeState,
+                        darkBase = darkBase,
+                        seedColor = seed,
+                        whitePalette = whitePalette,
+                        accentColor = playerAccent,
+                        onSwitchLayout = { viewModel.setPlayerLayoutStyle(it) },
+                        onDismiss = onDismiss,
+                        onOpenQueue = onOpenQueue,
+                        onOpenOnlineLyrics = onOpenOnlineLyrics,
+                        onOpenTags = onOpenTags,
+                        onOpenMore = onOpenMore,
+                        onOpenViper = onOpenViper,
+                        onImportLyrics = onImportLyrics,
+                        onCopyLyricLine = { primary, trans -> viewModel.copyLyricLine(context, primary, trans) },
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .pullDownToDismiss(onPullDrag, onPullRelease),
+                    )
+                } else {
+                    // Classic Fluent Portrait layout with measured, IDENTICAL bottom controls height across Cover & Lyrics!
+                    var topBarHeightPx by remember { mutableIntStateOf(with(density) { 64.dp.roundToPx() }) }
+                    var miniHeaderHeightPx by remember { mutableIntStateOf(with(density) { 62.dp.roundToPx() }) }
+                    var bottomControlsHeightPx by remember { mutableIntStateOf(with(density) { 166.dp.roundToPx() }) }
+                    val effectiveTopObsPx = (topBarHeightPx + if (!pureMode && activeTab == 1) miniHeaderHeightPx else 0) * chromeAlpha
+                    val effectiveBottomObsPx = bottomControlsHeightPx * chromeAlpha
+                    val bottomReserveDp = with(density) { bottomControlsHeightPx.toDp() }
+                    val topReserveDp = with(density) { topBarHeightPx.toDp() }
+
+                    val curvePreset = LocalMotionCurvePreset.current
+                    AnimatedContent(
+                        targetState = activeTab,
+                        transitionSpec = { fluentTabSlideTransition(forward = targetState > initialState, preset = curvePreset) },
+                        modifier = Modifier.fillMaxSize(),
+                        label = "nowPlayingTab",
+                    ) { tab ->
+                        if (tab == 0) {
+                            AlbumViewBody(
+                                state = state,
+                                viewModel = viewModel,
+                                pureMode = pureMode,
+                                topReserveDp = topReserveDp,
+                                bottomReserveDp = bottomReserveDp,
+                                accentColor = playerAccent,
+                                accentLightColor = playerAccentLight,
+                                onPullDrag = onPullDrag,
+                                onPullRelease = onPullRelease,
+                                onArtworkTap = {
+                                    if (pureMode) {
+                                        if (controlsVisibleInPure) controlsVisibleInPure = false
+                                        else bumpPureTimer()
+                                    } else {
+                                        onChangeTab(1)
+                                    }
+                                },
+                            )
+                        } else {
+                            // Full-height lyrics surface strictly honors measured top & bottom control bounds!
+                            Box(modifier = Modifier.fillMaxSize()) {
+                                LyricsSurface(
+                                    viewModel = viewModel,
+                                    hasLyrics = state.preparedLyric != null,
+                                    lyricVersion = state.lyricVersion,
+                                    preparedSong = state.preparedLyric,
+                                    protectedPhrases = state.protectedPhrases,
+                                    showTranslation = state.showTranslation,
+                                    showPronunciation = state.showPronunciation,
+                                    distanceBlur = state.distanceBlur,
+                                    lightweightMode = state.lightweightMode,
+                                    topInsetPx = effectiveTopObsPx.roundToInt(),
+                                    topObstructionPx = effectiveTopObsPx,
+                                    bottomObstructionPx = effectiveBottomObsPx,
+                                    focusCenterRatio = state.lyricFocusCenterRatio,
+                                    typography = lyricTypography,
+                                    fontWeight = state.lyricFontWeight,
+                                    blurRadiusOffsetPx = state.lyricBlurOffsetPx,
+                                    lyricOffsetMs = state.lyricOffsetMs,
+                                    acrylicEnabled = state.acrylicEnabled,
+                                    acrylicEdgeColor = darkBase,
+                                    hazeState = playerHazeState,
+                                    onSingleTapLyrics = {
+                                        if (pureMode) {
+                                            if (controlsVisibleInPure) controlsVisibleInPure = false
+                                            else bumpPureTimer()
+                                        } else {
+                                            onChangeTab(0)
+                                        }
+                                    },
+                                    onCopyLyricLine = { primary, trans -> viewModel.copyLyricLine(context, primary, trans) },
+                                    onSearchOnlineLyrics = onOpenOnlineLyrics,
+                                    onImportLyrics = onImportLyrics,
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+
+                                // Unified song info header card in lyrics view (matches Classic Fluent / Transparent Immersive)
+                                if (chromeAlpha > 0.01f) {
+                                    val isCurrentFav = currentTrack?.ncmSongId?.let { it in state.activeFavoriteSongIds } == true
+                                    TrackSwipeContainer(
+                                        trackKey = currentTrack?.id ?: "",
+                                        onSwipeNext = { viewModel.skipNext() },
+                                        onSwipePrevious = { viewModel.skipPrevious() },
+                                        modifier = Modifier
+                                            .align(Alignment.TopCenter)
+                                            .fillMaxWidth()
+                                            .padding(top = topReserveDp)
+                                            .onSizeChanged { miniHeaderHeightPx = it.height }
+                                            .graphicsLayer {
+                                                alpha = chromeAlpha
+                                                translationY = -topShiftPx * (1f - chromeAlpha)
+                                            }
+                                            .pullDownToDismiss(onPullDrag, onPullRelease)
+                                            .padding(horizontal = 16.dp, vertical = 4.dp),
+                                    ) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(FluentTheme.shapes.cardRadius))
+                                                .background(if (isAppleImmersive) Color.Transparent else Color(0x9E20242C))
+                                                .then(
+                                                    if (!isAppleImmersive) Modifier.border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(FluentTheme.shapes.cardRadius))
+                                                    else Modifier,
+                                                )
+                                                .clickable { onChangeTab(0) }
+                                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(42.dp)
+                                                    .clip(RoundedCornerShape(FluentTheme.shapes.controlRadius))
+                                                    .background(Color.White.copy(alpha = 0.14f)),
+                                                contentAlignment = Alignment.Center,
+                                            ) {
+                                                if (artwork != null) {
+                                                    Image(
+                                                        bitmap = artwork.asImageBitmap(),
+                                                        contentDescription = null,
+                                                        contentScale = ContentScale.Crop,
+                                                        modifier = Modifier.fillMaxSize(),
+                                                    )
+                                                } else {
+                                                    FluentIcon(
+                                                        imageVector = FluentIcons.MusicNote,
+                                                        contentDescription = null,
+                                                        tint = Color.White,
+                                                        modifier = Modifier.size(19.dp),
+                                                    )
+                                                }
+                                            }
+                                            Spacer(Modifier.width(10.dp))
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                FluentText(
+                                                    text = currentTrack?.displayTitle ?: "未选择曲目",
+                                                    style = FluentTheme.typography.subtitle,
+                                                    color = Color.White.copy(alpha = whitePalette.primaryAlpha),
+                                                    maxLines = 1,
+                                                    modifier = Modifier.basicMarquee(),
+                                                )
+                                                FluentText(
+                                                    text = currentTrack?.displayArtist ?: "导入音频开始播放",
+                                                    style = FluentTheme.typography.caption,
+                                                    color = Color.White.copy(alpha = whitePalette.secondaryAlpha),
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                            }
+                                            if (currentTrack?.ncmSongId != null) {
+                                                FluentSubtleIconButton(
+                                                    onClick = { viewModel.toggleCurrentNcmLocalFavorite() },
+                                                    imageVector = if (isCurrentFav) FluentIcons.HeartFilled else FluentIcons.Heart,
+                                                    contentDescription = if (isCurrentFav) "取消收藏" else "收藏",
+                                                    tint = if (isCurrentFav) Color(0xFFFF6B81) else Color.White.copy(alpha = whitePalette.primaryAlpha),
+                                                    containerColor = Color.Transparent,
+                                                    size = 34.dp,
+                                                    iconSize = 18.dp,
+                                                )
+                                            }
+                                            FluentSubtleIconButton(
+                                                onClick = { onChangeTab(0) },
+                                                imageVector = FluentIcons.Album,
+                                                contentDescription = "切换至封面",
+                                                tint = Color.White.copy(alpha = whitePalette.secondaryAlpha),
+                                                containerColor = Color.Transparent,
+                                                size = 34.dp,
+                                                iconSize = 18.dp,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // SINGLE shared stationary bottom controls container: guarantees IDENTICAL height on Cover & Lyrics!
+                    if (chromeAlpha > 0.01f) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .fillMaxWidth()
+                                .onSizeChanged { bottomControlsHeightPx = it.height }
+                                .graphicsLayer {
+                                    alpha = chromeAlpha
+                                    translationY = bottomShiftPx * (1f - chromeAlpha)
+                                    val s = 0.985f + 0.015f * chromeAlpha
+                                    scaleX = s
+                                    scaleY = s
+                                }
+                                .padding(horizontal = 20.dp, vertical = 10.dp),
+                        ) {
+                            AlbumControlsHost(
+                                state = state,
+                                viewModel = viewModel,
+                                pureMode = pureMode,
+                                hazeState = playerHazeState,
+                                tintSeed = seed,
+                                whitePalette = whitePalette,
+                                accentColor = playerAccent,
+                                accentLightColor = playerAccentLight,
+                                onAccentColor = onPlayerAccent,
+                                bottomActions = bottomActions,
+                                compact = false,
+                                onAction = dispatchAction,
+                            )
+                        }
+                    }
+
+                    // Overlaid Portrait Top Bar (measured for exact lyric topObstructionPx!)
+                    if (chromeAlpha > 0.01f) {
+                        Column(
+                            modifier = Modifier
+                                .align(Alignment.TopCenter)
+                                .fillMaxWidth()
+                                .onSizeChanged { topBarHeightPx = it.height }
+                                .graphicsLayer {
+                                    alpha = chromeAlpha
+                                    translationY = -topShiftPx * (1f - chromeAlpha)
+                                }
+                                .pullDownToDismiss(onPullDrag, onPullRelease)
+                                .padding(horizontal = 16.dp, vertical = 8.dp),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.CenterHorizontally)
+                                    .width(44.dp)
+                                    .height(4.dp)
+                                    .clip(RoundedCornerShape(2.dp))
+                                    .background(Color.White.copy(alpha = 0.36f)),
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                FluentSubtleIconButton(
+                                    onClick = onDismiss,
+                                    imageVector = FluentIcons.ChevronDown,
+                                    contentDescription = "收起播放器",
+                                    tint = Color.White.copy(alpha = whitePalette.primaryAlpha),
+                                    containerColor = if (isAppleImmersive) Color.Transparent else Color.White.copy(alpha = 0.10f),
+                                    size = 36.dp,
+                                    iconSize = 19.dp,
+                                )
+                                if (!state.hidePlayerTabBar) {
+                                    FluentPivotTabs(
+                                        tabs = listOf("专辑", "歌词"),
+                                        selectedIndex = activeTab,
+                                        onSelect = {
+                                            bumpPureTimer()
+                                            onChangeTab(it)
+                                        },
+                                        modifier = Modifier.weight(1f),
+                                        containerColor = if (isAppleImmersive) Color.Transparent else Color.White.copy(alpha = 0.10f),
+                                        selectedTabColor = if (isAppleImmersive) Color.Transparent else Color.White.copy(alpha = 0.22f),
+                                        borderColor = if (isAppleImmersive) Color.Transparent else Color.White.copy(alpha = 0.16f),
+                                        activeTextColor = Color.White,
+                                        inactiveTextColor = Color.White.copy(alpha = 0.62f),
+                                        accentColor = if (isAppleImmersive) Color.White else playerAccent,
+                                    )
+                                } else {
+                                    Spacer(Modifier.weight(1f))
+                                }
+                                TopRightActionButtons(
+                                    actions = topRightActions,
+                                    state = state,
+                                    pureMode = pureMode,
+                                    isAppleImmersive = isAppleImmersive,
+                                    whitePalette = whitePalette,
+                                    accentColor = playerAccent,
+                                    accentLightColor = playerAccentLight,
+                                    compact = topRightActions.size >= 2,
+                                    onAction = dispatchAction,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun Modifier.pullDownToDismiss(
+    onDragDelta: (Float) -> Unit,
+    onRelease: (velocityY: Float) -> Unit,
+): Modifier = pointerInput(Unit) {
+    awaitEachGesture {
+        val down = awaitFirstDown(requireUnconsumed = false)
+        val tracker = VelocityTracker()
+        tracker.addPosition(down.uptimeMillis, down.position)
+        var acceptedDownward = false
+        val dragChange = awaitVerticalTouchSlopOrCancellation(down.id) { change, over ->
+            if (over > 0f) {
+                acceptedDownward = true
+                change.consume()
+                tracker.addPosition(change.uptimeMillis, change.position)
+                onDragDelta(over)
+            }
+        }
+        if (dragChange != null && acceptedDownward) {
+            val finished = verticalDrag(dragChange.id) { change ->
+                val dy = change.positionChange().y
+                tracker.addPosition(change.uptimeMillis, change.position)
+                change.consume()
+                onDragDelta(dy)
+            }
+            if (finished) {
+                onRelease(tracker.calculateVelocity().y)
+            } else {
+                onRelease(0f)
+            }
+        }
+    }
+}
+
+@Composable
+private fun TopRightActionButtons(
+    actions: List<PlayerActionButton>,
+    state: PlayerUiState,
+    pureMode: Boolean,
+    isAppleImmersive: Boolean,
+    whitePalette: ImmersiveWhitePalette,
+    accentColor: Color,
+    accentLightColor: Color,
+    compact: Boolean,
+    onAction: (PlayerActionButton) -> Unit,
+) {
+    val btnSize = if (compact) 32.dp else 36.dp
+    val iconSize = if (compact) 16.dp else 18.dp
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(if (compact) 5.dp else 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        actions.forEach { action ->
+            val highlighted = (action == PlayerActionButton.PURE_MODE && pureMode) ||
+                (action == PlayerActionButton.INCOGNITO && state.incognitoMode) ||
+                (action == PlayerActionButton.REPEAT_MODE && state.queue.repeatMode != RepeatMode.LIST)
+            val tint = if (isAppleImmersive) {
+                Color.White.copy(alpha = if (highlighted) 1f else whitePalette.primaryAlpha)
+            } else {
+                if (highlighted) accentLightColor else Color.White
+            }
+            val bg = if (isAppleImmersive) {
+                Color.Transparent
+            } else {
+                if (highlighted) accentColor.copy(alpha = 0.28f) else Color.White.copy(alpha = 0.10f)
+            }
+            FluentSubtleIconButton(
+                onClick = { onAction(action) },
+                imageVector = actionIconFor(action, state),
+                contentDescription = action.label,
+                tint = tint,
+                containerColor = bg,
+                size = btnSize,
+                iconSize = iconSize,
+            )
+        }
+    }
+}
+
+@Composable
+private fun TrackSwipeContainer(
+    trackKey: String,
+    onSwipeNext: () -> Unit,
+    onSwipePrevious: () -> Unit,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit,
+) {
+    val density = LocalDensity.current
+    val maxOffsetPx = with(density) { 42.dp.toPx() }
+    val thresholdPx = with(density) { 64.dp.toPx() }
+    var rawDragX by remember(trackKey) { mutableFloatStateOf(0f) }
+    val motionProfile = LocalMotionCurvePreset.current.profile()
+    val animatedOffsetX by animateFloatAsState(
+        targetValue = rawDragX,
+        animationSpec = tween(durationMillis = motionProfile.standardDurationMs, easing = motionProfile.standard),
+        label = "trackSwipeOffset",
+    )
+    val latestNext by rememberUpdatedState(onSwipeNext)
+    val latestPrev by rememberUpdatedState(onSwipePrevious)
+
+    Box(
+        modifier = modifier
+            .pointerInput(trackKey) {
+                detectHorizontalDragGestures(
+                    onDragStart = { rawDragX = 0f },
+                    onHorizontalDrag = { change, dragAmount ->
+                        change.consume()
+                        rawDragX = (rawDragX + dragAmount * 0.7f).coerceIn(-maxOffsetPx, maxOffsetPx)
+                    },
+                    onDragEnd = {
+                        when {
+                            rawDragX <= -thresholdPx * 0.55f -> latestNext()
+                            rawDragX >= thresholdPx * 0.55f -> latestPrev()
+                        }
+                        rawDragX = 0f
+                    },
+                    onDragCancel = { rawDragX = 0f },
+                )
+            }
+            .graphicsLayer {
+                translationX = animatedOffsetX
+            },
+    ) {
+        content()
+    }
+}
+
+@Composable
+private fun LyricsDockHost(
+    state: PlayerUiState,
+    viewModel: PlayerViewModel,
+    pureMode: Boolean,
+    hazeState: HazeState,
+    tintSeed: Color,
+    whitePalette: ImmersiveWhitePalette,
+    accentColor: Color,
+    onAccentColor: Color,
+    bottomActions: List<PlayerActionButton>,
+    onAction: (PlayerActionButton) -> Unit,
+) {
+    val curvePreset = LocalMotionCurvePreset.current
+    AnimatedContent(
+        targetState = state.playerControlsStyle,
+        transitionSpec = { fluentCrossfadeTransition(preset = curvePreset) },
+        label = "lyricsControlsStyle",
+    ) { style ->
+        if (style == PlayerControlsStyle.MACOS_IMMERSIVE) {
+            AppleImmersiveWhiteControls(
+                state = state,
+                viewModel = viewModel,
+                pureMode = pureMode,
+                hazeState = hazeState,
+                tintSeed = tintSeed,
+                palette = whitePalette,
+                bottomActions = bottomActions,
+                compact = true,
+                showSourceLabel = true,
+                onAction = onAction,
+            )
+        } else {
+            LyricsDockControls(
+                state = state,
+                viewModel = viewModel,
+                pureMode = pureMode,
+                hazeState = hazeState,
+                accentColor = accentColor,
+                onAccentColor = onAccentColor,
+                leftAction = bottomActions.getOrNull(0) ?: PlayerActionButton.QUEUE,
+                rightAction = bottomActions.getOrNull(1) ?: PlayerActionButton.PURE_MODE,
+                onAction = onAction,
+            )
+        }
+    }
+}
+
+@Composable
+private fun LyricsDockControls(
+    state: PlayerUiState,
+    viewModel: PlayerViewModel,
+    pureMode: Boolean,
+    hazeState: HazeState,
+    accentColor: Color,
+    onAccentColor: Color,
+    leftAction: PlayerActionButton,
+    rightAction: PlayerActionButton,
+    onAction: (PlayerActionButton) -> Unit,
+) {
+    val duration = state.durationMs.coerceAtLeast(1L)
+    val leftHighlighted = (leftAction == PlayerActionButton.PURE_MODE && pureMode) ||
+        (leftAction == PlayerActionButton.INCOGNITO && state.incognitoMode) ||
+        (leftAction == PlayerActionButton.REPEAT_MODE && state.queue.repeatMode != RepeatMode.LIST)
+    val rightHighlighted = (rightAction == PlayerActionButton.PURE_MODE && pureMode) ||
+        (rightAction == PlayerActionButton.INCOGNITO && state.incognitoMode) ||
+        (rightAction == PlayerActionButton.REPEAT_MODE && state.queue.repeatMode != RepeatMode.LIST)
+
+    FluentAcrylicSurface(
+        acrylicEnabled = state.acrylicEnabled,
+        hazeState = hazeState,
+        blurRadius = 28.dp,
+        shape = RoundedCornerShape(FluentTheme.shapes.cardRadius),
+        tintColor = Color(0xB8202020),
+        borderColor = Color.White.copy(alpha = 0.12f),
+        ambientColor = accentColor,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+        ) {
+            FluentSlider(
+                value = state.positionMs.toFloat().coerceIn(0f, duration.toFloat()),
+                onValueChange = { viewModel.previewSeek(it.toLong()) },
+                onValueChangeFinished = { viewModel.seekTo(it.toLong()) },
+                valueRange = 0f..duration.toFloat(),
+                trackColor = Color.White.copy(alpha = 0.24f),
+                activeTrackColor = accentColor,
+                thumbOuterColor = Color(0xFF28303D),
+                thumbStrokeColor = Color.White.copy(alpha = 0.28f),
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                FluentText(
+                    text = formatTime(state.positionMs),
+                    style = FluentTheme.typography.badge,
+                    color = Color.White.copy(alpha = 0.72f),
+                )
+                FluentText(
+                    text = state.lyricSourceLabel,
+                    style = FluentTheme.typography.badge,
+                    color = Color.White.copy(alpha = 0.56f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(horizontal = 8.dp),
+                )
+                FluentText(
+                    text = formatTime(state.durationMs),
+                    style = FluentTheme.typography.badge,
+                    color = Color.White.copy(alpha = 0.72f),
+                )
+            }
+            Spacer(Modifier.height(6.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                FluentSubtleIconButton(
+                    onClick = { onAction(leftAction) },
+                    imageVector = actionIconFor(leftAction, state),
+                    contentDescription = leftAction.label,
+                    tint = if (leftHighlighted) accentColor else Color.White.copy(alpha = 0.85f),
+                    size = 38.dp,
+                    iconSize = 19.dp,
+                )
+                FluentSubtleIconButton(
+                    onClick = { viewModel.skipPrevious() },
+                    imageVector = FluentIcons.SkipPrevious,
+                    contentDescription = "上一首",
+                    tint = Color.White,
+                    size = 42.dp,
+                    iconSize = 22.dp,
+                )
+                FluentAccentButton(
+                    onClick = { viewModel.togglePlayPause() },
+                    accentColor = accentColor,
+                    contentColor = onAccentColor,
+                    contentPadding = PaddingValues(0.dp),
+                    modifier = Modifier.size(46.dp),
+                ) {
+                    FluentIcon(
+                        imageVector = if (state.isPlaying) FluentIcons.Pause else FluentIcons.Play,
+                        contentDescription = if (state.isPlaying) "暂停" else "播放",
+                        tint = onAccentColor,
+                        modifier = Modifier.size(22.dp),
+                    )
+                }
+                FluentSubtleIconButton(
+                    onClick = { viewModel.skipNext() },
+                    imageVector = FluentIcons.SkipNext,
+                    contentDescription = "下一首",
+                    tint = Color.White,
+                    size = 42.dp,
+                    iconSize = 22.dp,
+                )
+                FluentSubtleIconButton(
+                    onClick = { onAction(rightAction) },
+                    imageVector = actionIconFor(rightAction, state),
+                    contentDescription = rightAction.label,
+                    tint = if (rightHighlighted) accentColor else Color.White.copy(alpha = 0.85f),
+                    size = 38.dp,
+                    iconSize = 19.dp,
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Apple Music–inspired pure-white playback controls whose opacity adapts dynamically
+ * to the perceived luminance of the artwork backdrop (`ImmersiveWhitePalette`).
+ */
+@Composable
+private fun AppleImmersiveWhiteControls(
+    state: PlayerUiState,
+    viewModel: PlayerViewModel,
+    pureMode: Boolean,
+    hazeState: HazeState,
+    tintSeed: Color,
+    palette: ImmersiveWhitePalette,
+    bottomActions: List<PlayerActionButton>,
+    compact: Boolean,
+    showSourceLabel: Boolean = false,
+    onAction: (PlayerActionButton) -> Unit,
+) {
+    val duration = state.durationMs.coerceAtLeast(1L)
+    val playBtnSize = if (compact) 52.dp else 64.dp
+    val skipBtnSize = if (compact) 42.dp else 48.dp
+
+    val glassStyle = remember(palette.pillAlpha) {
+        HazeStyle(
+            backgroundColor = Color.Transparent,
+            tints = listOf(HazeTint(Color.White.copy(alpha = palette.pillAlpha))),
+            blurRadius = 22.dp,
+            noiseFactor = 0.10f,
+        )
+    }
+    val gradientStartColor = lerp(tintSeed, Color.White, 0.38f)
+    val playFillBrush = Brush.verticalGradient(
+        colors = listOf(
+            gradientStartColor.copy(alpha = (palette.pillAlpha * 0.72f).coerceIn(0.10f, 0.36f)),
+            Color.White.copy(alpha = (palette.pillAlpha + 0.18f).coerceAtMost(0.56f)),
+        ),
+    )
+    val chipFillBrush = Brush.verticalGradient(
+        colors = listOf(
+            gradientStartColor.copy(alpha = (palette.pillAlpha * 0.56f).coerceIn(0.08f, 0.28f)),
+            Color.White.copy(alpha = (palette.pillAlpha + 0.10f).coerceAtMost(0.42f)),
+        ),
+    )
+    val chipActiveFillBrush = Brush.verticalGradient(
+        colors = listOf(
+            gradientStartColor.copy(alpha = (palette.pillAlpha + 0.08f).coerceAtMost(0.42f)),
+            Color.White.copy(alpha = (palette.pillAlpha + 0.22f).coerceAtMost(0.58f)),
+        ),
+    )
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 4.dp, vertical = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(if (compact) 10.dp else 14.dp),
+    ) {
+        // Apple Music expanding capsule scrubber (color gradients cleanly to luminous white)
+        Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            AppleImmersiveSlider(
+                value = state.positionMs.toFloat().coerceIn(0f, duration.toFloat()),
+                valueRange = 0f..duration.toFloat(),
+                tintSeed = tintSeed,
+                palette = palette,
+                onValueChange = { viewModel.previewSeek(it.toLong()) },
+                onValueChangeFinished = { viewModel.seekTo(it.toLong()) },
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                FluentText(
+                    text = formatTime(state.positionMs),
+                    style = FluentTheme.typography.badge,
+                    color = Color.White.copy(alpha = palette.secondaryAlpha),
+                )
+                if (showSourceLabel) {
+                    FluentText(
+                        text = state.lyricSourceLabel,
+                        style = FluentTheme.typography.badge,
+                        color = Color.White.copy(alpha = palette.secondaryAlpha * 0.85f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 8.dp),
+                    )
+                }
+                FluentText(
+                    text = formatTime(state.durationMs),
+                    style = FluentTheme.typography.badge,
+                    color = Color.White.copy(alpha = palette.secondaryAlpha),
+                )
+            }
+        }
+
+        // Pure white Apple Music transport controls row with luminance-driven gradient-to-white glass
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceEvenly,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            val repeatActive = state.queue.repeatMode != RepeatMode.LIST
+            val repeatIcon = when (state.queue.repeatMode) {
+                RepeatMode.ONE -> FluentIcons.RepeatOne
+                RepeatMode.SHUFFLE -> FluentIcons.Shuffle
+                else -> FluentIcons.RepeatAll
+            }
+            AppleWhiteGlassCircleButton(
+                icon = repeatIcon,
+                contentDescription = "播放模式",
+                size = if (compact) 36.dp else 40.dp,
+                iconSize = if (compact) 18.dp else 20.dp,
+                highlighted = repeatActive,
+                palette = palette,
+                fillBrush = if (repeatActive) chipActiveFillBrush else chipFillBrush,
+                hazeState = if (state.acrylicEnabled) hazeState else null,
+                glassStyle = glassStyle,
+                onClick = { viewModel.cycleRepeatMode() },
+            )
+            Box(
+                modifier = Modifier
+                    .size(skipBtnSize)
+                    .clip(CircleShape)
+                    .clickable { viewModel.skipPrevious() },
+                contentAlignment = Alignment.Center,
+            ) {
+                FluentIcon(
+                    imageVector = FluentIcons.SkipPrevious,
+                    contentDescription = "上一首",
+                    tint = Color.White.copy(alpha = palette.primaryAlpha),
+                    modifier = Modifier.size(if (compact) 28.dp else 32.dp),
+                )
+            }
+            // Luminous transparent Play / Pause button (no background fill, no border)
+            Box(
+                modifier = Modifier
+                    .size(playBtnSize)
+                    .clip(CircleShape)
+                    .clickable { viewModel.togglePlayPause() },
+                contentAlignment = Alignment.Center,
+            ) {
+                FluentIcon(
+                    imageVector = if (state.isPlaying) FluentIcons.Pause else FluentIcons.Play,
+                    contentDescription = if (state.isPlaying) "暂停" else "播放",
+                    tint = Color.White.copy(alpha = palette.primaryAlpha),
+                    modifier = Modifier.size(if (compact) 30.dp else 36.dp),
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .size(skipBtnSize)
+                    .clip(CircleShape)
+                    .clickable { viewModel.skipNext() },
+                contentAlignment = Alignment.Center,
+            ) {
+                FluentIcon(
+                    imageVector = FluentIcons.SkipNext,
+                    contentDescription = "下一首",
+                    tint = Color.White.copy(alpha = palette.primaryAlpha),
+                    modifier = Modifier.size(if (compact) 28.dp else 32.dp),
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .height(if (compact) 34.dp else 38.dp)
+                    .clip(CircleShape)
+                    .clickable {
+                        val speeds = listOf(0.75f, 1.0f, 1.25f, 1.5f)
+                        val idx = speeds.indexOfFirst { kotlin.math.abs(it - state.playbackSpeed) < 0.05f }
+                        viewModel.setPlaybackSpeed(speeds[(idx + 1) % speeds.size])
+                    }
+                    .padding(horizontal = 10.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                FluentText(
+                    text = "${state.playbackSpeed}x",
+                    style = FluentTheme.typography.badge,
+                    color = Color.White.copy(alpha = palette.primaryAlpha),
+                )
+            }
+        }
+
+        // Transparent bottom quick-action items (highlighted with bright white + dot indicator)
+        Row(
+            modifier = Modifier
+                .horizontalScroll(rememberScrollState())
+                .padding(bottom = if (compact) 0.dp else 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            bottomActions.forEach { action ->
+                val highlighted = (action == PlayerActionButton.PURE_MODE && pureMode) ||
+                    (action == PlayerActionButton.INCOGNITO && state.incognitoMode) ||
+                    (action == PlayerActionButton.REPEAT_MODE && state.queue.repeatMode != RepeatMode.LIST)
+                val label = if (action == PlayerActionButton.SPEED) "${state.playbackSpeed}x" else action.shortLabel
+                Row(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .clickable { onAction(action) }
+                        .padding(horizontal = 12.dp, vertical = if (compact) 6.dp else 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    FluentIcon(
+                        imageVector = actionIconFor(action, state),
+                        contentDescription = null,
+                        tint = Color.White.copy(alpha = if (highlighted) 1f else palette.secondaryAlpha),
+                        modifier = Modifier.size(13.dp),
+                    )
+                    FluentText(
+                        text = label,
+                        style = FluentTheme.typography.badge,
+                        color = Color.White.copy(alpha = if (highlighted) 1f else palette.secondaryAlpha),
+                        maxLines = 1,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AppleWhiteGlassCircleButton(
+    icon: ImageVector,
+    contentDescription: String,
+    size: Dp,
+    iconSize: Dp,
+    highlighted: Boolean,
+    palette: ImmersiveWhitePalette,
+    fillBrush: Brush,
+    hazeState: HazeState?,
+    glassStyle: HazeStyle,
+    onClick: () -> Unit,
+) {
+    Box(
+        modifier = Modifier
+            .size(size)
+            .clip(CircleShape)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        FluentIcon(
+            imageVector = icon,
+            contentDescription = contentDescription,
+            tint = Color.White.copy(alpha = if (highlighted) 1f else palette.secondaryAlpha),
+            modifier = Modifier.size(iconSize),
+        )
+        if (highlighted) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 2.dp)
+                    .size(4.dp)
+                    .clip(CircleShape)
+                    .background(Color.White),
+            )
+        }
+    }
+}
+
+@Composable
+private fun AppleImmersiveSlider(
+    value: Float,
+    valueRange: ClosedFloatingPointRange<Float>,
+    tintSeed: Color,
+    palette: ImmersiveWhitePalette,
+    onValueChange: (Float) -> Unit,
+    onValueChangeFinished: (Float) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var dragging by remember { mutableStateOf(false) }
+    var dragFraction by remember { mutableFloatStateOf(0f) }
+    val span = (valueRange.endInclusive - valueRange.start).coerceAtLeast(1f)
+    val fraction = if (dragging) dragFraction else ((value - valueRange.start) / span).coerceIn(0f, 1f)
+    val motionProfile = LocalMotionCurvePreset.current.profile()
+    val trackHeight by animateDpAsState(
+        targetValue = if (dragging) 8.dp else 5.dp,
+        animationSpec = tween(durationMillis = motionProfile.standardDurationMs, easing = motionProfile.standard),
+        label = "appleSliderHeight",
+    )
+    val latestOnChange by rememberUpdatedState(onValueChange)
+    val latestOnFinish by rememberUpdatedState(onValueChangeFinished)
+
+    val trackBrush = Brush.horizontalGradient(
+        colors = listOf(
+            Color.White.copy(alpha = (palette.trackAlpha * 0.65f).coerceIn(0.08f, 0.35f)),
+            Color.White.copy(alpha = (palette.trackAlpha * 1.18f).coerceIn(0.16f, 0.48f)),
+        ),
+    )
+    val fillBrush = Brush.horizontalGradient(
+        colors = listOf(
+            lerp(tintSeed, Color.White, 0.35f).copy(alpha = (palette.gradientStartAlpha + 0.35f).coerceIn(0.45f, 0.90f)),
+            Color.White.copy(alpha = palette.gradientEndAlpha.coerceIn(0.75f, 1f)),
+        ),
+    )
+
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(26.dp)
+            .pointerInput(valueRange) {
+                detectTapGestures { offset ->
+                    val f = (offset.x / size.width.toFloat()).coerceIn(0f, 1f)
+                    val target = valueRange.start + f * span
+                    latestOnChange(target)
+                    latestOnFinish(target)
+                }
+            }
+            .pointerInput(valueRange) {
+                detectHorizontalDragGestures(
+                    onDragStart = { offset ->
+                        dragging = true
+                        dragFraction = (offset.x / size.width.toFloat()).coerceIn(0f, 1f)
+                        latestOnChange(valueRange.start + dragFraction * span)
+                    },
+                    onHorizontalDrag = { change, _ ->
+                        change.consume()
+                        dragFraction = (change.position.x / size.width.toFloat()).coerceIn(0f, 1f)
+                        latestOnChange(valueRange.start + dragFraction * span)
+                    },
+                    onDragEnd = {
+                        val target = valueRange.start + dragFraction * span
+                        dragging = false
+                        latestOnFinish(target)
+                    },
+                    onDragCancel = {
+                        dragging = false
+                    },
+                )
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(trackHeight)
+                .clip(CircleShape)
+                .background(trackBrush),
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(fraction)
+                    .fillMaxHeight()
+                    .clip(CircleShape)
+                    .background(fillBrush),
+            )
+        }
+    }
+}
+
+@Composable
+private fun TabletControlsPane(
+    state: PlayerUiState,
+    viewModel: PlayerViewModel,
+    pureMode: Boolean,
+    hazeState: HazeState,
+    tintSeed: Color,
+    whitePalette: ImmersiveWhitePalette,
+    accentColor: Color,
+    accentLightColor: Color,
+    onAccentColor: Color,
+    bottomActions: List<PlayerActionButton>,
+    onAction: (PlayerActionButton) -> Unit,
+) {
+    val curvePreset = LocalMotionCurvePreset.current
+    val motionProfile = curvePreset.profile()
+    val isAppleImmersive = state.playerControlsStyle == PlayerControlsStyle.MACOS_IMMERSIVE
+    val artScale by animateFloatAsState(
+        targetValue = if (state.isPlaying) 1f else 0.94f,
+        animationSpec = tween(durationMillis = motionProfile.enterDurationMs, easing = motionProfile.enterSpatial),
+        label = "tabletArtScale",
+    )
+
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val coverSize = minOf(maxWidth * 0.74f, maxHeight * 0.46f).coerceIn(140.dp, 320.dp)
+        Column(
+            modifier = Modifier.fillMaxSize(),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Spacer(Modifier.weight(0.55f))
+            TrackSwipeContainer(
+                trackKey = state.queue.currentTrack?.id ?: "",
+                onSwipeNext = { viewModel.skipNext() },
+                onSwipePrevious = { viewModel.skipPrevious() },
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(coverSize)
+                        .graphicsLayer {
+                            scaleX = artScale
+                            scaleY = artScale
+                        }
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Color.White.copy(alpha = 0.10f))
+                        .border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(12.dp)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    AnimatedContent(
+                        targetState = state.artworkBitmap,
+                        transitionSpec = { fluentCrossfadeTransition(preset = curvePreset) },
+                        label = "tabletArtworkSwap",
+                    ) { bmp ->
+                        if (bmp != null) {
+                            Image(
+                                bitmap = bmp.asImageBitmap(),
+                                contentDescription = "专辑封面（左右滑切歌）",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        } else {
+                            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                FluentIcon(
+                                    imageVector = FluentIcons.Album,
+                                    contentDescription = null,
+                                    tint = Color.White.copy(alpha = 0.68f),
+                                    modifier = Modifier.size(72.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(18.dp))
+            TrackMetaBlock(
+                state = state,
+                isAppleImmersive = isAppleImmersive,
+                accentColor = accentColor,
+                accentLightColor = accentLightColor,
+                compact = false,
+            )
+            Spacer(Modifier.weight(0.45f))
+            AlbumControlsHost(
+                state = state,
+                viewModel = viewModel,
+                pureMode = pureMode,
+                hazeState = hazeState,
+                tintSeed = tintSeed,
+                whitePalette = whitePalette,
+                accentColor = accentColor,
+                accentLightColor = accentLightColor,
+                onAccentColor = onAccentColor,
+                bottomActions = bottomActions,
+                compact = false,
+                onAction = onAction,
+            )
+        }
+    }
+}
+
+@Composable
+private fun PhoneLandscapeControlsPane(
+    state: PlayerUiState,
+    viewModel: PlayerViewModel,
+    pureMode: Boolean,
+    hazeState: HazeState,
+    tintSeed: Color,
+    whitePalette: ImmersiveWhitePalette,
+    accentColor: Color,
+    accentLightColor: Color,
+    onAccentColor: Color,
+    bottomActions: List<PlayerActionButton>,
+    onAction: (PlayerActionButton) -> Unit,
+) {
+    val curvePreset = LocalMotionCurvePreset.current
+    val motionProfile = curvePreset.profile()
+    val isAppleImmersive = state.playerControlsStyle == PlayerControlsStyle.MACOS_IMMERSIVE
+    val artScale by animateFloatAsState(
+        targetValue = if (state.isPlaying) 1f else 0.94f,
+        animationSpec = tween(durationMillis = motionProfile.enterDurationMs, easing = motionProfile.enterSpatial),
+        label = "landscapeArtScale",
+    )
+
+    Column(
+        modifier = Modifier.fillMaxSize(),
+        verticalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Spacer(Modifier.weight(0.25f))
+        TrackSwipeContainer(
+            trackKey = state.queue.currentTrack?.id ?: "",
+            onSwipeNext = { viewModel.skipNext() },
+            onSwipePrevious = { viewModel.skipPrevious() },
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(92.dp)
+                        .graphicsLayer {
+                            scaleX = artScale
+                            scaleY = artScale
+                        }
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(Color.White.copy(alpha = 0.10f))
+                        .border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(10.dp)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    AnimatedContent(
+                        targetState = state.artworkBitmap,
+                        transitionSpec = { fluentCrossfadeTransition(preset = curvePreset) },
+                        label = "landscapeArtworkSwap",
+                    ) { bmp ->
+                        if (bmp != null) {
+                            Image(
+                                bitmap = bmp.asImageBitmap(),
+                                contentDescription = "专辑封面（左右滑切歌）",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        } else {
+                            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                FluentIcon(
+                                    imageVector = FluentIcons.Album,
+                                    contentDescription = null,
+                                    tint = Color.White.copy(alpha = 0.68f),
+                                    modifier = Modifier.size(40.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+                Box(modifier = Modifier.weight(1f)) {
+                    TrackMetaBlock(
+                        state = state,
+                        isAppleImmersive = isAppleImmersive,
+                        accentColor = accentColor,
+                        accentLightColor = accentLightColor,
+                        compact = true,
+                    )
+                }
+            }
+        }
+        Spacer(Modifier.weight(0.25f))
+        AlbumControlsHost(
+            state = state,
+            viewModel = viewModel,
+            pureMode = pureMode,
+            hazeState = hazeState,
+            tintSeed = tintSeed,
+            whitePalette = whitePalette,
+            accentColor = accentColor,
+            accentLightColor = accentLightColor,
+            onAccentColor = onAccentColor,
+            bottomActions = bottomActions,
+            compact = true,
+            onAction = onAction,
+        )
+    }
+}
+
+@Composable
+private fun AlbumViewBody(
+    state: PlayerUiState,
+    viewModel: PlayerViewModel,
+    pureMode: Boolean,
+    topReserveDp: Dp,
+    bottomReserveDp: Dp,
+    accentColor: Color,
+    accentLightColor: Color,
+    onPullDrag: (Float) -> Unit,
+    onPullRelease: (Float) -> Unit,
+    onArtworkTap: () -> Unit,
+) {
+    val curvePreset = LocalMotionCurvePreset.current
+    val motionProfile = curvePreset.profile()
+    val isAppleImmersive = state.playerControlsStyle == PlayerControlsStyle.MACOS_IMMERSIVE
+    val artScale by animateFloatAsState(
+        targetValue = if (state.isPlaying) 1f else 0.93f,
+        animationSpec = tween(durationMillis = motionProfile.enterDurationMs, easing = motionProfile.enterSpatial),
+        label = "fluentArtScale",
+    )
+
+    BoxWithConstraints(
+        modifier = Modifier
+            .fillMaxSize()
+            .pullDownToDismiss(onPullDrag, onPullRelease),
+    ) {
+        val maxCoverByHeight = ((maxHeight - topReserveDp - bottomReserveDp) * 0.62f).coerceAtLeast(150.dp)
+        val coverSize = minOf(maxWidth * 0.80f, maxCoverByHeight)
+
+        // Centered artwork + title uses exact measured top & bottom control bounds!
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(start = 24.dp, end = 24.dp, top = topReserveDp + 8.dp, bottom = bottomReserveDp + 8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Spacer(Modifier.weight(0.55f))
+
+            TrackSwipeContainer(
+                trackKey = state.queue.currentTrack?.id ?: "",
+                onSwipeNext = { viewModel.skipNext() },
+                onSwipePrevious = { viewModel.skipPrevious() },
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(coverSize)
+                        .graphicsLayer {
+                            scaleX = artScale
+                            scaleY = artScale
+                        }
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Color.White.copy(alpha = 0.10f))
+                        .border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(12.dp))
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = onArtworkTap,
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    AnimatedContent(
+                        targetState = state.artworkBitmap,
+                        transitionSpec = { fluentCrossfadeTransition(preset = curvePreset) },
+                        label = "portraitArtworkSwap",
+                    ) { bmp ->
+                        if (bmp != null) {
+                            Image(
+                                bitmap = bmp.asImageBitmap(),
+                                contentDescription = "点击切换歌词，左右滑切歌",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        } else {
+                            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                FluentIcon(
+                                    imageVector = FluentIcons.Album,
+                                    contentDescription = null,
+                                    tint = Color.White.copy(alpha = 0.68f),
+                                    modifier = Modifier.size(84.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(22.dp))
+            TrackMetaBlock(
+                state = state,
+                isAppleImmersive = isAppleImmersive,
+                accentColor = accentColor,
+                accentLightColor = accentLightColor,
+                compact = false,
+            )
+            Spacer(Modifier.weight(0.45f))
+        }
+    }
+}
+
+@Composable
+private fun AlbumControlsHost(
+    state: PlayerUiState,
+    viewModel: PlayerViewModel,
+    pureMode: Boolean,
+    hazeState: HazeState,
+    tintSeed: Color,
+    whitePalette: ImmersiveWhitePalette,
+    accentColor: Color,
+    accentLightColor: Color,
+    onAccentColor: Color,
+    bottomActions: List<PlayerActionButton>,
+    compact: Boolean,
+    onAction: (PlayerActionButton) -> Unit,
+) {
+    val curvePreset = LocalMotionCurvePreset.current
+    AnimatedContent(
+        targetState = state.playerControlsStyle,
+        transitionSpec = { fluentCrossfadeTransition(preset = curvePreset) },
+        label = "albumControlsStyle",
+    ) { style ->
+        if (style == PlayerControlsStyle.MACOS_IMMERSIVE) {
+            AppleImmersiveWhiteControls(
+                state = state,
+                viewModel = viewModel,
+                pureMode = pureMode,
+                hazeState = hazeState,
+                tintSeed = tintSeed,
+                palette = whitePalette,
+                bottomActions = bottomActions,
+                compact = compact,
+                onAction = onAction,
+            )
+        } else {
+            TransportAndQuickActions(
+                state = state,
+                viewModel = viewModel,
+                pureMode = pureMode,
+                accentColor = accentColor,
+                accentLightColor = accentLightColor,
+                onAccentColor = onAccentColor,
+                bottomActions = bottomActions,
+                compact = compact,
+                onAction = onAction,
+            )
+        }
+    }
+}
+
+@Composable
+private fun TrackMetaBlock(
+    state: PlayerUiState,
+    isAppleImmersive: Boolean,
+    accentColor: Color,
+    accentLightColor: Color,
+    compact: Boolean,
+) {
+    val currentTrack = state.queue.currentTrack
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(if (compact) 3.dp else 5.dp),
+    ) {
+        FluentText(
+            text = currentTrack?.displayTitle ?: "未选择曲目",
+            style = if (compact) FluentTheme.typography.title else FluentTheme.typography.titleLarge,
+            color = Color.White,
+            maxLines = 1,
+            modifier = Modifier.basicMarquee(),
+        )
+        FluentText(
+            text = if (currentTrack != null) {
+                buildString {
+                    append(currentTrack.displayArtist)
+                    if (currentTrack.metadata.album.isNotBlank()) {
+                        append(" — ")
+                        append(currentTrack.metadata.album)
+                    }
+                }
+            } else "请从曲库导入音频",
+            style = if (compact) FluentTheme.typography.caption else FluentTheme.typography.subtitle,
+            color = Color.White.copy(alpha = 0.72f),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Spacer(Modifier.height(2.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            val fmt = currentTrack?.metadata?.containerFormat?.uppercase().orEmpty()
+            if (fmt.isNotBlank()) {
+                FluentBadge(
+                    text = fmt.take(6),
+                    containerColor = Color.White.copy(alpha = 0.14f),
+                    contentColor = Color.White,
+                    borderColor = if (isAppleImmersive) Color.Transparent else Color.White.copy(alpha = 0.20f),
+                )
+            }
+            val sr = currentTrack?.metadata?.sampleRateHz ?: 0
+            if (sr > 0) {
+                FluentBadge(
+                    text = "${sr / 1000.0} kHz".replace(".0 ", " "),
+                    containerColor = Color.White.copy(alpha = 0.14f),
+                    contentColor = Color.White,
+                )
+            }
+            if (!compact) {
+                FluentBadge(
+                    text = state.lyricSourceLabel,
+                    containerColor = accentColor.copy(alpha = 0.24f),
+                    contentColor = accentLightColor,
+                )
+            }
+            if (state.incognitoMode) {
+                FluentBadge(
+                    text = "无痕",
+                    containerColor = accentColor.copy(alpha = 0.28f),
+                    contentColor = accentLightColor,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun TransportAndQuickActions(
+    state: PlayerUiState,
+    viewModel: PlayerViewModel,
+    pureMode: Boolean,
+    accentColor: Color,
+    accentLightColor: Color,
+    onAccentColor: Color,
+    bottomActions: List<PlayerActionButton>,
+    compact: Boolean,
+    onAction: (PlayerActionButton) -> Unit,
+) {
+    val duration = state.durationMs.coerceAtLeast(1L)
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(if (compact) 6.dp else 10.dp),
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            FluentSlider(
+                value = state.positionMs.toFloat().coerceIn(0f, duration.toFloat()),
+                onValueChange = { viewModel.previewSeek(it.toLong()) },
+                onValueChangeFinished = { viewModel.seekTo(it.toLong()) },
+                valueRange = 0f..duration.toFloat(),
+                trackColor = Color.White.copy(alpha = 0.24f),
+                activeTrackColor = accentColor,
+                thumbOuterColor = Color(0xFF28303D),
+                thumbStrokeColor = Color.White.copy(alpha = 0.30f),
+                modifier = if (compact) Modifier.height(26.dp) else Modifier,
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                FluentText(
+                    text = formatTime(state.positionMs),
+                    style = if (compact) FluentTheme.typography.badge else FluentTheme.typography.caption,
+                    color = Color.White.copy(alpha = 0.72f),
+                )
+                FluentText(
+                    text = formatTime(state.durationMs),
+                    style = if (compact) FluentTheme.typography.badge else FluentTheme.typography.caption,
+                    color = Color.White.copy(alpha = 0.72f),
+                )
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceEvenly,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            val repeatIcon = when (state.queue.repeatMode) {
+                RepeatMode.ONE -> FluentIcons.RepeatOne
+                RepeatMode.SHUFFLE -> FluentIcons.Shuffle
+                else -> FluentIcons.RepeatAll
+            }
+            val repeatActive = state.queue.repeatMode != RepeatMode.LIST
+            FluentSubtleIconButton(
+                onClick = { viewModel.cycleRepeatMode() },
+                imageVector = repeatIcon,
+                contentDescription = "播放模式",
+                tint = if (repeatActive) accentColor else Color.White.copy(alpha = 0.76f),
+                size = if (compact) 36.dp else 44.dp,
+                iconSize = if (compact) 18.dp else 20.dp,
+            )
+            FluentSubtleIconButton(
+                onClick = { viewModel.skipPrevious() },
+                imageVector = FluentIcons.SkipPrevious,
+                contentDescription = "上一首",
+                tint = Color.White,
+                containerColor = Color.White.copy(alpha = 0.10f),
+                size = if (compact) 40.dp else 48.dp,
+                iconSize = if (compact) 20.dp else 24.dp,
+            )
+            FluentAccentButton(
+                onClick = { viewModel.togglePlayPause() },
+                accentColor = accentColor,
+                contentColor = onAccentColor,
+                contentPadding = PaddingValues(0.dp),
+                modifier = Modifier.size(if (compact) 48.dp else 62.dp),
+            ) {
+                FluentIcon(
+                    imageVector = if (state.isPlaying) FluentIcons.Pause else FluentIcons.Play,
+                    contentDescription = if (state.isPlaying) "暂停" else "播放",
+                    tint = onAccentColor,
+                    modifier = Modifier.size(if (compact) 22.dp else 28.dp),
+                )
+            }
+            FluentSubtleIconButton(
+                onClick = { viewModel.skipNext() },
+                imageVector = FluentIcons.SkipNext,
+                contentDescription = "下一首",
+                tint = Color.White,
+                containerColor = Color.White.copy(alpha = 0.10f),
+                size = if (compact) 40.dp else 48.dp,
+                iconSize = if (compact) 20.dp else 24.dp,
+            )
+            FluentStandardButton(
+                onClick = {
+                    val speeds = listOf(0.75f, 1.0f, 1.25f, 1.5f)
+                    val idx = speeds.indexOfFirst { kotlin.math.abs(it - state.playbackSpeed) < 0.05f }
+                    viewModel.setPlaybackSpeed(speeds[(idx + 1) % speeds.size])
+                },
+                backgroundColor = Color.White.copy(alpha = 0.10f),
+                borderColor = Color.White.copy(alpha = 0.20f),
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = if (compact) 4.dp else 6.dp),
+            ) {
+                FluentText(
+                    text = "${state.playbackSpeed}x",
+                    style = FluentTheme.typography.badge,
+                    color = Color.White,
+                )
+            }
+        }
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(bottom = if (compact) 2.dp else 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(if (compact) 6.dp else 8.dp),
+        ) {
+            bottomActions.forEach { action ->
+                val highlighted = (action == PlayerActionButton.PURE_MODE && pureMode) ||
+                    (action == PlayerActionButton.INCOGNITO && state.incognitoMode) ||
+                    (action == PlayerActionButton.REPEAT_MODE && state.queue.repeatMode != RepeatMode.LIST)
+                val label = if (action == PlayerActionButton.SPEED) "${state.playbackSpeed}x" else action.shortLabel
+                QuickActionChip(
+                    label = label,
+                    icon = actionIconFor(action, state),
+                    highlighted = highlighted,
+                    accentColor = accentColor,
+                    accentLightColor = accentLightColor,
+                    compact = compact,
+                    modifier = Modifier.weight(1f),
+                    onClick = { onAction(action) },
+                )
+            }
+        }
+    }
+}
+
+private fun actionIconFor(action: PlayerActionButton, state: PlayerUiState): ImageVector = when (action) {
+    PlayerActionButton.QUEUE -> FluentIcons.Queue
+    PlayerActionButton.ONLINE_LYRICS -> FluentIcons.Search
+    PlayerActionButton.AUDIO_TAGS -> FluentIcons.Info
+    PlayerActionButton.IMPORT_LYRICS -> FluentIcons.FolderOpen
+    PlayerActionButton.PURE_MODE -> FluentIcons.Lyrics
+    PlayerActionButton.INCOGNITO -> FluentIcons.Info
+    PlayerActionButton.REPEAT_MODE -> when (state.queue.repeatMode) {
+        RepeatMode.ONE -> FluentIcons.RepeatOne
+        RepeatMode.SHUFFLE -> FluentIcons.Shuffle
+        else -> FluentIcons.RepeatAll
+    }
+    PlayerActionButton.SPEED -> FluentIcons.Speed
+    PlayerActionButton.EMBEDDED_LYRICS -> FluentIcons.Sparkles
+    PlayerActionButton.MORE -> FluentIcons.MoreHorizontal
+}
+
+@Composable
+private fun QuickActionChip(
+    label: String,
+    icon: ImageVector,
+    highlighted: Boolean,
+    accentColor: Color,
+    accentLightColor: Color,
+    compact: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    FluentStandardButton(
+        onClick = onClick,
+        modifier = modifier,
+        backgroundColor = if (highlighted) accentColor.copy(alpha = 0.26f) else Color.White.copy(alpha = 0.09f),
+        borderColor = if (highlighted) accentColor.copy(alpha = 0.56f) else Color.White.copy(alpha = 0.16f),
+        contentPadding = PaddingValues(horizontal = 4.dp, vertical = if (compact) 6.dp else 8.dp),
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(3.dp),
+        ) {
+            FluentIcon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = if (highlighted) accentLightColor else Color.White.copy(alpha = 0.9f),
+                modifier = Modifier.size(12.dp),
+            )
+            FluentText(
+                text = label,
+                style = FluentTheme.typography.badge,
+                color = if (highlighted) accentLightColor else Color.White.copy(alpha = 0.9f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}

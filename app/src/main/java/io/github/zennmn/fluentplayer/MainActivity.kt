@@ -1,0 +1,1277 @@
+package io.github.zennmn.fluentplayer
+
+import android.Manifest
+import android.app.Activity
+import android.content.ComponentName
+import android.content.pm.PackageManager
+import android.os.Build
+import android.os.Bundle
+import android.view.WindowManager
+import android.widget.Toast
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.media3.session.MediaController
+import androidx.media3.session.SessionToken
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.hazeSource
+import dev.chrisbanes.haze.rememberHazeState
+import io.github.zennmn.fluentplayer.core.AudioMetadata
+import io.github.zennmn.fluentplayer.core.RepeatMode
+import io.github.zennmn.fluentplayer.core.update.ApkUpdateInstaller
+import io.github.zennmn.fluentplayer.service.PlaybackService
+import io.github.zennmn.fluentplayer.ui.components.FluentAboutDialog
+import io.github.zennmn.fluentplayer.ui.components.FluentUpdateDialog
+import io.github.zennmn.fluentplayer.ui.components.FluentAccentButton
+import io.github.zennmn.fluentplayer.ui.components.FluentAcrylicSurface
+import io.github.zennmn.fluentplayer.ui.components.LocalMotionCurvePreset
+import io.github.zennmn.fluentplayer.ui.components.PlayerControlsStyle
+import io.github.zennmn.fluentplayer.ui.components.fluentTabSlideTransition
+import io.github.zennmn.fluentplayer.ui.components.FluentAudioTagsSheet
+import io.github.zennmn.fluentplayer.ui.components.FluentCustomizeButtonsSheet
+import io.github.zennmn.fluentplayer.ui.components.FluentDivider
+import io.github.zennmn.fluentplayer.ui.components.FluentIcon
+import io.github.zennmn.fluentplayer.ui.components.FluentLyricTuningSheet
+import io.github.zennmn.fluentplayer.ui.components.FluentMicaBackground
+import io.github.zennmn.fluentplayer.ui.components.FluentMoreMenuSheet
+import io.github.zennmn.fluentplayer.ui.components.FluentNavItem
+import io.github.zennmn.fluentplayer.ui.components.FluentNavigationBar
+import io.github.zennmn.fluentplayer.ui.components.FluentNavigationPane
+import io.github.zennmn.fluentplayer.ui.components.FluentNcmLoginSheet
+import io.github.zennmn.fluentplayer.ui.components.FluentOnlineLyricsSheet
+import io.github.zennmn.fluentplayer.ui.components.FluentQueueSheet
+import io.github.zennmn.fluentplayer.ui.components.FluentSlider
+import io.github.zennmn.fluentplayer.ui.components.FluentStandardButton
+import io.github.zennmn.fluentplayer.ui.components.FluentSubtleIconButton
+import io.github.zennmn.fluentplayer.ui.components.FluentText
+import io.github.zennmn.fluentplayer.ui.components.FluentViperDspSheet
+import io.github.zennmn.fluentplayer.ui.screens.LibraryScreen
+import io.github.zennmn.fluentplayer.ui.screens.NeteaseScreen
+import io.github.zennmn.fluentplayer.ui.screens.NowPlayingDrawer
+import io.github.zennmn.fluentplayer.ui.screens.SettingsCategory
+import io.github.zennmn.fluentplayer.ui.screens.SettingsScreen
+import io.github.zennmn.fluentplayer.ui.theme.FluentIcons
+import io.github.zennmn.fluentplayer.ui.theme.FluentLayoutClass
+import io.github.zennmn.fluentplayer.ui.theme.FluentTheme
+import io.github.zennmn.fluentplayer.ui.theme.LocalFluentWindowInfo
+import io.github.zennmn.fluentplayer.ui.theme.resolveFluentWindowInfo
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            window.isNavigationBarContrastEnforced = false
+        }
+        setContent {
+            FluentPlayerApp()
+        }
+    }
+}
+
+@Composable
+private fun FluentPlayerApp(viewModel: PlayerViewModel = viewModel()) {
+    val state by viewModel.uiState.collectAsState()
+    val context = LocalContext.current
+
+    LaunchedEffect(state.toastMessage) {
+        val msg = state.toastMessage ?: return@LaunchedEffect
+        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+        viewModel.clearToast()
+    }
+
+    LaunchedEffect(state.incognitoMode) {
+        val window = (context as? Activity)?.window ?: return@LaunchedEffect
+        if (state.incognitoMode) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        } else {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        }
+    }
+
+    val openAudioLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenMultipleDocuments(),
+    ) { uris ->
+        if (uris.isNotEmpty()) viewModel.importAudioUris(uris)
+    }
+
+    val openLyricsLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri != null) viewModel.loadExternalLyrics(uri)
+    }
+
+    val notificationPermLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) { /* optional permission for media notification on Android 13+ */ }
+
+    LaunchedEffect(Unit) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val granted = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS,
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!granted) {
+                notificationPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
+    }
+
+    // Bind MediaController to PlaybackService so Android media notifications & lock screen controls activate
+    DisposableEffect(context) {
+        val token = SessionToken(context, ComponentName(context, PlaybackService::class.java))
+        val controllerFuture = MediaController.Builder(context, token).buildAsync()
+        onDispose {
+            MediaController.releaseFuture(controllerFuture)
+        }
+    }
+
+    var selectedTab by rememberSaveable { mutableIntStateOf(0) }
+    var ncmSubTab by rememberSaveable { mutableIntStateOf(0) }
+    var settingsCategoryId by rememberSaveable { mutableStateOf<String?>(null) }
+    val settingsCategory = settingsCategoryId?.let { id -> SettingsCategory.entries.firstOrNull { it.id == id } }
+    val setSettingsCategory: (SettingsCategory?) -> Unit = { cat -> settingsCategoryId = cat?.id }
+    var isPlayerExpanded by rememberSaveable { mutableStateOf(false) }
+    var activePlayerTab by rememberSaveable { mutableIntStateOf(1) } // 0 = 专辑, 1 = 歌词
+    var pureMode by rememberSaveable { mutableStateOf(false) }
+    var paneExpandedPref by rememberSaveable { mutableStateOf<Boolean?>(null) }
+    var showTagsSheet by remember { mutableStateOf(false) }
+    var tagsTrackId by remember { mutableStateOf<String?>(null) }
+    var showQueueSheet by remember { mutableStateOf(false) }
+    var showOnlineLyricsSheet by remember { mutableStateOf(false) }
+    var showMoreSheet by remember { mutableStateOf(false) }
+    var showCustomizeButtonsSheet by remember { mutableStateOf(false) }
+    var showNcmLoginSheet by remember { mutableStateOf(false) }
+    var ncmLoginForVipSlot by remember { mutableStateOf(false) }
+    var showAboutDialog by remember { mutableStateOf(false) }
+    var showLyricTuningSheet by remember { mutableStateOf(false) }
+    var showViperSheet by remember { mutableStateOf(false) }
+
+    // Save last playback progress whenever app stops / enters background
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP) {
+                viewModel.persistPlaybackProgressNow()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    // Hierarchical Back navigation: always step up one level before exiting app
+    val hasParentLevel = !isPlayerExpanded && !showQueueSheet && !showTagsSheet &&
+        !showOnlineLyricsSheet && !showMoreSheet && !showCustomizeButtonsSheet &&
+        !showNcmLoginSheet && !showAboutDialog && !showLyricTuningSheet && !showViperSheet && !state.appUpdate.showUpdateDialog && (
+            (selectedTab == 1 && state.ncmSelectedPlaylist != null) ||
+                (selectedTab == 2 && settingsCategory != null) ||
+                (selectedTab == 1 && ncmSubTab != 0) ||
+                selectedTab != 0
+            )
+    if (hasParentLevel) {
+        BackHandler {
+            when {
+                selectedTab == 1 && state.ncmSelectedPlaylist != null -> viewModel.closeNcmPlaylist()
+                selectedTab == 2 && settingsCategory != null -> setSettingsCategory(null)
+                selectedTab == 1 && ncmSubTab != 0 -> ncmSubTab = 0
+                selectedTab != 0 -> selectedTab = 0
+            }
+        }
+    }
+
+    FluentTheme(
+        colorSchemeModeIndex = state.colorSchemeModeIndex,
+        accentPresetIndex = state.accentPresetIndex,
+        artworkSeedColor = state.artworkSeedColor,
+        useArtworkColor = state.useArtworkColor,
+        micaTintEnabled = state.micaTintEnabled,
+        forceLightSystemBarIcons = isPlayerExpanded,
+    ) {
+        val currentTrack = state.queue.currentTrack
+        val activeTagsMeta: AudioMetadata = remember(tagsTrackId, state.queue.items, state.queue.currentIndex) {
+            val target = tagsTrackId?.let { id -> state.queue.items.firstOrNull { it.id == id } } ?: currentTrack
+            target?.metadata ?: AudioMetadata()
+        }
+        val defaultSearchQuery = remember(currentTrack?.id, currentTrack?.displayTitle, currentTrack?.displayArtist) {
+            val t = currentTrack?.metadata?.title.orEmpty()
+            val a = currentTrack?.metadata?.artist.orEmpty()
+            when {
+                t.isNotBlank() && a.isNotBlank() -> "$t - $a"
+                t.isNotBlank() -> t
+                else -> ""
+            }
+        }
+        val navItems = remember {
+            listOf(
+                FluentNavItem("曲库", FluentIcons.Library),
+                FluentNavItem("网易云", FluentIcons.MusicNote),
+                FluentNavItem("设置", FluentIcons.Settings),
+            )
+        }
+
+        FluentMicaBackground {
+            BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                val windowInfo = resolveFluentWindowInfo(maxWidth.value, maxHeight.value)
+                CompositionLocalProvider(
+                    LocalFluentWindowInfo provides windowInfo,
+                    LocalMotionCurvePreset provides state.motionCurvePreset,
+                ) {
+                    val isTabletLayout = windowInfo.useDesktopTransportBar
+                    val isPhoneLandscape = windowInfo.layoutClass == FluentLayoutClass.PHONE_LANDSCAPE
+                    val mainHazeState = rememberHazeState()
+                    val paneExpanded = if (isTabletLayout) {
+                        paneExpandedPref ?: windowInfo.expandSideNavByDefault
+                    } else {
+                        false
+                    }
+
+                    when {
+                        // Tablet portrait & landscape: left NavigationPane + right content + full-width Win11 desktop transport bar
+                        isTabletLayout -> {
+                            Column(modifier = Modifier.fillMaxSize()) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .weight(1f),
+                                ) {
+                                    FluentNavigationPane(
+                                        items = navItems,
+                                        selectedIndex = selectedTab,
+                                        onSelect = { selectedTab = it },
+                                        expanded = paneExpanded,
+                                        allowToggle = true,
+                                        onToggleExpanded = { paneExpandedPref = !paneExpanded },
+                                        nowPlayingTitle = currentTrack?.let { "正在播放" },
+                                        onOpenNowPlaying = currentTrack?.let { { isPlayerExpanded = true } },
+                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .fillMaxSize()
+                                            .hazeSource(mainHazeState),
+                                    ) {
+                                        MainTabContent(
+                                            selectedTab = selectedTab,
+                                            ncmSubTab = ncmSubTab,
+                                            onChangeNcmSubTab = { ncmSubTab = it },
+                                            settingsCategory = settingsCategory,
+                                            onSelectSettingsCategory = setSettingsCategory,
+                                            state = state,
+                                            viewModel = viewModel,
+                                            bottomInsetPadding = PaddingValues(0.dp),
+                                            onImportAudio = { openAudioLauncher.launch(arrayOf("audio/*")) },
+                                            onSelectTrack = { id ->
+                                                viewModel.selectLocalTrack(id, autoPlay = true)
+                                                isPlayerExpanded = true
+                                            },
+                                            onOpenTrackTags = { id ->
+                                                tagsTrackId = id
+                                                showTagsSheet = true
+                                            },
+                                            onOpenCustomizeButtons = { showCustomizeButtonsSheet = true },
+                                            onOpenNcmLogin = {
+                                                ncmLoginForVipSlot = false
+                                                showNcmLoginSheet = true
+                                            },
+                                            onOpenVipLogin = {
+                                                ncmLoginForVipSlot = true
+                                                showNcmLoginSheet = true
+                                            },
+                                            onExpandPlayer = { isPlayerExpanded = true },
+                                            onOpenAbout = { showAboutDialog = true },
+                                        )
+                                    }
+                                }
+                                if (currentTrack != null) {
+                                    FluentDesktopTransportBar(
+                                        state = state,
+                                        viewModel = viewModel,
+                                        hazeState = mainHazeState,
+                                        onExpand = { isPlayerExpanded = true },
+                                        onOpenQueue = { showQueueSheet = true },
+                                        onOpenOnlineLyrics = { showOnlineLyricsSheet = true },
+                                        onOpenTags = {
+                                            tagsTrackId = currentTrack.id
+                                            showTagsSheet = true
+                                        },
+                                    )
+                                }
+                            }
+                        }
+
+                        // Phone landscape: compact left rail + content + sleek single-row mini bar
+                        isPhoneLandscape -> {
+                            Row(modifier = Modifier.fillMaxSize()) {
+                                FluentNavigationPane(
+                                    items = navItems,
+                                    selectedIndex = selectedTab,
+                                    onSelect = { selectedTab = it },
+                                    expanded = false,
+                                    allowToggle = false,
+                                    onToggleExpanded = {},
+                                    nowPlayingTitle = currentTrack?.let { "播放" },
+                                    onOpenNowPlaying = currentTrack?.let { { isPlayerExpanded = true } },
+                                )
+                                Column(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .fillMaxSize(),
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .weight(1f)
+                                            .hazeSource(mainHazeState),
+                                    ) {
+                                        MainTabContent(
+                                            selectedTab = selectedTab,
+                                            ncmSubTab = ncmSubTab,
+                                            onChangeNcmSubTab = { ncmSubTab = it },
+                                            settingsCategory = settingsCategory,
+                                            onSelectSettingsCategory = setSettingsCategory,
+                                            state = state,
+                                            viewModel = viewModel,
+                                            bottomInsetPadding = PaddingValues(0.dp),
+                                            onImportAudio = { openAudioLauncher.launch(arrayOf("audio/*")) },
+                                            onSelectTrack = { id ->
+                                                viewModel.selectLocalTrack(id, autoPlay = true)
+                                                isPlayerExpanded = true
+                                            },
+                                            onOpenTrackTags = { id ->
+                                                tagsTrackId = id
+                                                showTagsSheet = true
+                                            },
+                                            onOpenCustomizeButtons = { showCustomizeButtonsSheet = true },
+                                            onOpenNcmLogin = {
+                                                ncmLoginForVipSlot = false
+                                                showNcmLoginSheet = true
+                                            },
+                                            onOpenVipLogin = {
+                                                ncmLoginForVipSlot = true
+                                                showNcmLoginSheet = true
+                                            },
+                                            onExpandPlayer = { isPlayerExpanded = true },
+                                            onOpenAbout = { showAboutDialog = true },
+                                        )
+                                    }
+                                    if (currentTrack != null) {
+                                        FluentCompactLandscapeBar(
+                                            state = state,
+                                            hazeState = mainHazeState,
+                                            onExpand = { isPlayerExpanded = true },
+                                            onTogglePlayPause = { viewModel.togglePlayPause() },
+                                            onSkipNext = { viewModel.skipNext() },
+                                            onSkipPrevious = { viewModel.skipPrevious() },
+                                            onOpenQueue = { showQueueSheet = true },
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        // Phone portrait: full-bleed scrollable lists with floating Acrylic mini capsule + restored classic bottom bar
+                        else -> {
+                            Box(modifier = Modifier.fillMaxSize()) {
+                                val contentBottomPad = PaddingValues(
+                                    bottom = if (currentTrack != null) 142.dp else 64.dp,
+                                )
+                                MainTabContent(
+                                    selectedTab = selectedTab,
+                                    ncmSubTab = ncmSubTab,
+                                    onChangeNcmSubTab = { ncmSubTab = it },
+                                    settingsCategory = settingsCategory,
+                                    onSelectSettingsCategory = setSettingsCategory,
+                                    state = state,
+                                    viewModel = viewModel,
+                                    bottomInsetPadding = contentBottomPad,
+                                    onImportAudio = { openAudioLauncher.launch(arrayOf("audio/*")) },
+                                    onSelectTrack = { id ->
+                                        viewModel.selectLocalTrack(id, autoPlay = true)
+                                        isPlayerExpanded = true
+                                    },
+                                    onOpenTrackTags = { id ->
+                                        tagsTrackId = id
+                                        showTagsSheet = true
+                                    },
+                                    onOpenCustomizeButtons = { showCustomizeButtonsSheet = true },
+                                    onOpenNcmLogin = {
+                                        ncmLoginForVipSlot = false
+                                        showNcmLoginSheet = true
+                                    },
+                                    onOpenVipLogin = {
+                                        ncmLoginForVipSlot = true
+                                        showNcmLoginSheet = true
+                                    },
+                                    onExpandPlayer = { isPlayerExpanded = true },
+                                    onOpenAbout = { showAboutDialog = true },
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .hazeSource(mainHazeState),
+                                )
+                                Column(
+                                    modifier = Modifier
+                                        .align(Alignment.BottomCenter)
+                                        .fillMaxWidth(),
+                                ) {
+                                    if (currentTrack != null) {
+                                        FluentMiniPlayerBar(
+                                            state = state,
+                                            hazeState = mainHazeState,
+                                            onExpand = { isPlayerExpanded = true },
+                                            onTogglePlayPause = { viewModel.togglePlayPause() },
+                                            onSkipNext = { viewModel.skipNext() },
+                                            onSkipPrevious = { viewModel.skipPrevious() },
+                                            onOpenQueue = { showQueueSheet = true },
+                                            modifier = Modifier
+                                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                                        )
+                                    }
+                                    FluentNavigationBar(
+                                        items = navItems,
+                                        selectedIndex = selectedTab,
+                                        onSelect = { selectedTab = it },
+                                        acrylicEnabled = state.acrylicEnabled,
+                                        hazeState = mainHazeState,
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // Full-screen Now Playing Drawer (split view on wide screens)
+                    NowPlayingDrawer(
+                        visible = isPlayerExpanded,
+                        activeTab = activePlayerTab,
+                        onChangeTab = { activePlayerTab = it },
+                        viewModel = viewModel,
+                        state = state,
+                        pureMode = pureMode,
+                        onTogglePureMode = { pureMode = !pureMode },
+                        onDismiss = { isPlayerExpanded = false },
+                        onOpenQueue = { showQueueSheet = true },
+                        onOpenOnlineLyrics = { showOnlineLyricsSheet = true },
+                        onOpenTags = {
+                            tagsTrackId = currentTrack?.id
+                            showTagsSheet = true
+                        },
+                        onImportLyrics = { openLyricsLauncher.launch(arrayOf("*/*")) },
+                        onOpenMore = { showMoreSheet = true },
+                        onOpenViper = { showViperSheet = true },
+                    )
+
+                    // Pure Compose Overlays
+                    FluentQueueSheet(
+                        visible = showQueueSheet,
+                        queue = state.queue,
+                        fetchArtwork = { url -> viewModel.fetchArtworkBitmap(url) },
+                        onDismiss = { showQueueSheet = false },
+                        onSelectTrack = { id ->
+                            viewModel.selectTrack(id, autoPlay = true)
+                            showQueueSheet = false
+                        },
+                        onRemoveTrack = { id -> viewModel.removeTrack(id) },
+                        onClearQueue = {
+                            viewModel.clearQueue()
+                            showQueueSheet = false
+                            isPlayerExpanded = false
+                        },
+                    )
+
+                    FluentAudioTagsSheet(
+                        visible = showTagsSheet,
+                        metadata = activeTagsMeta,
+                        onDismiss = { showTagsSheet = false },
+                        onCopyAll = { viewModel.copyAllTags(context) },
+                    )
+
+                    FluentOnlineLyricsSheet(
+                        visible = showOnlineLyricsSheet,
+                        defaultQuery = defaultSearchQuery,
+                        isSearching = state.isSearchingOnlineLyrics,
+                        results = state.onlineSearchResults,
+                        error = state.onlineSearchError,
+                        onDismiss = { showOnlineLyricsSheet = false },
+                        onSearch = { source, query -> viewModel.searchOnlineLyrics(source, query) },
+                        onApply = { candidate ->
+                            viewModel.applyOnlineCandidate(candidate)
+                            showOnlineLyricsSheet = false
+                        },
+                    )
+
+                    val currentNcmId = currentTrack?.ncmSongId
+                    val isCurrentLocalFav = currentNcmId != null && currentNcmId in state.activeFavoriteSongIds
+                    val favMenuLabel = when {
+                        state.incognitoMode -> if (isCurrentLocalFav) "移除无痕暂存收藏" else "无痕暂存收藏（不入账号）"
+                        state.ncmAccount != null -> if (isCurrentLocalFav) "取消网易云账号收藏" else "收藏到网易云账号"
+                        else -> if (isCurrentLocalFav) "取消本地收藏" else "加入本地收藏"
+                    }
+                    FluentMoreMenuSheet(
+                        visible = showMoreSheet,
+                        playbackSpeed = state.playbackSpeed,
+                        pureMode = pureMode,
+                        incognitoMode = state.incognitoMode,
+                        hidePlayerTabBar = state.hidePlayerTabBar,
+                        playerControlsStyle = state.playerControlsStyle,
+                        activePlayerTab = activePlayerTab,
+                        isCurrentNcmTrack = currentNcmId != null,
+                        isCurrentLocalFavorited = isCurrentLocalFav,
+                        favoriteMenuLabel = favMenuLabel,
+                        onDismiss = { showMoreSheet = false },
+                        onOpenTags = {
+                            tagsTrackId = currentTrack?.id
+                            showTagsSheet = true
+                        },
+                        onOpenOnlineLyrics = { showOnlineLyricsSheet = true },
+                        onImportLyrics = { openLyricsLauncher.launch(arrayOf("*/*")) },
+                        onApplyEmbedded = { viewModel.applyEmbeddedLyricsFromCurrent() },
+                        onTogglePureMode = { pureMode = !pureMode },
+                        onToggleIncognitoMode = { viewModel.setIncognitoMode(!state.incognitoMode) },
+                        onTogglePlayerTab = { activePlayerTab = if (activePlayerTab == 0) 1 else 0 },
+                        onToggleHideTabBar = { viewModel.setHidePlayerTabBar(!state.hidePlayerTabBar) },
+                        onToggleControlsStyle = {
+                            val next = if (state.playerControlsStyle == PlayerControlsStyle.MACOS_IMMERSIVE) {
+                                PlayerControlsStyle.FLUENT
+                            } else PlayerControlsStyle.MACOS_IMMERSIVE
+                            viewModel.setPlayerControlsStyle(next)
+                        },
+                        onToggleLyricsIntegrated = {
+                            viewModel.setLyricsIntegratedEnabled(!state.lyricsIntegratedEnabled)
+                        },
+                        lyricsIntegratedEnabled = state.lyricsIntegratedEnabled,
+                        onOpenLyricTuning = { showLyricTuningSheet = true },
+                        onOpenViperDsp = { showViperSheet = true },
+                        viperEnabled = state.viperConfig.masterEnabled,
+                        onToggleLocalFavorite = { viewModel.toggleCurrentNcmLocalFavorite() },
+                        onOpenCustomizeButtons = { showCustomizeButtonsSheet = true },
+                        onSetSpeed = { viewModel.setPlaybackSpeed(it) },
+                    )
+
+                    FluentCustomizeButtonsSheet(
+                        visible = showCustomizeButtonsSheet,
+                        topRightActions = state.topRightActions,
+                        bottomActions = state.bottomActions,
+                        onDismiss = { showCustomizeButtonsSheet = false },
+                        onToggleTopRight = { viewModel.toggleTopRightAction(it) },
+                        onMoveTopRight = { action, delta -> viewModel.moveTopRightAction(action, delta) },
+                        onToggleBottom = { viewModel.toggleBottomAction(it) },
+                        onMoveBottom = { action, delta -> viewModel.moveBottomAction(action, delta) },
+                        onResetDefaults = { viewModel.resetCustomActions() },
+                    )
+
+                    FluentNcmLoginSheet(
+                        visible = showNcmLoginSheet,
+                        forVipSlot = ncmLoginForVipSlot,
+                        qrUrl = state.ncmQrUrl,
+                        qrStatusText = state.ncmQrStatusText,
+                        isCheckingCookie = state.ncmIsCheckingLogin,
+                        onDismiss = {
+                            showNcmLoginSheet = false
+                            viewModel.stopNcmQrLogin()
+                        },
+                        onStartQr = { viewModel.startNcmQrLogin(forVipSlot = ncmLoginForVipSlot) },
+                        onCopyQrUrl = { url -> viewModel.copyText(context, "网易云扫码链接", url) },
+                        onLoginWithCookie = { cookie ->
+                            viewModel.loginNcmWithCookie(cookie, forVipSlot = ncmLoginForVipSlot) {
+                                showNcmLoginSheet = false
+                            }
+                        },
+                    )
+
+                    FluentAboutDialog(
+                        visible = showAboutDialog,
+                        onDismiss = { showAboutDialog = false },
+                    )
+
+                    FluentUpdateDialog(
+                        state = state.appUpdate,
+                        onDismiss = { viewModel.dismissUpdateDialog() },
+                        onDownload = { viewModel.downloadLatestUpdate() },
+                        onCancelDownload = { viewModel.cancelUpdateDownload() },
+                        onInstall = { viewModel.installDownloadedUpdate(context) },
+                        onSkipVersion = { tag -> viewModel.skipUpdateVersion(tag) },
+                        onOpenInBrowser = { url -> ApkUpdateInstaller.openExternalUrl(context, url) },
+                    )
+
+                    FluentLyricTuningSheet(
+                        visible = showLyricTuningSheet,
+                        state = state,
+                        viewModel = viewModel,
+                        onDismiss = { showLyricTuningSheet = false },
+                    )
+
+                    FluentViperDspSheet(
+                        visible = showViperSheet,
+                        state = state,
+                        viewModel = viewModel,
+                        onDismiss = { showViperSheet = false },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MainTabContent(
+    selectedTab: Int,
+    ncmSubTab: Int,
+    onChangeNcmSubTab: (Int) -> Unit,
+    settingsCategory: SettingsCategory?,
+    onSelectSettingsCategory: (SettingsCategory?) -> Unit,
+    state: PlayerUiState,
+    viewModel: PlayerViewModel,
+    bottomInsetPadding: PaddingValues,
+    onImportAudio: () -> Unit,
+    onSelectTrack: (String) -> Unit,
+    onOpenTrackTags: (String) -> Unit,
+    onOpenCustomizeButtons: () -> Unit,
+    onOpenNcmLogin: () -> Unit,
+    onOpenVipLogin: () -> Unit,
+    onExpandPlayer: () -> Unit,
+    onOpenAbout: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val curvePreset = LocalMotionCurvePreset.current
+    AnimatedContent(
+        targetState = selectedTab,
+        transitionSpec = { fluentTabSlideTransition(forward = targetState > initialState, preset = curvePreset) },
+        modifier = modifier,
+        label = "mainTabContent",
+    ) { tab ->
+        when (tab) {
+            0 -> LibraryScreen(
+                tracks = state.localLibrary,
+                currentTrackId = state.queue.currentTrack?.id,
+                incognitoMode = state.incognitoMode,
+                acrylicEnabled = state.acrylicEnabled,
+                doubleColumn = state.songListDoubleColumn,
+                cardRevealOrigin = state.cardRevealOrigin,
+                bottomInsetPadding = bottomInsetPadding,
+                onToggleDoubleColumn = { viewModel.setSongListDoubleColumn(!state.songListDoubleColumn) },
+                onImportAudio = onImportAudio,
+                onLoadDemo = { viewModel.loadDemoTrack(autoPlay = false) },
+                onSelectTrack = onSelectTrack,
+                onOpenTrackTags = onOpenTrackTags,
+                onRemoveTrack = { id -> viewModel.removeLocalTrack(id) },
+            )
+            1 -> NeteaseScreen(
+                state = state,
+                viewModel = viewModel,
+                subTab = ncmSubTab,
+                onChangeSubTab = onChangeNcmSubTab,
+                bottomInsetPadding = bottomInsetPadding,
+                onOpenLogin = onOpenNcmLogin,
+                onSongStarted = onExpandPlayer,
+            )
+            else -> SettingsScreen(
+                state = state,
+                viewModel = viewModel,
+                selectedCategory = settingsCategory,
+                onSelectCategory = onSelectSettingsCategory,
+                bottomInsetPadding = bottomInsetPadding,
+                onOpenCustomizeButtons = onOpenCustomizeButtons,
+                onOpenNcmLogin = onOpenNcmLogin,
+                onOpenVipLogin = onOpenVipLogin,
+                onOpenAbout = onOpenAbout,
+            )
+        }
+    }
+}
+
+/**
+ * Windows 11 Media Player desktop-style docked bottom transport bar for tablets.
+ */
+@Composable
+private fun FluentDesktopTransportBar(
+    state: PlayerUiState,
+    viewModel: PlayerViewModel,
+    hazeState: HazeState?,
+    onExpand: () -> Unit,
+    onOpenQueue: () -> Unit,
+    onOpenOnlineLyrics: () -> Unit,
+    onOpenTags: () -> Unit,
+) {
+    val colors = FluentTheme.colors
+    val track = state.queue.currentTrack ?: return
+    val duration = state.durationMs.coerceAtLeast(1L)
+
+    FluentAcrylicSurface(
+        acrylicEnabled = state.acrylicEnabled,
+        hazeState = hazeState,
+        blurRadius = 26.dp,
+        showTopHighlight = true,
+        showBottomDivider = false,
+        ambientColor = state.artworkSeedColor ?: colors.accent,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            FluentDivider(color = colors.divider)
+            Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))
+                .height(78.dp)
+                .padding(horizontal = 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            // Left: Artwork + metadata (tap to open full-screen split view, swipe horizontally to skip tracks)
+            var desktopSwipeAccum by remember(track.id) { mutableFloatStateOf(0f) }
+            Row(
+                modifier = Modifier
+                    .weight(0.30f)
+                    .clip(RoundedCornerShape(6.dp))
+                    .pointerInput(track.id) {
+                        detectHorizontalDragGestures(
+                            onDragStart = { desktopSwipeAccum = 0f },
+                            onHorizontalDrag = { _, dragAmount -> desktopSwipeAccum += dragAmount },
+                            onDragEnd = {
+                                when {
+                                    desktopSwipeAccum < -64f -> viewModel.skipNext()
+                                    desktopSwipeAccum > 64f -> viewModel.skipPrevious()
+                                }
+                                desktopSwipeAccum = 0f
+                            },
+                            onDragCancel = { desktopSwipeAccum = 0f },
+                        )
+                    }
+                    .clickable(onClick = onExpand)
+                    .padding(horizontal = 6.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(colors.accentContainer)
+                        .border(1.dp, colors.controlStroke, RoundedCornerShape(4.dp)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    val bmp = state.artworkBitmap
+                    if (bmp != null) {
+                        Image(
+                            bitmap = bmp.asImageBitmap(),
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    } else {
+                        FluentIcon(
+                            imageVector = FluentIcons.MusicNote,
+                            contentDescription = null,
+                            tint = colors.accent,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                }
+                Spacer(Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    FluentText(
+                        text = track.displayTitle,
+                        style = FluentTheme.typography.subtitle,
+                        color = colors.textPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    FluentText(
+                        text = "${track.displayArtist} · ${state.lyricSourceLabel}",
+                        style = FluentTheme.typography.caption,
+                        color = colors.textSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+
+            // Center: Controls + concentric slider with inline timestamps
+            Column(
+                modifier = Modifier.weight(0.42f),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    val repeatIcon = when (state.queue.repeatMode) {
+                        RepeatMode.ONE -> FluentIcons.RepeatOne
+                        RepeatMode.SHUFFLE -> FluentIcons.Shuffle
+                        else -> FluentIcons.RepeatAll
+                    }
+                    val repeatActive = state.queue.repeatMode != RepeatMode.LIST
+                    FluentSubtleIconButton(
+                        onClick = { viewModel.cycleRepeatMode() },
+                        imageVector = repeatIcon,
+                        contentDescription = "播放模式",
+                        tint = if (repeatActive) colors.accent else colors.textSecondary,
+                        size = 32.dp,
+                        iconSize = 17.dp,
+                    )
+                    FluentSubtleIconButton(
+                        onClick = { viewModel.skipPrevious() },
+                        imageVector = FluentIcons.SkipPrevious,
+                        contentDescription = "上一首",
+                        tint = colors.textPrimary,
+                        size = 34.dp,
+                        iconSize = 19.dp,
+                    )
+                    FluentAccentButton(
+                        onClick = { viewModel.togglePlayPause() },
+                        contentPadding = PaddingValues(0.dp),
+                        modifier = Modifier.size(38.dp),
+                    ) {
+                        FluentIcon(
+                            imageVector = if (state.isPlaying) FluentIcons.Pause else FluentIcons.Play,
+                            contentDescription = if (state.isPlaying) "暂停" else "播放",
+                            tint = colors.onAccent,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                    FluentSubtleIconButton(
+                        onClick = { viewModel.skipNext() },
+                        imageVector = FluentIcons.SkipNext,
+                        contentDescription = "下一首",
+                        tint = colors.textPrimary,
+                        size = 34.dp,
+                        iconSize = 19.dp,
+                    )
+                    FluentStandardButton(
+                        onClick = {
+                            val speeds = listOf(0.75f, 1.0f, 1.25f, 1.5f)
+                            val idx = speeds.indexOfFirst { kotlin.math.abs(it - state.playbackSpeed) < 0.05f }
+                            viewModel.setPlaybackSpeed(speeds[(idx + 1) % speeds.size])
+                        },
+                        contentPadding = PaddingValues(horizontal = 7.dp, vertical = 3.dp),
+                    ) {
+                        FluentText(
+                            text = "${state.playbackSpeed}x",
+                            style = FluentTheme.typography.badge,
+                            color = colors.textPrimary,
+                        )
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    FluentText(
+                        text = formatTime(state.positionMs),
+                        style = FluentTheme.typography.badge,
+                        color = colors.textSecondary,
+                    )
+                    FluentSlider(
+                        value = state.positionMs.toFloat().coerceIn(0f, duration.toFloat()),
+                        onValueChange = { viewModel.previewSeek(it.toLong()) },
+                        onValueChangeFinished = { viewModel.seekTo(it.toLong()) },
+                        valueRange = 0f..duration.toFloat(),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(24.dp),
+                    )
+                    FluentText(
+                        text = formatTime(state.durationMs),
+                        style = FluentTheme.typography.badge,
+                        color = colors.textSecondary,
+                    )
+                }
+            }
+
+            // Right: Utility actions
+            Row(
+                modifier = Modifier.weight(0.28f),
+                horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                FluentSubtleIconButton(
+                    onClick = onOpenQueue,
+                    imageVector = FluentIcons.Queue,
+                    contentDescription = "播放队列",
+                    tint = colors.textSecondary,
+                    size = 36.dp,
+                    iconSize = 18.dp,
+                )
+                FluentSubtleIconButton(
+                    onClick = onOpenOnlineLyrics,
+                    imageVector = FluentIcons.Search,
+                    contentDescription = "在线歌词",
+                    tint = colors.textSecondary,
+                    size = 36.dp,
+                    iconSize = 17.dp,
+                )
+                FluentSubtleIconButton(
+                    onClick = onOpenTags,
+                    imageVector = FluentIcons.Info,
+                    contentDescription = "音频标签",
+                    tint = colors.textSecondary,
+                    size = 36.dp,
+                    iconSize = 17.dp,
+                )
+                FluentSubtleIconButton(
+                    onClick = onExpand,
+                    imageVector = FluentIcons.Lyrics,
+                    contentDescription = "展开歌词播放页",
+                    tint = colors.accent,
+                    size = 36.dp,
+                    iconSize = 18.dp,
+                )
+            }
+        }
+    }
+    }
+}
+
+/**
+ * Compact docked single-row transport bar for phone landscape height.
+ */
+@Composable
+private fun FluentCompactLandscapeBar(
+    state: PlayerUiState,
+    hazeState: HazeState?,
+    onExpand: () -> Unit,
+    onTogglePlayPause: () -> Unit,
+    onSkipNext: () -> Unit,
+    onSkipPrevious: () -> Unit,
+    onOpenQueue: () -> Unit,
+) {
+    val colors = FluentTheme.colors
+    val track = state.queue.currentTrack ?: return
+    val progress = if (state.durationMs > 0L) {
+        (state.positionMs.toFloat() / state.durationMs.toFloat()).coerceIn(0f, 1f)
+    } else 0f
+    var swipeAccum by remember { mutableFloatStateOf(0f) }
+
+    FluentAcrylicSurface(
+        acrylicEnabled = state.acrylicEnabled,
+        hazeState = hazeState,
+        blurRadius = 24.dp,
+        showTopHighlight = true,
+        ambientColor = state.artworkSeedColor ?: colors.accent,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .pointerInput(track.id) {
+                    detectHorizontalDragGestures(
+                        onDragStart = { swipeAccum = 0f },
+                        onHorizontalDrag = { _, dragAmount -> swipeAccum += dragAmount },
+                        onDragEnd = {
+                            when {
+                                swipeAccum < -70f -> onSkipNext()
+                                swipeAccum > 70f -> onSkipPrevious()
+                            }
+                            swipeAccum = 0f
+                        },
+                        onDragCancel = { swipeAccum = 0f },
+                    )
+                },
+        ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(2.5.dp)
+                .background(colors.textPrimary.copy(alpha = 0.08f)),
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(progress)
+                    .height(2.5.dp)
+                    .background(colors.accent),
+            )
+        }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.End))
+                .height(54.dp)
+                .clickable(onClick = onExpand)
+                .padding(horizontal = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(38.dp)
+                    .clip(RoundedCornerShape(4.dp))
+                    .background(colors.accentContainer)
+                    .border(1.dp, colors.controlStroke, RoundedCornerShape(4.dp)),
+                contentAlignment = Alignment.Center,
+            ) {
+                val bmp = state.artworkBitmap
+                if (bmp != null) {
+                    Image(
+                        bitmap = bmp.asImageBitmap(),
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                } else {
+                    FluentIcon(
+                        imageVector = FluentIcons.MusicNote,
+                        contentDescription = null,
+                        tint = colors.accent,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                FluentText(
+                    text = track.displayTitle,
+                    style = FluentTheme.typography.bodyStrong,
+                    color = colors.textPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                FluentText(
+                    text = "${track.displayArtist} · ${formatTime(state.positionMs)} / ${formatTime(state.durationMs)}",
+                    style = FluentTheme.typography.badge,
+                    color = colors.textSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            FluentSubtleIconButton(
+                onClick = onSkipPrevious,
+                imageVector = FluentIcons.SkipPrevious,
+                contentDescription = "上一首",
+                tint = colors.textPrimary,
+                size = 34.dp,
+                iconSize = 18.dp,
+            )
+            FluentSubtleIconButton(
+                onClick = onTogglePlayPause,
+                imageVector = if (state.isPlaying) FluentIcons.Pause else FluentIcons.Play,
+                contentDescription = if (state.isPlaying) "暂停" else "播放",
+                tint = colors.onAccent,
+                containerColor = colors.accent,
+                size = 36.dp,
+                iconSize = 17.dp,
+            )
+            FluentSubtleIconButton(
+                onClick = onSkipNext,
+                imageVector = FluentIcons.SkipNext,
+                contentDescription = "下一首",
+                tint = colors.textPrimary,
+                size = 34.dp,
+                iconSize = 18.dp,
+            )
+            FluentSubtleIconButton(
+                onClick = onOpenQueue,
+                imageVector = FluentIcons.Queue,
+                contentDescription = "播放队列",
+                tint = colors.textSecondary,
+                size = 34.dp,
+                iconSize = 17.dp,
+            )
+            FluentSubtleIconButton(
+                onClick = onExpand,
+                imageVector = FluentIcons.Lyrics,
+                contentDescription = "展开双栏播放页",
+                tint = colors.accent,
+                size = 34.dp,
+                iconSize = 17.dp,
+            )
+        }
+        }
+    }
+}
+
+/**
+ * Floating native Acrylic Mini Player capsule for phone portrait with top 2.5dp Accent
+ * hairline progress indicator and horizontal swipe to skip tracks.
+ */
+@Composable
+private fun FluentMiniPlayerBar(
+    state: PlayerUiState,
+    hazeState: HazeState?,
+    onExpand: () -> Unit,
+    onTogglePlayPause: () -> Unit,
+    onSkipNext: () -> Unit,
+    onSkipPrevious: () -> Unit,
+    onOpenQueue: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = FluentTheme.colors
+    val track = state.queue.currentTrack ?: return
+    val shape = RoundedCornerShape(FluentTheme.shapes.cardRadius)
+    val progress = if (state.durationMs > 0L) {
+        (state.positionMs.toFloat() / state.durationMs.toFloat()).coerceIn(0f, 1f)
+    } else 0f
+    var swipeAccum by remember { mutableFloatStateOf(0f) }
+
+    FluentAcrylicSurface(
+        acrylicEnabled = state.acrylicEnabled,
+        hazeState = hazeState,
+        blurRadius = 28.dp,
+        shape = shape,
+        borderColor = colors.cardStroke,
+        borderWidth = 1.dp,
+        ambientColor = state.artworkSeedColor ?: colors.accent,
+        showTopHighlight = true,
+        modifier = modifier
+            .fillMaxWidth()
+            .pointerInput(track.id) {
+                detectHorizontalDragGestures(
+                    onDragStart = { swipeAccum = 0f },
+                    onHorizontalDrag = { _, dragAmount -> swipeAccum += dragAmount },
+                    onDragEnd = {
+                        when {
+                            swipeAccum < -70f -> onSkipNext()
+                            swipeAccum > 70f -> onSkipPrevious()
+                        }
+                        swipeAccum = 0f
+                    },
+                    onDragCancel = { swipeAccum = 0f },
+                )
+            }
+            .clickable(onClick = onExpand),
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(2.5.dp)
+                    .background(colors.textPrimary.copy(alpha = 0.08f)),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(progress)
+                        .height(2.5.dp)
+                        .background(colors.accent),
+                )
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 10.dp, vertical = 9.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(42.dp)
+                        .clip(RoundedCornerShape(FluentTheme.shapes.controlRadius))
+                        .background(colors.accentContainer)
+                        .border(1.dp, colors.controlStroke, RoundedCornerShape(FluentTheme.shapes.controlRadius)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    val bmp = state.artworkBitmap
+                    if (bmp != null) {
+                        Image(
+                            bitmap = bmp.asImageBitmap(),
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    } else {
+                        FluentIcon(
+                            imageVector = FluentIcons.MusicNote,
+                            contentDescription = null,
+                            tint = colors.accent,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
+                Spacer(Modifier.width(10.dp))
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(1.dp),
+                ) {
+                    FluentText(
+                        text = track.displayTitle,
+                        style = FluentTheme.typography.bodyStrong,
+                        color = colors.textPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    FluentText(
+                        text = "${track.displayArtist} · ${state.lyricSourceLabel}",
+                        style = FluentTheme.typography.caption,
+                        color = colors.textSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                FluentSubtleIconButton(
+                    onClick = onOpenQueue,
+                    imageVector = FluentIcons.Queue,
+                    contentDescription = "播放队列",
+                    tint = colors.textSecondary,
+                    size = 34.dp,
+                    iconSize = 17.dp,
+                )
+                Spacer(Modifier.width(2.dp))
+                FluentSubtleIconButton(
+                    onClick = onTogglePlayPause,
+                    imageVector = if (state.isPlaying) FluentIcons.Pause else FluentIcons.Play,
+                    contentDescription = if (state.isPlaying) "暂停" else "播放",
+                    tint = colors.onAccent,
+                    containerColor = colors.accent,
+                    size = 36.dp,
+                    iconSize = 17.dp,
+                )
+            }
+        }
+    }
+}

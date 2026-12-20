@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Fluent 音乐</string>
+    <string name="demo_title">晨光扫光演示曲</string>
+    <string name="demo_artist">LyricKt Demo Synth</string>
+    <string name="demo_album">内置逐字 TTML 示例</string>
+</resources>

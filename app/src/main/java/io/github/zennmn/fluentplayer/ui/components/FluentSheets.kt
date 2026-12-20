@@ -1,0 +1,1072 @@
+package io.github.zennmn.fluentplayer.ui.components
+
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import io.github.zennmn.fluentplayer.BuildConfig
+import io.github.zennmn.fluentplayer.core.AudioMetadata
+import io.github.zennmn.fluentplayer.core.OnlineLyricCandidate
+import io.github.zennmn.fluentplayer.core.OnlineLyricSource
+import io.github.zennmn.fluentplayer.core.PlaybackQueueState
+import io.github.zennmn.fluentplayer.core.PlayerActionButton
+import io.github.zennmn.fluentplayer.core.PlayerCustomActions
+import io.github.zennmn.fluentplayer.core.ncm.QrCodeMatrix
+import io.github.zennmn.fluentplayer.formatFileSize
+import io.github.zennmn.fluentplayer.formatTime
+import io.github.zennmn.fluentplayer.ui.theme.FluentIcons
+import io.github.zennmn.fluentplayer.ui.theme.FluentTheme
+
+@Composable
+fun FluentQueueSheet(
+    visible: Boolean,
+    queue: PlaybackQueueState,
+    fetchArtwork: suspend (String) -> Bitmap?,
+    onDismiss: () -> Unit,
+    onSelectTrack: (String) -> Unit,
+    onRemoveTrack: (String) -> Unit,
+    onClearQueue: () -> Unit,
+) {
+    val colors = FluentTheme.colors
+    FluentBottomSheet(
+        visible = visible,
+        onDismiss = onDismiss,
+        title = "播放队列",
+        subtitle = "共 ${queue.items.size} 首曲目",
+        headerAction = if (queue.items.isNotEmpty()) {
+            {
+                FluentStandardButton(
+                    onClick = onClearQueue,
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 5.dp),
+                ) {
+                    FluentText(
+                        text = "清空",
+                        style = FluentTheme.typography.caption,
+                        color = colors.danger,
+                    )
+                }
+            }
+        } else null,
+    ) {
+        if (queue.items.isEmpty()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 28.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                FluentText(
+                    text = "队列为空",
+                    style = FluentTheme.typography.body,
+                    color = colors.textSecondary,
+                )
+            }
+        } else {
+            val currentId = queue.currentTrack?.id
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f, fill = false),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                items(queue.items, key = { it.id }) { track ->
+                    val isCurrent = track.id == currentId
+                    FluentCard(
+                        modifier = Modifier.fillMaxWidth(),
+                        backgroundColor = if (isCurrent) colors.accentContainer else colors.cardFill,
+                        borderColor = if (isCurrent) colors.accent.copy(alpha = 0.4f) else colors.cardStroke,
+                        onClick = { onSelectTrack(track.id) },
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 9.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .width(3.dp)
+                                    .height(22.dp)
+                                    .clip(CircleShape)
+                                    .background(if (isCurrent) colors.accent else Color.Transparent),
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            var thumb by remember(track.id, track.artworkUrl, track.metadata.artworkBytes) {
+                                val bytes = track.metadata.artworkBytes
+                                val decoded = if (bytes != null && bytes.isNotEmpty()) {
+                                    runCatching { BitmapFactory.decodeByteArray(bytes, 0, bytes.size) }.getOrNull()
+                                } else null
+                                mutableStateOf(decoded)
+                            }
+                            LaunchedEffect(track.artworkUrl) {
+                                val url = track.artworkUrl
+                                if (thumb == null && !url.isNullOrBlank()) {
+                                    thumb = fetchArtwork(url)
+                                }
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .clip(RoundedCornerShape(4.dp))
+                                    .background(colors.accentContainer)
+                                    .border(1.dp, colors.controlStroke, RoundedCornerShape(4.dp)),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                val bmp = thumb
+                                if (bmp != null) {
+                                    Image(
+                                        bitmap = bmp.asImageBitmap(),
+                                        contentDescription = null,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.size(38.dp),
+                                    )
+                                } else {
+                                    FluentIcon(
+                                        imageVector = FluentIcons.MusicNote,
+                                        contentDescription = null,
+                                        tint = colors.accent,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                }
+                            }
+                            Spacer(Modifier.width(10.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                FluentText(
+                                    text = track.displayTitle,
+                                    style = FluentTheme.typography.bodyStrong,
+                                    color = if (isCurrent) colors.accent else colors.textPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                FluentText(
+                                    text = track.displayArtist,
+                                    style = FluentTheme.typography.caption,
+                                    color = colors.textSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            if (track.metadata.durationMs > 0L) {
+                                FluentText(
+                                    text = formatTime(track.metadata.durationMs),
+                                    style = FluentTheme.typography.badge,
+                                    color = colors.textTertiary,
+                                )
+                                Spacer(Modifier.width(4.dp))
+                            }
+                            FluentSubtleIconButton(
+                                onClick = { onRemoveTrack(track.id) },
+                                imageVector = FluentIcons.Close,
+                                contentDescription = "移除",
+                                tint = colors.textTertiary,
+                                size = 30.dp,
+                                iconSize = 14.dp,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun FluentAudioTagsSheet(
+    visible: Boolean,
+    metadata: AudioMetadata,
+    onDismiss: () -> Unit,
+    onCopyAll: () -> Unit,
+) {
+    val colors = FluentTheme.colors
+    val rows = remember(metadata) {
+        buildList {
+            add("标题" to metadata.title.ifBlank { "未知" })
+            add("艺术家" to metadata.artist.ifBlank { "未知" })
+            add("专辑" to metadata.album.ifBlank { "未知" })
+            if (metadata.albumArtist.isNotBlank()) add("专辑艺术家" to metadata.albumArtist)
+            if (metadata.year.isNotBlank()) add("年份" to metadata.year)
+            if (metadata.genre.isNotBlank()) add("流派" to metadata.genre)
+            if (metadata.trackNumber.isNotBlank()) add("音轨号" to metadata.trackNumber)
+            if (metadata.durationMs > 0L) add("时长" to formatTime(metadata.durationMs))
+            if (metadata.containerFormat.isNotBlank()) add("容器格式" to metadata.containerFormat)
+            if (metadata.mimeType.isNotBlank()) add("MIME" to metadata.mimeType)
+            if (metadata.bitrateBps > 0L) add("码率" to "${metadata.bitrateBps / 1000L} kbps")
+            if (metadata.sampleRateHz > 0) add("采样率" to "${metadata.sampleRateHz} Hz")
+            if (metadata.channelCount > 0) add("声道" to "${metadata.channelCount} ch")
+            if (metadata.bitDepth > 0) add("位深" to "${metadata.bitDepth} bit")
+            if (metadata.fileSizeBytes > 0L) add("文件大小" to formatFileSize(metadata.fileSizeBytes))
+            if (metadata.codec.isNotBlank()) add("编码器" to metadata.codec)
+            add(
+                "内嵌歌词" to when {
+                    metadata.embeddedSyncedLines.isNotEmpty() -> "SYLT 逐行 (${metadata.embeddedSyncedLines.size} 行)"
+                    !metadata.embeddedLyrics.isNullOrBlank() -> "USLT/内嵌 (${metadata.embeddedLyrics.length} 字)"
+                    else -> "无"
+                },
+            )
+            if (metadata.comment.isNotBlank()) add("注释" to metadata.comment)
+        }
+    }
+
+    FluentBottomSheet(
+        visible = visible,
+        onDismiss = onDismiss,
+        title = "音频标签详情",
+        subtitle = metadata.title.ifBlank { "当前曲目" },
+        headerAction = {
+            FluentAccentButton(
+                onClick = onCopyAll,
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 5.dp),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    FluentIcon(
+                        imageVector = FluentIcons.Copy,
+                        contentDescription = null,
+                        tint = colors.onAccent,
+                        modifier = Modifier.size(12.dp),
+                    )
+                    FluentText(
+                        text = "复制",
+                        style = FluentTheme.typography.caption,
+                        color = colors.onAccent,
+                    )
+                }
+            }
+        },
+    ) {
+        FluentCard(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f, fill = false),
+        ) {
+            LazyColumn(
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                items(rows.indices.toList()) { idx ->
+                    val (label, value) = rows[idx]
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        FluentText(
+                            text = label,
+                            style = FluentTheme.typography.caption,
+                            color = colors.textSecondary,
+                            modifier = Modifier.width(86.dp),
+                        )
+                        FluentText(
+                            text = value,
+                            style = FluentTheme.typography.body,
+                            color = colors.textPrimary,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    if (idx < rows.lastIndex) {
+                        FluentDivider()
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun FluentOnlineLyricsSheet(
+    visible: Boolean,
+    defaultQuery: String,
+    isSearching: Boolean,
+    results: List<OnlineLyricCandidate>,
+    error: String?,
+    onDismiss: () -> Unit,
+    onSearch: (OnlineLyricSource, String) -> Unit,
+    onApply: (OnlineLyricCandidate) -> Unit,
+) {
+    val colors = FluentTheme.colors
+    val sources = remember {
+        listOf(
+            OnlineLyricSource.AUTO to "自动",
+            OnlineLyricSource.NETEASE to "网易云",
+            OnlineLyricSource.AMLL to "AMLL",
+            OnlineLyricSource.QQ to "QQ",
+            OnlineLyricSource.LRCLIB to "LrcLib",
+        )
+    }
+    var selectedSourceIdx by remember { mutableIntStateOf(0) }
+    var query by remember(visible, defaultQuery) { mutableStateOf(defaultQuery) }
+
+    FluentBottomSheet(
+        visible = visible,
+        onDismiss = onDismiss,
+        title = "在线歌词匹配",
+        subtitle = "直连 网易云 YRC / AMLL TTML / QQ QRC / LrcLib",
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            FluentPivotTabs(
+                tabs = sources.map { it.second },
+                selectedIndex = selectedSourceIdx,
+                onSelect = { selectedSourceIdx = it },
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                FluentTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    placeholder = "歌名 - 歌手",
+                    onSearch = { onSearch(sources[selectedSourceIdx].first, query) },
+                    modifier = Modifier.weight(1f),
+                )
+                FluentAccentButton(
+                    onClick = { onSearch(sources[selectedSourceIdx].first, query) },
+                    enabled = !isSearching && query.isNotBlank(),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                ) {
+                    FluentText(
+                        text = if (isSearching) "搜索中" else "搜索",
+                        style = FluentTheme.typography.bodyStrong,
+                        color = colors.onAccent,
+                    )
+                }
+            }
+            if (!error.isNullOrBlank()) {
+                FluentText(
+                    text = error,
+                    style = FluentTheme.typography.caption,
+                    color = colors.danger,
+                )
+            }
+            if (results.isEmpty() && !isSearching && error.isNullOrBlank()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 24.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    FluentText(
+                        text = "点击搜索获取匹配歌词候选",
+                        style = FluentTheme.typography.caption,
+                        color = colors.textSecondary,
+                    )
+                }
+            } else {
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f, fill = false),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    items(results, key = { "${it.source.name}-${it.id}" }) { candidate ->
+                        FluentCard(
+                            modifier = Modifier.fillMaxWidth(),
+                            onClick = { onApply(candidate) },
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    FluentText(
+                                        text = candidate.title,
+                                        style = FluentTheme.typography.bodyStrong,
+                                        color = colors.textPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    FluentText(
+                                        text = buildString {
+                                            append(candidate.artist.ifBlank { "未知歌手" })
+                                            if (candidate.album.isNotBlank()) {
+                                                append(" · ")
+                                                append(candidate.album)
+                                            }
+                                        },
+                                        style = FluentTheme.typography.caption,
+                                        color = colors.textSecondary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                FluentBadge(
+                                    text = "${candidate.score} 分",
+                                    containerColor = colors.accentContainer,
+                                    contentColor = colors.accent,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun FluentMoreMenuSheet(
+    visible: Boolean,
+    playbackSpeed: Float,
+    pureMode: Boolean,
+    incognitoMode: Boolean,
+    hidePlayerTabBar: Boolean = false,
+    playerControlsStyle: PlayerControlsStyle = PlayerControlsStyle.FLUENT,
+    activePlayerTab: Int = 1,
+    isCurrentNcmTrack: Boolean = false,
+    isCurrentLocalFavorited: Boolean = false,
+    favoriteMenuLabel: String? = null,
+    onDismiss: () -> Unit,
+    onOpenTags: () -> Unit,
+    onOpenOnlineLyrics: () -> Unit,
+    onImportLyrics: () -> Unit,
+    onApplyEmbedded: () -> Unit,
+    onTogglePureMode: () -> Unit,
+    onToggleIncognitoMode: () -> Unit,
+    onTogglePlayerTab: () -> Unit = {},
+    onToggleHideTabBar: () -> Unit = {},
+    onToggleControlsStyle: () -> Unit = {},
+    onToggleLyricsIntegrated: () -> Unit = {},
+    lyricsIntegratedEnabled: Boolean = false,
+    onOpenLyricTuning: () -> Unit = {},
+    onOpenViperDsp: () -> Unit = {},
+    viperEnabled: Boolean = false,
+    onToggleLocalFavorite: () -> Unit = {},
+    onOpenCustomizeButtons: () -> Unit,
+    onSetSpeed: (Float) -> Unit,
+) {
+    val colors = FluentTheme.colors
+    val speeds = listOf(0.75f, 1.0f, 1.25f, 1.5f)
+    FluentBottomSheet(
+        visible = visible,
+        onDismiss = onDismiss,
+        title = "更多操作",
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            FluentCard(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    MenuActionRow("查看音频标签详情", FluentIcons.Info) {
+                        onDismiss(); onOpenTags()
+                    }
+                    FluentDivider()
+                    MenuActionRow("在线匹配歌词", FluentIcons.Search) {
+                        onDismiss(); onOpenOnlineLyrics()
+                    }
+                    FluentDivider()
+                    MenuActionRow("导入本地歌词文件", FluentIcons.FolderOpen) {
+                        onDismiss(); onImportLyrics()
+                    }
+                    FluentDivider()
+                    MenuActionRow("恢复音频内嵌歌词", FluentIcons.Lyrics) {
+                        onDismiss(); onApplyEmbedded()
+                    }
+                    FluentDivider()
+                    MenuActionRow(
+                        title = if (activePlayerTab == 0) "切换至歌词视图" else "切换至专辑封面视图",
+                        icon = if (activePlayerTab == 0) FluentIcons.Lyrics else FluentIcons.Album,
+                    ) {
+                        onDismiss(); onTogglePlayerTab()
+                    }
+                    FluentDivider()
+                    MenuActionRow(
+                        title = if (hidePlayerTabBar) "显示「专辑/歌词」标签栏" else "隐藏「专辑/歌词」标签栏",
+                        icon = FluentIcons.EyeOff,
+                    ) {
+                        onDismiss(); onToggleHideTabBar()
+                    }
+                    FluentDivider()
+                    MenuActionRow(
+                        title = if (playerControlsStyle == PlayerControlsStyle.MACOS_IMMERSIVE) {
+                            "切换回默认 Fluent 控件"
+                        } else {
+                            "切换至 Apple 沉浸白透控件"
+                        },
+                        icon = FluentIcons.Dock,
+                    ) {
+                        onDismiss(); onToggleControlsStyle()
+                    }
+                    FluentDivider()
+                    MenuActionRow(if (pureMode) "退出纯净歌词模式" else "进入纯净歌词模式", FluentIcons.Sparkles) {
+                        onDismiss(); onTogglePureMode()
+                    }
+                    FluentDivider()
+                    MenuActionRow(if (incognitoMode) "退出无痕模式（清理痕迹）" else "开启无痕模式（私人聆听）", FluentIcons.Info) {
+                        onDismiss(); onToggleIncognitoMode()
+                    }
+                    if (isCurrentNcmTrack) {
+                        FluentDivider()
+                        MenuActionRow(
+                            title = favoriteMenuLabel ?: if (isCurrentLocalFavorited) "取消收藏" else "加入收藏",
+                            icon = if (isCurrentLocalFavorited) FluentIcons.HeartFilled else FluentIcons.Heart,
+                        ) {
+                            onDismiss(); onToggleLocalFavorite()
+                        }
+                    }
+                    FluentDivider()
+                    MenuActionRow(
+                        title = if (lyricsIntegratedEnabled) "退出歌词集成排版（样式二）" else "开启歌词集成排版（样式二）",
+                        icon = FluentIcons.Lyrics,
+                    ) {
+                        onDismiss(); onToggleLyricsIntegrated()
+                    }
+                    FluentDivider()
+                    MenuActionRow(
+                        title = "歌词外观与偏移调节",
+                        icon = FluentIcons.TextFont,
+                    ) {
+                        onDismiss(); onOpenLyricTuning()
+                    }
+                    FluentDivider()
+                    MenuActionRow(
+                        title = if (viperEnabled) "ViPER4Android 调音（已启用）" else "ViPER4Android 调音",
+                        icon = FluentIcons.Equalizer,
+                    ) {
+                        onDismiss(); onOpenViperDsp()
+                    }
+                    FluentDivider()
+                    MenuActionRow("自定义播放页按钮", FluentIcons.Settings) {
+                        onDismiss(); onOpenCustomizeButtons()
+                    }
+                }
+            }
+            FluentCard(
+                modifier = Modifier.fillMaxWidth(),
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
+            ) {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        FluentIcon(
+                            imageVector = FluentIcons.Speed,
+                            contentDescription = null,
+                            tint = colors.accent,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        FluentText(
+                            text = "播放倍速",
+                            style = FluentTheme.typography.bodyStrong,
+                            color = colors.textPrimary,
+                        )
+                    }
+                    val idx = speeds.indexOfFirst { kotlin.math.abs(it - playbackSpeed) < 0.05f }.coerceAtLeast(1)
+                    FluentPivotTabs(
+                        tabs = speeds.map { "${it}x" },
+                        selectedIndex = idx,
+                        onSelect = { onSetSpeed(speeds[it]) },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun FluentCustomizeButtonsSheet(
+    visible: Boolean,
+    topRightActions: List<PlayerActionButton>,
+    bottomActions: List<PlayerActionButton>,
+    onDismiss: () -> Unit,
+    onToggleTopRight: (PlayerActionButton) -> Unit,
+    onMoveTopRight: (PlayerActionButton, Int) -> Unit,
+    onToggleBottom: (PlayerActionButton) -> Unit,
+    onMoveBottom: (PlayerActionButton, Int) -> Unit,
+    onResetDefaults: () -> Unit,
+) {
+    val colors = FluentTheme.colors
+    var selectedTab by remember { mutableIntStateOf(0) }
+
+    FluentBottomSheet(
+        visible = visible,
+        onDismiss = onDismiss,
+        title = "自定义播放页按钮",
+        subtitle = "右上角「更多」为必选项，始终固定在最右侧",
+        headerAction = {
+            FluentStandardButton(
+                onClick = onResetDefaults,
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 5.dp),
+            ) {
+                FluentText(
+                    text = "恢复默认",
+                    style = FluentTheme.typography.caption,
+                    color = colors.textPrimary,
+                )
+            }
+        },
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            FluentPivotTabs(
+                tabs = listOf("右上角按钮", "底部按钮"),
+                selectedIndex = selectedTab,
+                onSelect = { selectedTab = it },
+            )
+
+            val isTopRight = selectedTab == 0
+            val activeList = if (isTopRight) topRightActions else bottomActions
+            val pool = if (isTopRight) PlayerCustomActions.SelectableTopRightPool else PlayerCustomActions.SelectableBottomPool
+            val limitHint = if (isTopRight) {
+                "可选 0~${PlayerCustomActions.MAX_TOP_RIGHT_CUSTOM} 个快捷按钮（末尾固定保留「更多」）"
+            } else {
+                "可选 ${PlayerCustomActions.MIN_BOTTOM_ACTIONS}~${PlayerCustomActions.MAX_BOTTOM_ACTIONS} 个底部快捷按钮"
+            }
+
+            FluentCard(
+                modifier = Modifier.fillMaxWidth(),
+                backgroundColor = colors.cardSecondary,
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    FluentText(
+                        text = "当前顺序预览",
+                        style = FluentTheme.typography.caption,
+                        color = colors.textSecondary,
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        activeList.forEach { btn ->
+                            val isLockedMore = btn == PlayerActionButton.MORE
+                            FluentBadge(
+                                text = if (isLockedMore) "${btn.shortLabel} *" else btn.shortLabel,
+                                containerColor = if (isLockedMore) colors.accent else colors.accentContainer,
+                                contentColor = if (isLockedMore) colors.onAccent else colors.accent,
+                            )
+                        }
+                    }
+                    FluentText(
+                        text = limitHint,
+                        style = FluentTheme.typography.badge,
+                        color = colors.textTertiary,
+                    )
+                }
+            }
+
+            FluentCard(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    if (isTopRight) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 11.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            FluentIcon(
+                                imageVector = FluentIcons.MoreHorizontal,
+                                contentDescription = null,
+                                tint = colors.accent,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                FluentText(
+                                    text = "更多菜单（...）",
+                                    style = FluentTheme.typography.bodyStrong,
+                                    color = colors.textPrimary,
+                                )
+                                FluentText(
+                                    text = "必选 · 始终固定在右上角最右侧",
+                                    style = FluentTheme.typography.badge,
+                                    color = colors.textTertiary,
+                                )
+                            }
+                            FluentBadge(
+                                text = "必选",
+                                containerColor = colors.accentContainer,
+                                contentColor = colors.accent,
+                            )
+                        }
+                        FluentDivider()
+                    }
+
+                    val selectableActive = activeList.filter { it != PlayerActionButton.MORE }
+                    pool.forEachIndexed { idx, action ->
+                        val activeIdx = selectableActive.indexOf(action)
+                        val isSelected = activeIdx >= 0
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    if (isTopRight) onToggleTopRight(action) else onToggleBottom(action)
+                                }
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            FluentIcon(
+                                imageVector = playerActionIcon(action),
+                                contentDescription = null,
+                                tint = if (isSelected) colors.accent else colors.textSecondary,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            FluentText(
+                                text = action.label,
+                                style = FluentTheme.typography.bodyStrong,
+                                color = colors.textPrimary,
+                                modifier = Modifier.weight(1f),
+                            )
+                            if (isSelected && selectableActive.size > 1) {
+                                FluentStandardButton(
+                                    onClick = {
+                                        if (isTopRight) onMoveTopRight(action, -1) else onMoveBottom(action, -1)
+                                    },
+                                    enabled = activeIdx > 0,
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                ) {
+                                    FluentText(
+                                        text = "前移",
+                                        style = FluentTheme.typography.badge,
+                                        color = if (activeIdx > 0) colors.textPrimary else colors.textTertiary,
+                                    )
+                                }
+                                FluentStandardButton(
+                                    onClick = {
+                                        if (isTopRight) onMoveTopRight(action, 1) else onMoveBottom(action, 1)
+                                    },
+                                    enabled = activeIdx < selectableActive.lastIndex,
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                ) {
+                                    FluentText(
+                                        text = "后移",
+                                        style = FluentTheme.typography.badge,
+                                        color = if (activeIdx < selectableActive.lastIndex) colors.textPrimary else colors.textTertiary,
+                                    )
+                                }
+                            }
+                            FluentToggleSwitch(
+                                checked = isSelected,
+                                onCheckedChange = {
+                                    if (isTopRight) onToggleTopRight(action) else onToggleBottom(action)
+                                },
+                            )
+                        }
+                        if (idx < pool.lastIndex) {
+                            FluentDivider()
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun playerActionIcon(action: PlayerActionButton) = when (action) {
+    PlayerActionButton.QUEUE -> FluentIcons.Queue
+    PlayerActionButton.ONLINE_LYRICS -> FluentIcons.Search
+    PlayerActionButton.AUDIO_TAGS -> FluentIcons.Info
+    PlayerActionButton.IMPORT_LYRICS -> FluentIcons.FolderOpen
+    PlayerActionButton.PURE_MODE -> FluentIcons.Lyrics
+    PlayerActionButton.INCOGNITO -> FluentIcons.Info
+    PlayerActionButton.REPEAT_MODE -> FluentIcons.RepeatAll
+    PlayerActionButton.SPEED -> FluentIcons.Speed
+    PlayerActionButton.EMBEDDED_LYRICS -> FluentIcons.Sparkles
+    PlayerActionButton.MORE -> FluentIcons.MoreHorizontal
+}
+
+@Composable
+private fun MenuActionRow(
+    title: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    onClick: () -> Unit,
+) {
+    val colors = FluentTheme.colors
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .size(28.dp)
+                .clip(RoundedCornerShape(4.dp))
+                .background(colors.accentContainer),
+            contentAlignment = Alignment.Center,
+        ) {
+            FluentIcon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = colors.accent,
+                modifier = Modifier.size(15.dp),
+            )
+        }
+        FluentText(
+            text = title,
+            style = FluentTheme.typography.bodyStrong,
+            color = colors.textPrimary,
+            modifier = Modifier.weight(1f),
+        )
+        FluentIcon(
+            imageVector = FluentIcons.ChevronRight,
+            contentDescription = null,
+            tint = colors.textTertiary,
+            modifier = Modifier.size(14.dp),
+        )
+    }
+}
+
+@Composable
+fun FluentNcmLoginSheet(
+    visible: Boolean,
+    forVipSlot: Boolean = false,
+    qrUrl: String?,
+    qrStatusText: String,
+    isCheckingCookie: Boolean,
+    onDismiss: () -> Unit,
+    onStartQr: () -> Unit,
+    onCopyQrUrl: (String) -> Unit,
+    onLoginWithCookie: (String) -> Unit,
+) {
+    val colors = FluentTheme.colors
+    var selectedTab by remember { mutableIntStateOf(0) }
+    var cookieInput by remember { mutableStateOf("") }
+
+    LaunchedEffect(visible, selectedTab, forVipSlot) {
+        if (visible && selectedTab == 0) {
+            onStartQr()
+        }
+    }
+
+    FluentBottomSheet(
+        visible = visible,
+        onDismiss = onDismiss,
+        title = if (forVipSlot) "绑定共享 VIP 播放账号" else "登录网易云音乐",
+        subtitle = if (forVipSlot) "仅用于获取 VIP 音频流链接，听歌记录与收藏保持隔离" else "通过 ncm-api-rs 协议安全验证并同步歌单",
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            FluentPivotTabs(
+                tabs = listOf("二维码登录", "Cookie 登录"),
+                selectedIndex = selectedTab,
+                onSelect = { selectedTab = it },
+                modifier = Modifier.fillMaxWidth(),
+            )
+
+            if (selectedTab == 0) {
+                val matrix = remember(qrUrl) {
+                    qrUrl?.takeIf { it.isNotBlank() }?.let { runCatching { QrCodeMatrix.encode(it) }.getOrNull() }
+                }
+                if (matrix != null) {
+                    Box(
+                        modifier = Modifier
+                            .size(216.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(Color.White)
+                            .padding(14.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Canvas(modifier = Modifier.size(188.dp)) {
+                            val cell = size.width / matrix.size.toFloat()
+                            for (y in 0 until matrix.size) {
+                                for (x in 0 until matrix.size) {
+                                    if (matrix.get(x, y)) {
+                                        drawRect(
+                                            color = Color.Black,
+                                            topLeft = Offset(x * cell, y * cell),
+                                            size = Size(cell + 0.5f, cell + 0.5f),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    FluentCard(
+                        modifier = Modifier.size(200.dp),
+                        contentPadding = PaddingValues(16.dp),
+                    ) {
+                        Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                            FluentText(
+                                text = qrStatusText.ifBlank { "准备中..." },
+                                style = FluentTheme.typography.caption,
+                                color = colors.textSecondary,
+                            )
+                        }
+                    }
+                }
+
+                FluentText(
+                    text = qrStatusText.ifBlank { "请使用网易云音乐 App 扫码确认" },
+                    style = FluentTheme.typography.bodyStrong,
+                    color = colors.textPrimary,
+                )
+
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FluentStandardButton(onClick = onStartQr) {
+                        FluentText(
+                            text = "刷新二维码",
+                            style = FluentTheme.typography.bodyStrong,
+                            color = colors.textPrimary,
+                        )
+                    }
+                    if (!qrUrl.isNullOrBlank()) {
+                        FluentAccentButton(onClick = { onCopyQrUrl(qrUrl) }) {
+                            FluentText(
+                                text = "复制扫码链接",
+                                style = FluentTheme.typography.bodyStrong,
+                                color = colors.onAccent,
+                            )
+                        }
+                    }
+                }
+            } else {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    FluentText(
+                        text = "粘贴包含 MUSIC_U 的 Cookie 字符串（或直接粘贴 MUSIC_U 的值）：",
+                        style = FluentTheme.typography.caption,
+                        color = colors.textSecondary,
+                    )
+                    FluentTextField(
+                        value = cookieInput,
+                        onValueChange = { cookieInput = it },
+                        placeholder = "MUSIC_U=...",
+                        leadingIcon = FluentIcons.Info,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    FluentAccentButton(
+                        onClick = { onLoginWithCookie(cookieInput) },
+                        enabled = !isCheckingCookie && cookieInput.isNotBlank(),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        FluentText(
+                            text = if (isCheckingCookie) "验证中..." else "验证并登录",
+                            style = FluentTheme.typography.bodyStrong,
+                            color = colors.onAccent,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun FluentAboutDialog(
+    visible: Boolean,
+    onDismiss: () -> Unit,
+) {
+    val colors = FluentTheme.colors
+    FluentDialog(
+        visible = visible,
+        onDismiss = onDismiss,
+        title = "关于 Fluent 音乐",
+        content = {
+            FluentText(
+                text = "版本：${BuildConfig.VERSION_NAME}（官方 Fluent 图标 + ViPER4Android 调音 + GitHub 自动更新 + 开源版）",
+                style = FluentTheme.typography.bodyStrong,
+                color = colors.textPrimary,
+            )
+            FluentText(
+                text = "• UI 设计：纯 Compose 自绘微软 Fluent 2 材质（Mica / Acrylic、4dp 控件圆角、8dp 卡片高光边线、同心圆滑块、Accent 指示条）",
+                style = FluentTheme.typography.caption,
+                color = colors.textSecondary,
+            )
+            FluentText(
+                text = "• 歌词引擎：LyricKt 原生 RecyclerView + RenderNode 逐字渲染",
+                style = FluentTheme.typography.caption,
+                color = colors.textSecondary,
+            )
+            FluentText(
+                text = "• 增强能力：移植自 Folia 的 ID3 GBK 乱码修复、KRC/QRC 解密、LRC 伪逐字时间轴、CJK 语义断行与多源在线歌词匹配",
+                style = FluentTheme.typography.caption,
+                color = colors.textSecondary,
+            )
+            FluentText(
+                text = "• 音频调音：集成 ViPER4Android 10 段 IIR EQ、ViPER Bass / Clarity、声场与差分环绕、电子管 6N1J、混响、Cure Tech+、AGC 与 FET 软限幅",
+                style = FluentTheme.typography.caption,
+                color = colors.textSecondary,
+            )
+            FluentText(
+                text = "• 歌词交互：单击切换封面/歌词 · 双击歌词跳转 · 长按歌词复制（含上下控件精确边距裁切）",
+                style = FluentTheme.typography.caption,
+                color = colors.textSecondary,
+            )
+            FluentText(
+                text = "• 开源协议：AGPL-3.0-only · github.com/${BuildConfig.GITHUB_REPO}（支持 GitHub Releases 应用内自动检查、下载与安装更新）",
+                style = FluentTheme.typography.caption,
+                color = colors.textSecondary,
+            )
+        },
+        actions = {
+            FluentAccentButton(
+                onClick = onDismiss,
+                contentPadding = PaddingValues(horizontal = 18.dp, vertical = 8.dp),
+            ) {
+                FluentText(
+                    text = "确定",
+                    style = FluentTheme.typography.bodyStrong,
+                    color = colors.onAccent,
+                )
+            }
+        },
+    )
+}
