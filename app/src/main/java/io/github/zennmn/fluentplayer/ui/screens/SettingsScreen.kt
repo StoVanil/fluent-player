@@ -48,12 +48,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import io.github.zennmn.fluentplayer.BuildConfig
 import io.github.zennmn.fluentplayer.PlayerUiState
 import io.github.zennmn.fluentplayer.PlayerViewModel
@@ -64,6 +66,8 @@ import io.github.zennmn.fluentplayer.core.ncm.NcmAudioQuality
 import io.github.zennmn.fluentplayer.core.update.ApkUpdateInstaller
 import io.github.zennmn.fluentplayer.core.update.GitHubMirrorPreset
 import io.github.zennmn.fluentplayer.core.update.UpdateStatus
+import io.github.zennmn.fluentplayer.service.AudioOutputPipeline
+import io.github.zennmn.fluentplayer.ui.components.BlurPipeline
 import io.github.zennmn.fluentplayer.ui.components.CardRevealOrigin
 import io.github.zennmn.fluentplayer.ui.components.FluentAccentButton
 import io.github.zennmn.fluentplayer.ui.components.FluentBadge
@@ -336,7 +340,7 @@ private fun SettingsCategoryRow(
         SettingsCategory.VIPER_DSP -> if (state.viperConfig.masterEnabled) "已启用" else "直通"
         SettingsCategory.NETEASE -> state.ncmAccount?.nickname?.take(6) ?: if (state.incognitoMode) "无痕" else "游客"
         SettingsCategory.PLAYBACK -> if (state.rememberPlaybackProgress) "续播开" else null
-        SettingsCategory.ABOUT -> "v1.7.0"
+        SettingsCategory.ABOUT -> "v${BuildConfig.VERSION_NAME}"
     }
 
     FluentCard(
@@ -545,12 +549,25 @@ private fun AppearanceSection(
                     }
                 }
                 FluentDivider()
-                SwitchSettingRow(
-                    title = "原生 Fluent 亚克力材质",
-                    subtitle = "基于 Haze 实时 GPU 背景模糊与 WinUI 3 哑光着色",
-                    checked = state.acrylicEnabled,
-                    onCheckedChange = { viewModel.setAcrylicEnabled(it) },
-                )
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    FluentText("模糊管线", style = FluentTheme.typography.bodyStrong, color = colors.textPrimary)
+                    val pipelines = BlurPipeline.entries
+                    FluentPivotTabs(
+                        tabs = pipelines.map { it.label },
+                        selectedIndex = pipelines.indexOf(state.blurPipeline).coerceAtLeast(0),
+                        onSelect = { viewModel.setBlurPipeline(pipelines[it]) },
+                    )
+                    FluentText(
+                        text = state.blurPipeline.desc,
+                        style = FluentTheme.typography.badge,
+                        color = colors.textSecondary,
+                    )
+                }
             }
         }
 
@@ -924,124 +941,239 @@ private fun LyricsCategorySection(
 @Composable
 private fun AppearanceLiveDemoCard(state: PlayerUiState) {
     val colors = FluentTheme.colors
+    val modeLabel = when (state.colorSchemeModeIndex) {
+        1 -> "浅色主题"
+        2 -> "深色主题"
+        else -> "跟随系统"
+    }
     val layoutLabel = when (state.playerLayoutStyle) {
         PlayerLayoutStyle.CLASSIC_FLUENT -> "经典双标签"
         PlayerLayoutStyle.LYRICS_INTEGRATED -> "歌词集成"
         PlayerLayoutStyle.MINIMAL_COVER -> "极简大封面"
     }
+    val accentDesc = if (state.useArtworkColor) "封面动态取色" else {
+        FluentAccentPresets.getOrNull(state.accentPresetIndex)?.name ?: "默认强调色"
+    }
+    val wallpaperStart = colors.accent.copy(alpha = if (colors.isDark) 0.72f else 0.90f)
+    val wallpaperEnd = if (colors.isDark) Color(0xFF101C2E) else Color(0xFF0E4FA8)
+    val panelBg = if (colors.isDark) Color(0xEB22252A) else Color(0xF2F7F9FC)
+
     FluentCard(modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(14.dp)) {
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                FluentText("实时外观预览", style = FluentTheme.typography.bodyStrong, color = colors.textPrimary)
+                FluentText(
+                    text = "当前主题：Fluent 音乐（$modeLabel）",
+                    style = FluentTheme.typography.subtitle,
+                    color = colors.textPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
                 FluentBadge(
-                    text = "${if (state.acrylicEnabled) "Acrylic" else "Fluent"} · $layoutLabel",
+                    text = state.blurPipeline.label,
                     containerColor = colors.accentContainer,
                     contentColor = colors.accent,
                 )
             }
-            Row(
+
+            // Windows Fluent Settings -> Themes inspired miniature player preview banner
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .height(148.dp)
                     .clip(RoundedCornerShape(8.dp))
-                    .background(colors.controlFill)
-                    .border(1.dp, colors.controlStroke, RoundedCornerShape(8.dp))
-                    .padding(10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    .background(
+                        Brush.linearGradient(
+                            colors = listOf(wallpaperStart, wallpaperEnd),
+                        ),
+                    )
+                    .border(1.dp, colors.controlStroke, RoundedCornerShape(8.dp)),
             ) {
-                // Mini layout mockup
+                // Soft ambient diagonal glow
                 Box(
                     modifier = Modifier
-                        .size(width = 58.dp, height = 84.dp)
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(colors.accent.copy(alpha = 0.22f))
-                        .border(1.dp, colors.accent.copy(alpha = 0.45f), RoundedCornerShape(8.dp))
-                        .padding(6.dp),
+                        .fillMaxSize()
+                        .background(
+                            Brush.radialGradient(
+                                colors = listOf(Color.White.copy(alpha = 0.24f), Color.Transparent),
+                            ),
+                        ),
+                )
+                // Floating miniature Fluent window anchored bottom-left
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .fillMaxWidth(0.68f)
+                        .height(104.dp)
+                        .clip(RoundedCornerShape(topEnd = 6.dp))
+                        .background(panelBg)
+                        .border(0.75.dp, colors.cardStroke, RoundedCornerShape(topEnd = 6.dp))
+                        .padding(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
+                    // Left column: miniature nav list with accent indicators
                     Column(
-                        modifier = Modifier.fillMaxSize(),
-                        verticalArrangement = Arrangement.SpaceBetween,
-                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier
+                            .width(54.dp)
+                            .fillMaxHeight(),
+                        verticalArrangement = Arrangement.SpaceEvenly,
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth(0.75f)
-                                .height(4.dp)
-                                .clip(CircleShape)
-                                .background(colors.textPrimary.copy(alpha = 0.28f)),
-                        )
-                        when (state.playerLayoutStyle) {
-                            PlayerLayoutStyle.LYRICS_INTEGRATED -> Column(
-                                verticalArrangement = Arrangement.spacedBy(4.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                            ) {
-                                Box(Modifier.fillMaxWidth(0.7f).height(4.dp).clip(CircleShape).background(colors.textPrimary.copy(alpha = 0.30f)))
-                                Box(Modifier.fillMaxWidth(0.95f).height(6.dp).clip(CircleShape).background(colors.accent))
-                                Box(Modifier.fillMaxWidth(0.75f).height(4.dp).clip(CircleShape).background(colors.textPrimary.copy(alpha = 0.30f)))
-                            }
-                            PlayerLayoutStyle.MINIMAL_COVER -> Box(
-                                modifier = Modifier
-                                    .size(38.dp)
-                                    .clip(RoundedCornerShape(6.dp))
-                                    .background(colors.accent.copy(alpha = 0.65f)),
-                            )
-                            PlayerLayoutStyle.CLASSIC_FLUENT -> Column(
-                                verticalArrangement = Arrangement.spacedBy(4.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
+                        repeat(6) { idx ->
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
                             ) {
                                 Box(
                                     modifier = Modifier
-                                        .size(28.dp)
-                                        .clip(RoundedCornerShape(5.dp))
-                                        .background(colors.accent.copy(alpha = 0.65f)),
+                                        .size(width = 7.dp, height = 7.dp)
+                                        .clip(RoundedCornerShape(1.5.dp))
+                                        .background(if (idx == 0) colors.accent else colors.accent.copy(alpha = 0.55f)),
                                 )
-                                Box(Modifier.fillMaxWidth(0.8f).height(3.dp).clip(CircleShape).background(colors.textPrimary.copy(alpha = 0.35f)))
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(3.dp)
+                                        .clip(CircleShape)
+                                        .background(colors.textPrimary.copy(alpha = if (idx == 0) 0.55f else 0.20f)),
+                                )
+                            }
+                        }
+                    }
+                    // Right area: Accent "Aa" tile + layout-specific live bars
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight(),
+                        verticalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(1f),
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxHeight()
+                                    .clip(RoundedCornerShape(3.dp))
+                                    .background(colors.accent),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                FluentText(
+                                    text = "Aa",
+                                    style = FluentTheme.typography.subtitle.copy(fontSize = 15.sp),
+                                    color = colors.onAccent,
+                                )
+                            }
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxHeight(),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(3.dp))
+                                        .background(colors.accent.copy(alpha = 0.72f)),
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(3.dp))
+                                        .background(colors.accent.copy(alpha = 0.45f)),
+                                )
                             }
                         }
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(6.dp)
+                                .height(4.dp)
                                 .clip(CircleShape)
-                                .background(colors.accent.copy(alpha = 0.45f)),
-                        )
-                    }
-                }
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    FluentText("Fluent 2 强调色与卡片", style = FluentTheme.typography.bodyStrong, color = colors.textPrimary)
-                    FluentText(
-                        text = if (state.useArtworkColor) "当前随封面动态取色" else "当前使用预设强调色",
-                        style = FluentTheme.typography.caption,
-                        color = colors.textSecondary,
-                    )
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(5.dp)
-                            .clip(CircleShape)
-                            .background(colors.textPrimary.copy(alpha = 0.12f)),
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth(0.62f)
-                                .height(5.dp)
-                                .clip(CircleShape)
-                                .background(colors.accent),
-                        )
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        FluentBadge(text = "主按钮", containerColor = colors.accent, contentColor = colors.onAccent)
-                        FluentBadge(text = if (state.micaTintEnabled) "Mica 开启" else "Mica 关闭", containerColor = colors.accentContainer, contentColor = colors.accent)
+                                .background(colors.textPrimary.copy(alpha = 0.14f)),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth(0.58f)
+                                    .height(4.dp)
+                                    .clip(CircleShape)
+                                    .background(colors.accent),
+                            )
+                        }
                     }
                 }
             }
+
+            // 2x2 Fluent summary tiles (matches 图三 clean icon + label + value structure)
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    ThemeSummaryTile(
+                        icon = FluentIcons.Library,
+                        title = "背景",
+                        value = if (state.micaTintEnabled) "$modeLabel · Mica" else modeLabel,
+                        modifier = Modifier.weight(1f),
+                    )
+                    ThemeSummaryTile(
+                        icon = FluentIcons.ColorPalette,
+                        title = "颜色",
+                        value = accentDesc,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    ThemeSummaryTile(
+                        icon = FluentIcons.Sparkles,
+                        title = "模糊",
+                        value = state.blurPipeline.label,
+                        modifier = Modifier.weight(1f),
+                    )
+                    ThemeSummaryTile(
+                        icon = FluentIcons.Lyrics,
+                        title = "排版",
+                        value = "$layoutLabel · ${state.motionCurvePreset.label}",
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ThemeSummaryTile(
+    icon: ImageVector,
+    title: String,
+    value: String,
+    modifier: Modifier = Modifier,
+) {
+    val colors = FluentTheme.colors
+    Row(
+        modifier = modifier,
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        FluentIcon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = colors.accent,
+            modifier = Modifier.size(20.dp),
+        )
+        Column(modifier = Modifier.weight(1f)) {
+            FluentText(title, style = FluentTheme.typography.bodyStrong, color = colors.textPrimary, maxLines = 1)
+            FluentText(
+                text = value,
+                style = FluentTheme.typography.badge,
+                color = colors.textSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
     }
 }
@@ -1125,6 +1257,59 @@ private fun PlaybackStorageSection(
     val colors = FluentTheme.colors
     val usage = state.storageUsage
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        val motionProfile = LocalMotionCurvePreset.current.profile()
+        FluentCard(modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        FluentText("音频输出管线", style = FluentTheme.typography.bodyStrong, color = colors.textPrimary)
+                        FluentBadge(
+                            text = state.audioOutputPipeline.label,
+                            containerColor = colors.accentContainer,
+                            contentColor = colors.accent,
+                        )
+                    }
+                    val audioPipelines = AudioOutputPipeline.entries
+                    FluentPivotTabs(
+                        tabs = audioPipelines.map { it.label },
+                        selectedIndex = audioPipelines.indexOf(state.audioOutputPipeline).coerceAtLeast(0),
+                        onSelect = { viewModel.setAudioOutputPipeline(audioPipelines[it]) },
+                    )
+                    FluentText(
+                        text = state.activeAudioPipelineStatus.ifBlank { state.audioOutputPipeline.desc },
+                        style = FluentTheme.typography.badge,
+                        color = colors.textSecondary,
+                    )
+                }
+                AnimatedVisibility(
+                    visible = state.audioOutputPipeline == AudioOutputPipeline.AAUDIO,
+                    enter = expandVertically(tween(motionProfile.enterDurationMs, easing = motionProfile.enterSpatial)) +
+                        fadeIn(tween(motionProfile.enterDurationMs, easing = motionProfile.enterOpacity)),
+                    exit = shrinkVertically(tween(motionProfile.exitDurationMs, easing = motionProfile.exit)) +
+                        fadeOut(tween(motionProfile.exitDurationMs, easing = motionProfile.exit)),
+                ) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        FluentDivider()
+                        SwitchSettingRow(
+                            title = "AAudio 独占模式",
+                            subtitle = "请求硬件直通低延迟独占音频流（设备不支持时自动回退共享模式）",
+                            checked = state.aaudioExclusiveMode,
+                            onCheckedChange = { viewModel.setAaudioExclusiveMode(it) },
+                        )
+                    }
+                }
+            }
+        }
+
         FluentCard(modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.fillMaxWidth()) {
                 SwitchSettingRow(
@@ -1476,8 +1661,6 @@ private fun AboutSection(
     var mirrorInput by remember(update.customMirrorPrefix) { mutableStateOf(update.customMirrorPrefix) }
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        AppearanceLiveDemoCard(state = state)
-
         FluentCard(modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.fillMaxWidth()) {
                 Row(

@@ -24,8 +24,12 @@ import io.github.zennmn.fluentplayer.core.deserializeLyricSourcePriority
 import io.github.zennmn.fluentplayer.core.normalizeLyricSourcePriority
 import io.github.zennmn.fluentplayer.core.runCatchingCancellable
 import io.github.zennmn.fluentplayer.core.serializeLyricSourcePriority
+import io.github.zennmn.fluentplayer.service.AudioOutputPipeline
 import io.github.zennmn.fluentplayer.service.PlaybackSessionHost
+import io.github.zennmn.fluentplayer.ui.components.BlurPipeline
 import io.github.zennmn.fluentplayer.ui.components.CardRevealOrigin
+import io.github.zennmn.fluentplayer.core.HomeFeatureCard
+import io.github.zennmn.fluentplayer.core.HomeLayoutConfig
 import io.github.zennmn.fluentplayer.ui.components.MotionCurvePreset
 import io.github.zennmn.fluentplayer.ui.components.PlayerControlsStyle
 import io.github.zennmn.fluentplayer.ui.components.PlayerLayoutStyle
@@ -123,6 +127,11 @@ data class PlayerUiState(
     val accentPresetIndex: Int = 0,
     val micaTintEnabled: Boolean = true,
     val acrylicEnabled: Boolean = true,
+    val blurPipeline: BlurPipeline = BlurPipeline.RENDER_EFFECT,
+    val audioOutputPipeline: AudioOutputPipeline = AudioOutputPipeline.AUDIO_TRACK,
+    val aaudioExclusiveMode: Boolean = false,
+    val activeAudioPipelineStatus: String = "AudioTrack · 标准输出",
+    val homeLayoutConfig: HomeLayoutConfig = HomeLayoutConfig(),
     val hidePlayerTabBar: Boolean = false,
     val playerControlsStyle: PlayerControlsStyle = PlayerControlsStyle.FLUENT,
     val playerLayoutStyle: PlayerLayoutStyle = PlayerLayoutStyle.CLASSIC_FLUENT,
@@ -211,6 +220,9 @@ data class PlayerUiState(
     val ncmQrUrl: String? = null,
     val ncmQrStatusText: String = "",
     val ncmIsCheckingLogin: Boolean = false,
+    val ncmPhoneAuthBusy: Boolean = false,
+    val ncmPhoneAuthError: String? = null,
+    val ncmSmsCooldownSec: Int = 0,
     val ncmError: String? = null,
     val appUpdate: AppUpdateState = AppUpdateState(),
     val toastMessage: String? = null,
@@ -253,6 +265,10 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         PlayerUiState(
             onlineLyricCacheCount = lyricRepo.cacheCount(),
             acrylicEnabled = prefs.getBoolean("acrylic_enabled", true),
+            blurPipeline = BlurPipeline.fromId(prefs.getString("blur_pipeline", BlurPipeline.RENDER_EFFECT.id)),
+            audioOutputPipeline = AudioOutputPipeline.fromId(prefs.getString("audio_output_pipeline", AudioOutputPipeline.AUDIO_TRACK.id)),
+            aaudioExclusiveMode = prefs.getBoolean("aaudio_exclusive_mode", false),
+            homeLayoutConfig = HomeLayoutConfig.deserialize(prefs.getString("home_layout_config", null)),
             hidePlayerTabBar = prefs.getBoolean("hide_player_tab_bar", false),
             playerControlsStyle = PlayerControlsStyle.entries.firstOrNull {
                 it.id == prefs.getString("player_controls_style", PlayerControlsStyle.FLUENT.id)
@@ -317,7 +333,14 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     )
     val uiState: StateFlow<PlayerUiState> = _uiState.asStateFlow()
 
-    val player: ExoPlayer = PlaybackSessionHost.getOrCreatePlayer(application)
+    var player: ExoPlayer = run {
+        PlaybackSessionHost.setInitialAudioPipeline(
+            AudioOutputPipeline.fromId(prefs.getString("audio_output_pipeline", AudioOutputPipeline.AUDIO_TRACK.id)),
+            prefs.getBoolean("aaudio_exclusive_mode", false),
+        )
+        PlaybackSessionHost.getOrCreatePlayer(application)
+    }
+        private set
 
     private val playerListener = object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -404,6 +427,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     private var ncmSearchJob: Job? = null
     private var ncmFeedJob: Job? = null
     private var ncmQrPollJob: Job? = null
+    private var ncmSmsCooldownJob: Job? = null
     private var prefetchJob: Job? = null
     private var prefetchTargetSongId: Long? = null
     private var updateCheckJob: Job? = null
@@ -432,6 +456,10 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         PlaybackSessionHost.onSkipNext = { skipNext() }
         PlaybackSessionHost.onSkipPrevious = { skipPrevious() }
         PlaybackSessionHost.hasQueueNavigation = { _uiState.value.queue.items.size > 1 }
+        PlaybackSessionHost.onAudioPipelineStatusChanged = { status ->
+            _uiState.update { it.copy(activeAudioPipelineStatus = status) }
+        }
+        _uiState.update { it.copy(activeAudioPipelineStatus = PlaybackSessionHost.activeAudioPipelineStatus) }
         player.addListener(playerListener)
 
         startTicker()
@@ -698,6 +726,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         _uiState.update { state ->
             state.copy(
                 queue = PlaybackQueueState(items = lib, currentIndex = idx, repeatMode = state.queue.repeatMode),
+                ncmFmModeActive = false,
                 onlineSearchResults = emptyList(),
                 onlineSearchError = null,
             )
@@ -716,9 +745,11 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     fun selectTrack(trackId: String, autoPlay: Boolean = true) {
         val nextQueue = _uiState.value.queue.selectTrack(trackId)
+        val isLocal = nextQueue.currentTrack?.ncmSongId == null
         _uiState.update {
             it.copy(
                 queue = nextQueue,
+                ncmFmModeActive = if (isLocal) false else it.ncmFmModeActive,
                 onlineSearchResults = emptyList(),
                 onlineSearchError = null,
             )
@@ -1363,6 +1394,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         _uiState.update {
             it.copy(
                 queue = PlaybackQueueState(),
+                ncmFmModeActive = false,
                 isPlaying = false,
                 positionMs = 0L,
                 durationMs = 0L,
@@ -2481,7 +2513,12 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     fun playNcmSong(song: NcmSong, autoPlay: Boolean = true) {
         val item = song.toTrackItem()
-        _uiState.update { it.copy(queue = it.queue.addTracks(listOf(item), selectFirstAdded = true)) }
+        _uiState.update {
+            it.copy(
+                queue = it.queue.addTracks(listOf(item), selectFirstAdded = true),
+                ncmFmModeActive = false,
+            )
+        }
         playCurrentTrack(autoPlay = autoPlay)
     }
 
@@ -2496,9 +2533,200 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         val items = songs.map { it.toTrackItem() }
         val safeIdx = startIndex.coerceIn(0, items.lastIndex)
         _uiState.update {
-            it.copy(queue = PlaybackQueueState(items = items, currentIndex = safeIdx, repeatMode = it.queue.repeatMode))
+            it.copy(
+                queue = PlaybackQueueState(items = items, currentIndex = safeIdx, repeatMode = it.queue.repeatMode),
+                ncmFmModeActive = false,
+            )
         }
         playCurrentTrack(autoPlay = true)
+    }
+
+    fun setBlurPipeline(pipeline: BlurPipeline) {
+        val enabled = pipeline != BlurPipeline.OFF
+        prefs.edit()
+            .putString("blur_pipeline", pipeline.id)
+            .putBoolean("acrylic_enabled", enabled)
+            .apply()
+        _uiState.update { it.copy(blurPipeline = pipeline, acrylicEnabled = enabled) }
+    }
+
+    fun setAudioOutputPipeline(pipeline: AudioOutputPipeline) {
+        val exclusive = _uiState.value.aaudioExclusiveMode
+        prefs.edit().putString("audio_output_pipeline", pipeline.id).apply()
+        _uiState.update { it.copy(audioOutputPipeline = pipeline) }
+        swapAudioPipeline(pipeline, exclusive)
+    }
+
+    fun setAaudioExclusiveMode(enabled: Boolean) {
+        val pipeline = _uiState.value.audioOutputPipeline
+        prefs.edit().putBoolean("aaudio_exclusive_mode", enabled).apply()
+        _uiState.update { it.copy(aaudioExclusiveMode = enabled) }
+        if (pipeline == AudioOutputPipeline.AAUDIO) {
+            swapAudioPipeline(pipeline, enabled)
+        }
+    }
+
+    private fun swapAudioPipeline(pipeline: AudioOutputPipeline, exclusiveMode: Boolean) {
+        val oldPlayer = player
+        oldPlayer.removeListener(playerListener)
+        val nextPlayer = PlaybackSessionHost.reconfigureAudioPipeline(getApplication(), pipeline, exclusiveMode)
+        player = nextPlayer
+        nextPlayer.addListener(playerListener)
+        _uiState.update {
+            it.copy(
+                activeAudioPipelineStatus = PlaybackSessionHost.activeAudioPipelineStatus,
+                isPlaying = nextPlayer.isPlaying,
+            )
+        }
+        showToast("已切换音频管线：${pipeline.label}")
+    }
+
+    fun updateHomeLayoutConfig(config: HomeLayoutConfig) {
+        val normalized = HomeLayoutConfig.normalize(config)
+        prefs.edit().putString("home_layout_config", HomeLayoutConfig.serialize(normalized)).apply()
+        _uiState.update { it.copy(homeLayoutConfig = normalized) }
+    }
+
+    fun openArtistFromTrack(track: TrackItem, onOpened: () -> Unit = {}) {
+        val directId = track.ncmArtistId
+        if (directId > 0L) {
+            openNcmArtist(directId)
+            onOpened()
+            return
+        }
+        val primaryArtist = track.displayArtist.split("/", "、", ",", "&").firstOrNull()?.trim().orEmpty()
+        if (primaryArtist.isBlank() || primaryArtist == "未知艺术家") {
+            showToast("当前曲目无有效歌手信息")
+            return
+        }
+        viewModelScope.launch {
+            showToast("正在查找歌手：$primaryArtist")
+            val found = ncmClient.searchArtists(primaryArtist, limit = 5).getOrNull()?.firstOrNull()
+            if (found != null) {
+                openNcmArtist(found.id)
+                onOpened()
+            } else {
+                showToast("未找到歌手「$primaryArtist」主页")
+            }
+        }
+    }
+
+    fun openAlbumFromTrack(track: TrackItem, onOpened: () -> Unit = {}) {
+        val directId = track.ncmAlbumId
+        if (directId > 0L) {
+            openNcmAlbum(directId)
+            onOpened()
+            return
+        }
+        val albumName = track.metadata.album.trim()
+        if (albumName.isBlank()) {
+            showToast("当前曲目无专辑信息")
+            return
+        }
+        viewModelScope.launch {
+            showToast("正在查找专辑：$albumName")
+            val found = ncmClient.searchAlbums(albumName, limit = 5).getOrNull()?.firstOrNull()
+            if (found != null) {
+                openNcmAlbum(found.id)
+                onOpened()
+            } else {
+                showToast("未找到专辑「$albumName」详情")
+            }
+        }
+    }
+
+    fun clearNcmPhoneAuthError() {
+        _uiState.update { it.copy(ncmPhoneAuthError = null) }
+    }
+
+    fun sendNcmSmsCode(phone: String, countryCode: String = "86") {
+        if (_uiState.value.ncmPhoneAuthBusy || _uiState.value.ncmSmsCooldownSec > 0) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(ncmPhoneAuthBusy = true, ncmPhoneAuthError = null) }
+            val result = ncmClient.sendMobileSmsCode(phone, countryCode)
+            result.onSuccess {
+                _uiState.update { it.copy(ncmPhoneAuthBusy = false, ncmSmsCooldownSec = 60) }
+                showToast("短信验证码已发送")
+                startSmsCooldown()
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        ncmPhoneAuthBusy = false,
+                        ncmPhoneAuthError = err.message ?: "发送验证码失败，请稍后重试",
+                    )
+                }
+            }
+        }
+    }
+
+    private fun startSmsCooldown() {
+        ncmSmsCooldownJob?.cancel()
+        ncmSmsCooldownJob = viewModelScope.launch {
+            while (_uiState.value.ncmSmsCooldownSec > 0) {
+                delay(1_000L)
+                _uiState.update { it.copy(ncmSmsCooldownSec = (it.ncmSmsCooldownSec - 1).coerceAtLeast(0)) }
+            }
+        }
+    }
+
+    fun loginNcmWithSms(
+        phone: String,
+        countryCode: String = "86",
+        code: String,
+        forVipSlot: Boolean = false,
+        onSuccess: () -> Unit = {},
+    ) {
+        if (_uiState.value.ncmPhoneAuthBusy) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(ncmPhoneAuthBusy = true, ncmPhoneAuthError = null) }
+            val result = ncmClient.loginWithMobileSms(phone, countryCode, code, saveToVip = forVipSlot)
+            result.onSuccess { account ->
+                _uiState.update {
+                    if (forVipSlot) it.copy(ncmVipAccount = account, ncmPhoneAuthBusy = false, ncmPhoneAuthError = null)
+                    else it.copy(ncmAccount = account, ncmPhoneAuthBusy = false, ncmPhoneAuthError = null)
+                }
+                showToast("登录成功：${account.nickname}")
+                refreshNcmSession()
+                onSuccess()
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        ncmPhoneAuthBusy = false,
+                        ncmPhoneAuthError = err.message ?: "验证码登录失败，请检查或改用二维码登录",
+                    )
+                }
+            }
+        }
+    }
+
+    fun loginNcmWithPassword(
+        phone: String,
+        countryCode: String = "86",
+        password: String,
+        forVipSlot: Boolean = false,
+        onSuccess: () -> Unit = {},
+    ) {
+        if (_uiState.value.ncmPhoneAuthBusy) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(ncmPhoneAuthBusy = true, ncmPhoneAuthError = null) }
+            val result = ncmClient.loginWithMobilePassword(phone, countryCode, password, saveToVip = forVipSlot)
+            result.onSuccess { account ->
+                _uiState.update {
+                    if (forVipSlot) it.copy(ncmVipAccount = account, ncmPhoneAuthBusy = false, ncmPhoneAuthError = null)
+                    else it.copy(ncmAccount = account, ncmPhoneAuthBusy = false, ncmPhoneAuthError = null)
+                }
+                showToast("登录成功：${account.nickname}")
+                refreshNcmSession()
+                onSuccess()
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        ncmPhoneAuthBusy = false,
+                        ncmPhoneAuthError = err.message ?: "密码登录失败，若触发风控请改用验证码或二维码登录",
+                    )
+                }
+            }
+        }
     }
 
     private fun NcmSong.toTrackItem(): TrackItem = TrackItem(
@@ -3279,6 +3507,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         ncmSearchJob?.cancel()
         ncmFeedJob?.cancel()
         ncmQrPollJob?.cancel()
+        ncmSmsCooldownJob?.cancel()
+        PlaybackSessionHost.onAudioPipelineStatusChanged = null
         updateCheckJob?.cancel()
         updateDownloadJob?.cancel()
         adjacentArtJob?.cancel()

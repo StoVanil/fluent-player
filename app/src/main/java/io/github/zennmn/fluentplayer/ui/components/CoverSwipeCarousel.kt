@@ -12,6 +12,7 @@ import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
@@ -150,13 +151,12 @@ fun CoverSwipeCarousel(
                 coverSize = coverSize,
                 cornerRadius = cornerRadius,
                 borderColor = borderColor,
-                showBloom = prevProgress > 0.35f,
+                bloomAlpha = (0.35f + 0.65f * prevProgress).coerceIn(0.35f, 1f),
                 modifier = Modifier.graphicsLayer {
                     translationX = dx - spacingPx
                     val s = 0.88f + 0.12f * prevProgress
                     scaleX = s
                     scaleY = s
-                    alpha = (0.35f + 0.65f * prevProgress).coerceIn(0f, 1f)
                 },
             )
         }
@@ -170,31 +170,29 @@ fun CoverSwipeCarousel(
                 coverSize = coverSize,
                 cornerRadius = cornerRadius,
                 borderColor = borderColor,
-                showBloom = nextProgress > 0.35f,
+                bloomAlpha = (0.35f + 0.65f * nextProgress).coerceIn(0.35f, 1f),
                 modifier = Modifier.graphicsLayer {
                     translationX = dx + spacingPx
                     val s = 0.88f + 0.12f * nextProgress
                     scaleX = s
                     scaleY = s
-                    alpha = (0.35f + 0.65f * nextProgress).coerceIn(0f, 1f)
                 },
             )
         }
 
-        // Current active cover with rich ambient edge bloom
+        // Current active cover with continuous ambient edge bloom (never disappears during swipe)
         CoverCardItem(
             bitmap = currentBitmap,
             seedColor = seedColor,
             coverSize = coverSize,
             cornerRadius = cornerRadius,
             borderColor = borderColor,
-            showBloom = true,
+            bloomAlpha = (1f - 0.25f * dragFraction).coerceIn(0.75f, 1f),
             modifier = Modifier.graphicsLayer {
                 translationX = dx
                 val s = artScale * (1f - 0.08f * dragFraction)
                 scaleX = s
                 scaleY = s
-                alpha = (1f - 0.32f * dragFraction).coerceIn(0.45f, 1f)
             },
         )
     }
@@ -207,63 +205,61 @@ private fun CoverCardItem(
     coverSize: Dp,
     cornerRadius: Dp,
     borderColor: Color,
-    showBloom: Boolean,
+    bloomAlpha: Float,
     modifier: Modifier = Modifier,
 ) {
     val shape = RoundedCornerShape(cornerRadius)
+    val blurPipeline = LocalBlurPipeline.current
     Box(
         modifier = modifier.size(coverSize),
         contentAlignment = Alignment.Center,
     ) {
-        // Edge bloom / ambient halo bleeding softly around cover edges
-        if (showBloom) {
-            if (bitmap != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                Image(
-                    bitmap = bitmap.asImageBitmap(),
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    alpha = 0.60f,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .graphicsLayer {
-                            scaleX = 1.09f
-                            scaleY = 1.09f
-                            translationY = 12f
-                        }
-                        .blur(26.dp, edgeTreatment = BlurredEdgeTreatment.Unbounded)
-                        .clip(shape),
-                )
-            }
+        // Edge bloom / ambient halo rendered on an unclipped oversized layer so swipe never cuts it off
+        if (bloomAlpha > 0.01f && blurPipeline != BlurPipeline.OFF) {
             Box(
                 modifier = Modifier
-                    .fillMaxSize()
-                    .graphicsLayer {
-                        scaleX = 1.24f
-                        scaleY = 1.24f
-                    }
-                    .drawBehind {
-                        drawRect(
-                            brush = Brush.radialGradient(
-                                colors = listOf(
-                                    seedColor.copy(alpha = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) 0.28f else 0.46f),
-                                    Color.Transparent,
+                    .requiredSize(coverSize + 84.dp)
+                    .graphicsLayer { alpha = bloomAlpha },
+                contentAlignment = Alignment.Center,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .drawBehind {
+                            drawCircle(
+                                brush = Brush.radialGradient(
+                                    colors = listOf(
+                                        seedColor.copy(alpha = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) 0.42f else 0.50f),
+                                        seedColor.copy(alpha = 0.16f),
+                                        Color.Transparent,
+                                    ),
+                                    center = Offset(size.width * 0.5f, size.height * 0.52f),
+                                    radius = size.maxDimension * 0.50f,
                                 ),
-                                center = Offset(size.width * 0.5f, size.height * 0.54f),
-                                radius = size.maxDimension * 0.56f,
-                            ),
-                        )
-                    },
-            )
+                            )
+                        },
+                )
+                if (bitmap != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && blurPipeline == BlurPipeline.RENDER_EFFECT) {
+                    Image(
+                        bitmap = bitmap.asImageBitmap(),
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        alpha = 0.52f,
+                        modifier = Modifier
+                            .requiredSize(coverSize * 1.06f)
+                            .graphicsLayer { translationY = 10f }
+                            .blur(28.dp, edgeTreatment = BlurredEdgeTreatment.Unbounded),
+                    )
+                }
+            }
         }
 
-        // Foreground crisp rounded cover
+        // Foreground crisp rounded cover (single clean clip, no conflicting shadow/double-clip corner artifact)
         Box(
             modifier = Modifier
-                .fillMaxSize()
-                .shadow(16.dp, shape, ambientColor = seedColor, spotColor = seedColor)
+                .size(coverSize)
                 .clip(shape)
-                .background(Color.White.copy(alpha = 0.10f))
-                .border(1.dp, borderColor, shape),
+                .then(if (bitmap == null) Modifier.background(Color.White.copy(alpha = 0.10f), shape) else Modifier),
             contentAlignment = Alignment.Center,
         ) {
             if (bitmap != null) {
@@ -281,6 +277,11 @@ private fun CoverCardItem(
                     modifier = Modifier.size(coverSize * 0.34f),
                 )
             }
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .border(1.dp, borderColor, shape),
+            )
         }
     }
 }

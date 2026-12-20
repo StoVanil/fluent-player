@@ -21,10 +21,12 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed as rowItemsIndexed
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -42,13 +44,19 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.github.zennmn.fluentplayer.PlayerUiState
 import io.github.zennmn.fluentplayer.PlayerViewModel
+import io.github.zennmn.fluentplayer.core.HomeFeatureCard
+import io.github.zennmn.fluentplayer.core.HomeLayoutConfig
 import io.github.zennmn.fluentplayer.core.ncm.NcmPlaylist
 import io.github.zennmn.fluentplayer.core.ncm.NcmSong
+import io.github.zennmn.fluentplayer.ui.components.FluentBadge
+import io.github.zennmn.fluentplayer.ui.components.FluentBottomSheet
 import io.github.zennmn.fluentplayer.ui.components.FluentCard
+import io.github.zennmn.fluentplayer.ui.components.FluentDivider
 import io.github.zennmn.fluentplayer.ui.components.FluentIcon
 import io.github.zennmn.fluentplayer.ui.components.FluentStandardButton
 import io.github.zennmn.fluentplayer.ui.components.FluentSubtleIconButton
 import io.github.zennmn.fluentplayer.ui.components.FluentText
+import io.github.zennmn.fluentplayer.ui.components.FluentToggleSwitch
 import io.github.zennmn.fluentplayer.ui.theme.FluentIcons
 import io.github.zennmn.fluentplayer.ui.theme.FluentTheme
 import java.util.Calendar
@@ -113,88 +121,145 @@ fun NeteaseRecommendFeed(
         src.chunked(3)
     }
 
+    val homeConfig = state.homeLayoutConfig
+    var showLayoutEditor by remember { mutableStateOf(false) }
+    var statsSlideIdx by remember { mutableIntStateOf(0) }
+    val fmCover = state.ncmRecommendedSongs.getOrNull(1)?.artworkUrl
+        ?: state.ncmPersonalizedPlaylists.getOrNull(2)?.coverUrl.orEmpty()
+    val dlCover = state.downloadedSongs.firstOrNull()?.artworkUrl.orEmpty()
+
+    val openCardAction: (HomeFeatureCard) -> Unit = { card ->
+        when (card) {
+            HomeFeatureCard.DAILY_RECOMMEND -> {
+                if (state.ncmAccount == null && state.ncmDailySongs.isEmpty()) {
+                    onOpenLogin()
+                } else {
+                    onOpenPlaylist(
+                        NcmPlaylist(
+                            id = -1L,
+                            name = "每日推荐歌曲",
+                            coverUrl = dailyCover,
+                            trackCount = state.ncmDailySongs.size,
+                            creatorName = "根据你的听歌口味",
+                            isDailyRecommend = true,
+                        ),
+                    )
+                }
+            }
+            HomeFeatureCard.HEARTBEAT -> onStartHeartbeat()
+            HomeFeatureCard.PERSONAL_FM -> onStartPersonalFm()
+            HomeFeatureCard.DOWNLOADS -> onOpenDownloads()
+        }
+    }
+    val cardCoverFor: (HomeFeatureCard) -> String = { card ->
+        when (card) {
+            HomeFeatureCard.DAILY_RECOMMEND -> dailyCover
+            HomeFeatureCard.HEARTBEAT -> heartbeatCover
+            HomeFeatureCard.PERSONAL_FM -> fmCover
+            HomeFeatureCard.DOWNLOADS -> dlCover
+        }
+    }
+    val cardGradientFor: (HomeFeatureCard) -> List<Color> = { card ->
+        when (card) {
+            HomeFeatureCard.DAILY_RECOMMEND -> listOf(Color(0xFF4A6FA5), Color(0xFF283C5E))
+            HomeFeatureCard.HEARTBEAT -> listOf(Color(0xFF7D4568), Color(0xFF392031))
+            HomeFeatureCard.PERSONAL_FM -> listOf(Color(0xFF2F6A62), Color(0xFF1A3A36))
+            HomeFeatureCard.DOWNLOADS -> listOf(Color(0xFF535D78), Color(0xFF2A3142))
+        }
+    }
+    val cardIconFor: (HomeFeatureCard) -> ImageVector = { card ->
+        when (card) {
+            HomeFeatureCard.DAILY_RECOMMEND -> FluentIcons.Sparkles
+            HomeFeatureCard.HEARTBEAT -> FluentIcons.HeartFilled
+            HomeFeatureCard.PERSONAL_FM -> FluentIcons.Cloud
+            HomeFeatureCard.DOWNLOADS -> FluentIcons.ArrowDown
+        }
+    }
+
+    Box(modifier = modifier.fillMaxSize()) {
     LazyColumn(
-        modifier = modifier.fillMaxSize(),
+        modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(top = topPad, bottom = bottomPad),
         verticalArrangement = Arrangement.spacedBy(20.dp),
     ) {
-        // 1. Greeting + Dual Hero Carousel
+        // 1. 图四 Home Hero Layout: Top Stats Carousel + Middle Wide Feature Card + Bottom 2-Column Cards
         item("hero") {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                FluentText(
-                    text = greeting,
-                    style = FluentTheme.typography.titleLarge,
-                    color = colors.textPrimary,
-                    modifier = Modifier.padding(horizontal = hPad),
-                )
-                LazyRow(
-                    contentPadding = PaddingValues(horizontal = hPad),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = hPad),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    item("daily-hero") {
-                        RecommendHeroCard(
-                            badge = "每日推荐",
-                            title = if (state.ncmDailySongs.isNotEmpty()) "今日限定好歌推荐" else "登录后解锁日推",
-                            icon = FluentIcons.Sparkles,
-                            coverUrl = dailyCover,
-                            fallbackColors = listOf(Color(0xFF4A6FA5), Color(0xFF283C5E)),
-                            viewModel = viewModel,
-                            onClick = {
-                                if (state.ncmAccount == null && state.ncmDailySongs.isEmpty()) {
-                                    onOpenLogin()
-                                } else {
-                                    onOpenPlaylist(
-                                        NcmPlaylist(
-                                            id = -1L,
-                                            name = "每日推荐歌曲",
-                                            coverUrl = dailyCover,
-                                            trackCount = state.ncmDailySongs.size,
-                                            creatorName = "根据你的听歌口味",
-                                            isDailyRecommend = true,
-                                        ),
-                                    )
-                                }
-                            },
-                        )
-                    }
-                    item("heartbeat-hero") {
-                        RecommendHeroCard(
-                            badge = "心动模式",
-                            title = "红心歌曲和相似推荐",
-                            icon = FluentIcons.HeartFilled,
-                            coverUrl = heartbeatCover,
-                            fallbackColors = listOf(Color(0xFF5D466E), Color(0xFF2E223A)),
-                            viewModel = viewModel,
-                            onClick = onStartHeartbeat,
-                        )
+                    FluentText(
+                        text = greeting,
+                        style = FluentTheme.typography.titleLarge,
+                        color = colors.textPrimary,
+                    )
+                    FluentStandardButton(
+                        onClick = { showLayoutEditor = true },
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 5.dp),
+                    ) {
+                        FluentText("调整布局", style = FluentTheme.typography.badge, color = colors.textSecondary)
                     }
                 }
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = hPad),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    FluentStandardButton(
-                        onClick = onStartPersonalFm,
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 7.dp),
-                        modifier = Modifier.weight(1f),
-                    ) {
-                        FluentText("私人 FM", style = FluentTheme.typography.caption, color = colors.accent)
-                    }
-                    FluentStandardButton(
+
+                // Top wide Stats Carousel Card (with left/right circular arrows and dot indicators)
+                if (homeConfig.showStatsBanner) {
+                    HomeStatsCarouselBanner(
+                        state = state,
+                        slideIndex = statsSlideIdx,
+                        onChangeSlide = { statsSlideIdx = (it + 3) % 3 },
                         onClick = onOpenStats,
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 7.dp),
-                        modifier = Modifier.weight(1f),
+                    )
+                }
+
+                // Middle wide card (1st configured card, default: 每日推荐)
+                val orderedCards = homeConfig.cards.ifEmpty { HomeLayoutConfig.DefaultCards }
+                orderedCards.firstOrNull()?.let { primaryCard ->
+                    HomeWideFeatureCard(
+                        title = primaryCard.label,
+                        subtitle = if (primaryCard == HomeFeatureCard.DAILY_RECOMMEND && state.ncmAccount == null && state.ncmDailySongs.isEmpty()) {
+                            "登录后解锁每日限定推荐"
+                        } else if (primaryCard == HomeFeatureCard.DOWNLOADS) {
+                            "已离线缓存 ${state.downloadedSongs.size} 首歌曲"
+                        } else primaryCard.subtitle,
+                        icon = cardIconFor(primaryCard),
+                        coverUrl = cardCoverFor(primaryCard),
+                        fallbackColors = cardGradientFor(primaryCard),
+                        viewModel = viewModel,
+                        onClick = { openCardAction(primaryCard) },
+                    )
+                }
+
+                // Bottom 2-column feature cards (2nd & 3rd configured cards, default: 红心与心动 + 私人 FM)
+                val pairCards = orderedCards.drop(1).take(2)
+                if (pairCards.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        FluentText("听歌统计", style = FluentTheme.typography.caption, color = colors.textPrimary)
-                    }
-                    FluentStandardButton(
-                        onClick = onOpenDownloads,
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 7.dp),
-                        modifier = Modifier.weight(1f),
-                    ) {
-                        FluentText("下载 (${state.downloadedSongs.size})", style = FluentTheme.typography.caption, color = colors.textPrimary)
+                        pairCards.forEach { card ->
+                            HomeCompactFeatureCard(
+                                title = card.label,
+                                subtitle = if (card == HomeFeatureCard.DOWNLOADS) {
+                                    "${state.downloadedSongs.size} 首"
+                                } else card.subtitle,
+                                icon = cardIconFor(card),
+                                coverUrl = cardCoverFor(card),
+                                fallbackColors = cardGradientFor(card),
+                                viewModel = viewModel,
+                                onClick = { openCardAction(card) },
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                        if (pairCards.size == 1) {
+                            Spacer(Modifier.weight(1f))
+                        }
                     }
                 }
             }
@@ -348,6 +413,379 @@ fun NeteaseRecommendFeed(
                         actionLabel = "刷新推荐",
                         onAction = { viewModel.refreshNcmSession() },
                     )
+                }
+            }
+        }
+    }
+
+    HomeLayoutEditorSheet(
+        visible = showLayoutEditor,
+        config = homeConfig,
+        onDismiss = { showLayoutEditor = false },
+        onUpdate = { viewModel.updateHomeLayoutConfig(it) },
+    )
+    }
+}
+
+@Composable
+private fun HomeStatsCarouselBanner(
+    state: PlayerUiState,
+    slideIndex: Int,
+    onChangeSlide: (Int) -> Unit,
+    onClick: () -> Unit,
+) {
+    val colors = FluentTheme.colors
+    val stats = state.listeningStats
+    val topArtist = stats.topArtists.firstOrNull()
+    val topSong = stats.topTracks.firstOrNull()
+    val totalMin = stats.totalDurationMs / 60_000L
+    val slideTitle: String
+    val slideValue: String
+    val slideSub: String
+    when (slideIndex) {
+        1 -> {
+            slideTitle = "常听歌手"
+            slideValue = topArtist?.artist ?: "暂无统计记录"
+            slideSub = if (topArtist != null) "累计聆听 ${topArtist.playCount} 次 · ${topArtist.totalDurationMs / 60_000L} 分钟" else "多听几首后自动生成"
+        }
+        2 -> {
+            slideTitle = "最爱单曲"
+            slideValue = topSong?.title ?: "暂无统计记录"
+            slideSub = if (topSong != null) "${topSong.artist} · 播放 ${topSong.playCount} 次" else "播放歌曲后自动统计"
+        }
+        else -> {
+            slideTitle = "听歌统计"
+            slideValue = "累计 $totalMin 分钟 · ${stats.totalPlayCount} 次"
+            slideSub = "点击查看完整本地与网易云听歌记录"
+        }
+    }
+
+    val shape = RoundedCornerShape(14.dp)
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(146.dp)
+                .clip(shape)
+                .background(
+                    Brush.linearGradient(
+                        colors = listOf(
+                            colors.accent.copy(alpha = if (colors.isDark) 0.56f else 0.78f),
+                            if (colors.isDark) Color(0xFF1B2432) else Color(0xFF28466E),
+                        ),
+                    ),
+                )
+                .border(1.dp, colors.cardStroke, shape)
+                .clickable(onClick = onClick)
+                .padding(horizontal = 42.dp, vertical = 18.dp),
+        ) {
+            Column(
+                modifier = Modifier.align(Alignment.CenterStart),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    FluentIcon(
+                        imageVector = FluentIcons.Sparkles,
+                        contentDescription = null,
+                        tint = Color.White.copy(alpha = 0.90f),
+                        modifier = Modifier.size(15.dp),
+                    )
+                    FluentText(slideTitle, style = FluentTheme.typography.caption, color = Color.White.copy(alpha = 0.90f))
+                }
+                FluentText(
+                    text = slideValue,
+                    style = FluentTheme.typography.titleLarge,
+                    color = Color.White,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                FluentText(
+                    text = slideSub,
+                    style = FluentTheme.typography.caption,
+                    color = Color.White.copy(alpha = 0.78f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .align(Alignment.CenterStart)
+                    .size(28.dp)
+                    .clip(CircleShape)
+                    .background(Color.White.copy(alpha = 0.22f))
+                    .clickable { onChangeSlide(slideIndex - 1) },
+                contentAlignment = Alignment.Center,
+            ) {
+                FluentIcon(FluentIcons.ChevronLeft, "上一页", tint = Color.White, modifier = Modifier.size(15.dp))
+            }
+            Box(
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .size(28.dp)
+                    .clip(CircleShape)
+                    .background(Color.White.copy(alpha = 0.22f))
+                    .clickable { onChangeSlide(slideIndex + 1) },
+                contentAlignment = Alignment.Center,
+            ) {
+                FluentIcon(FluentIcons.ChevronRight, "下一页", tint = Color.White, modifier = Modifier.size(15.dp))
+            }
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            repeat(3) { idx ->
+                val active = idx == slideIndex
+                Box(
+                    modifier = Modifier
+                        .padding(horizontal = 3.dp)
+                        .size(width = if (active) 14.dp else 5.dp, height = 5.dp)
+                        .clip(CircleShape)
+                        .background(if (active) colors.accent else colors.textTertiary.copy(alpha = 0.35f))
+                        .clickable { onChangeSlide(idx) },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun HomeWideFeatureCard(
+    title: String,
+    subtitle: String,
+    icon: ImageVector,
+    coverUrl: String,
+    fallbackColors: List<Color>,
+    viewModel: PlayerViewModel,
+    onClick: () -> Unit,
+) {
+    val colors = FluentTheme.colors
+    var bmp by remember(coverUrl) { mutableStateOf<Bitmap?>(null) }
+    LaunchedEffect(coverUrl) {
+        if (coverUrl.isNotBlank()) bmp = viewModel.fetchArtworkBitmap(coverUrl)
+    }
+    val shape = RoundedCornerShape(14.dp)
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(142.dp)
+            .clip(shape)
+            .background(Brush.horizontalGradient(fallbackColors))
+            .border(1.dp, colors.cardStroke, shape)
+            .clickable(onClick = onClick),
+    ) {
+        val loaded = bmp
+        if (loaded != null) {
+            Image(
+                bitmap = loaded.asImageBitmap(),
+                contentDescription = title,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.horizontalGradient(
+                        colors = listOf(Color.Black.copy(alpha = 0.72f), Color.Black.copy(alpha = 0.36f), Color.Black.copy(alpha = 0.16f)),
+                    ),
+                ),
+        )
+        Column(
+            modifier = Modifier
+                .align(Alignment.CenterStart)
+                .padding(horizontal = 18.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                FluentIcon(icon, null, tint = Color.White.copy(alpha = 0.92f), modifier = Modifier.size(16.dp))
+                FluentText(title, style = FluentTheme.typography.title, color = Color.White)
+            }
+            FluentText(subtitle, style = FluentTheme.typography.caption, color = Color.White.copy(alpha = 0.82f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+@Composable
+private fun HomeCompactFeatureCard(
+    title: String,
+    subtitle: String,
+    icon: ImageVector,
+    coverUrl: String,
+    fallbackColors: List<Color>,
+    viewModel: PlayerViewModel,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = FluentTheme.colors
+    var bmp by remember(coverUrl) { mutableStateOf<Bitmap?>(null) }
+    LaunchedEffect(coverUrl) {
+        if (coverUrl.isNotBlank()) bmp = viewModel.fetchArtworkBitmap(coverUrl)
+    }
+    val shape = RoundedCornerShape(12.dp)
+    Box(
+        modifier = modifier
+            .height(92.dp)
+            .clip(shape)
+            .background(Brush.linearGradient(fallbackColors))
+            .border(1.dp, colors.cardStroke, shape)
+            .clickable(onClick = onClick),
+    ) {
+        val loaded = bmp
+        if (loaded != null) {
+            Image(
+                bitmap = loaded.asImageBitmap(),
+                contentDescription = title,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(Color.Black.copy(alpha = 0.16f), Color.Black.copy(alpha = 0.72f)),
+                    ),
+                ),
+        )
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                FluentIcon(icon, null, tint = Color.White, modifier = Modifier.size(14.dp))
+                FluentText(title, style = FluentTheme.typography.bodyStrong, color = Color.White, maxLines = 1)
+            }
+            FluentText(subtitle, style = FluentTheme.typography.badge, color = Color.White.copy(alpha = 0.78f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+@Composable
+private fun HomeLayoutEditorSheet(
+    visible: Boolean,
+    config: HomeLayoutConfig,
+    onDismiss: () -> Unit,
+    onUpdate: (HomeLayoutConfig) -> Unit,
+) {
+    val colors = FluentTheme.colors
+    FluentBottomSheet(
+        visible = visible,
+        onDismiss = onDismiss,
+        title = "调整首页布局",
+        subtitle = "第 1 张卡片显示为中间大图，第 2、3 张为底部双列",
+        headerAction = {
+            FluentStandardButton(
+                onClick = { onUpdate(HomeLayoutConfig()) },
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 5.dp),
+            ) {
+                FluentText("重置", style = FluentTheme.typography.caption, color = colors.textPrimary)
+            }
+        },
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            FluentCard(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onUpdate(config.copy(showStatsBanner = !config.showStatsBanner)) }
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        FluentText("顶部听歌统计轮播", style = FluentTheme.typography.bodyStrong, color = colors.textPrimary)
+                        FluentText("展示听歌总览、常听歌手与最爱单曲", style = FluentTheme.typography.badge, color = colors.textSecondary)
+                    }
+                    FluentToggleSwitch(
+                        checked = config.showStatsBanner,
+                        onCheckedChange = { onUpdate(config.copy(showStatsBanner = it)) },
+                    )
+                }
+            }
+            FluentCard(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    HomeFeatureCard.entries.forEachIndexed { idx, card ->
+                        val pos = config.cards.indexOf(card)
+                        val enabled = pos >= 0
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                FluentText(card.label, style = FluentTheme.typography.bodyStrong, color = colors.textPrimary)
+                                FluentText(
+                                    text = when (pos) {
+                                        0 -> "位置：中间宽幅主卡"
+                                        1 -> "位置：左下卡片"
+                                        2 -> "位置：右下卡片"
+                                        else -> "未显示"
+                                    },
+                                    style = FluentTheme.typography.badge,
+                                    color = if (enabled) colors.accent else colors.textTertiary,
+                                )
+                            }
+                            if (enabled && pos > 0) {
+                                FluentSubtleIconButton(
+                                    onClick = {
+                                        val mutable = config.cards.toMutableList()
+                                        val tmp = mutable[pos - 1]
+                                        mutable[pos - 1] = mutable[pos]
+                                        mutable[pos] = tmp
+                                        onUpdate(config.copy(cards = mutable))
+                                    },
+                                    imageVector = FluentIcons.ArrowUp,
+                                    contentDescription = "上移",
+                                    tint = colors.textSecondary,
+                                    size = 28.dp,
+                                    iconSize = 14.dp,
+                                )
+                            }
+                            if (enabled && pos < config.cards.lastIndex) {
+                                FluentSubtleIconButton(
+                                    onClick = {
+                                        val mutable = config.cards.toMutableList()
+                                        val tmp = mutable[pos + 1]
+                                        mutable[pos + 1] = mutable[pos]
+                                        mutable[pos] = tmp
+                                        onUpdate(config.copy(cards = mutable))
+                                    },
+                                    imageVector = FluentIcons.ArrowDown,
+                                    contentDescription = "下移",
+                                    tint = colors.textSecondary,
+                                    size = 28.dp,
+                                    iconSize = 14.dp,
+                                )
+                            }
+                            FluentToggleSwitch(
+                                checked = enabled,
+                                onCheckedChange = { want ->
+                                    val mutable = config.cards.toMutableList()
+                                    if (want && card !in mutable && mutable.size < 3) {
+                                        mutable.add(card)
+                                        onUpdate(config.copy(cards = mutable))
+                                    } else if (!want && mutable.size > 1) {
+                                        mutable.remove(card)
+                                        onUpdate(config.copy(cards = mutable))
+                                    }
+                                },
+                            )
+                        }
+                        if (idx < HomeFeatureCard.entries.lastIndex) {
+                            FluentDivider()
+                        }
+                    }
                 }
             }
         }

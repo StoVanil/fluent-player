@@ -6,7 +6,7 @@ enum class PlayerActionButton(
     val shortLabel: String,
 ) {
     QUEUE("queue", "播放队列", "队列"),
-    ONLINE_LYRICS("online_lyrics", "在线歌词", "在线词"),
+    ONLINE_LYRICS("online_lyrics", "歌词选择", "选词"),
     AUDIO_TAGS("audio_tags", "音频标签", "标签"),
     IMPORT_LYRICS("import_lyrics", "导入歌词", "导入词"),
     PURE_MODE("pure_mode", "纯净模式", "纯净"),
@@ -44,7 +44,7 @@ object PlayerCustomActions {
         PlayerActionButton.QUEUE,
         PlayerActionButton.ONLINE_LYRICS,
         PlayerActionButton.AUDIO_TAGS,
-        PlayerActionButton.IMPORT_LYRICS,
+        PlayerActionButton.VIPER_DSP,
     )
 
     val SelectableTopRightPool: List<PlayerActionButton> =

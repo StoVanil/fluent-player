@@ -18,15 +18,19 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -62,7 +66,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -76,6 +82,7 @@ import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
 import io.github.zennmn.fluentplayer.core.AudioMetadata
+import io.github.zennmn.fluentplayer.core.PlayerActionButton
 import io.github.zennmn.fluentplayer.core.RepeatMode
 import io.github.zennmn.fluentplayer.core.ncm.NcmSong
 import io.github.zennmn.fluentplayer.core.update.ApkUpdateInstaller
@@ -90,8 +97,10 @@ import io.github.zennmn.fluentplayer.ui.components.FluentSongWikiSheet
 import io.github.zennmn.fluentplayer.ui.components.FluentUpdateDialog
 import io.github.zennmn.fluentplayer.ui.components.FluentAccentButton
 import io.github.zennmn.fluentplayer.ui.components.FluentAcrylicSurface
+import io.github.zennmn.fluentplayer.ui.components.LocalBlurPipeline
 import io.github.zennmn.fluentplayer.ui.components.LocalMotionCurvePreset
 import io.github.zennmn.fluentplayer.ui.components.PlayerControlsStyle
+import io.github.zennmn.fluentplayer.ui.components.PlayerLayoutStyle
 import io.github.zennmn.fluentplayer.ui.components.fluentTabSlideTransition
 import io.github.zennmn.fluentplayer.ui.components.FluentAudioTagsSheet
 import io.github.zennmn.fluentplayer.ui.components.FluentCustomizeButtonsSheet
@@ -290,6 +299,7 @@ private fun FluentPlayerApp(viewModel: PlayerViewModel = viewModel()) {
                 CompositionLocalProvider(
                     LocalFluentWindowInfo provides windowInfo,
                     LocalMotionCurvePreset provides state.motionCurvePreset,
+                    LocalBlurPipeline provides state.blurPipeline,
                 ) {
                     val isTabletLayout = windowInfo.useDesktopTransportBar
                     val isPhoneLandscape = windowInfo.layoutClass == FluentLayoutClass.PHONE_LANDSCAPE
@@ -572,6 +582,22 @@ private fun FluentPlayerApp(viewModel: PlayerViewModel = viewModel()) {
                         onOpenWiki = { currentNcmSong?.let { viewModel.openSongWiki(it) } },
                         onRequestDownload = { currentNcmSong?.let { downloadTargetSong = it } },
                         onOpenSleepTimer = { showSleepTimerSheet = true },
+                        onOpenArtist = {
+                            currentTrack?.let { tr ->
+                                viewModel.openArtistFromTrack(tr) {
+                                    isPlayerExpanded = false
+                                    selectedTab = 1
+                                }
+                            }
+                        },
+                        onOpenAlbum = {
+                            currentTrack?.let { tr ->
+                                viewModel.openAlbumFromTrack(tr) {
+                                    isPlayerExpanded = false
+                                    selectedTab = 1
+                                }
+                            }
+                        },
                     )
 
                     // Pure Compose Overlays
@@ -616,6 +642,8 @@ private fun FluentPlayerApp(viewModel: PlayerViewModel = viewModel()) {
                             viewModel.applyOnlineCandidate(candidate)
                             showOnlineLyricsSheet = false
                         },
+                        onImportLocalLyrics = { openLyricsLauncher.launch(arrayOf("*/*")) },
+                        onApplyEmbeddedLyrics = { viewModel.applyEmbeddedLyricsFromCurrent() },
                     )
 
                     val currentNcmId = currentTrack?.ncmSongId
@@ -624,6 +652,24 @@ private fun FluentPlayerApp(viewModel: PlayerViewModel = viewModel()) {
                         state.incognitoMode -> if (isCurrentLocalFav) "移除无痕暂存收藏" else "无痕暂存收藏（不入账号）"
                         state.ncmAccount != null -> if (isCurrentLocalFav) "取消网易云账号收藏" else "收藏到网易云账号"
                         else -> if (isCurrentLocalFav) "取消本地收藏" else "加入本地收藏"
+                    }
+                    val placedPlayerActions = remember(
+                        state.topRightActions,
+                        state.titleRightActions,
+                        state.bottomActions,
+                        state.playerLayoutStyle,
+                    ) {
+                        buildSet {
+                            addAll(state.topRightActions)
+                            addAll(state.titleRightActions)
+                            addAll(state.bottomActions)
+                            if (state.playerLayoutStyle != PlayerLayoutStyle.CLASSIC_FLUENT) {
+                                add(PlayerActionButton.QUEUE)
+                                add(PlayerActionButton.VIPER_DSP)
+                                add(PlayerActionButton.SLEEP_TIMER)
+                                add(PlayerActionButton.AUDIO_TAGS)
+                            }
+                        }
                     }
                     FluentMoreMenuSheet(
                         visible = showMoreSheet,
@@ -636,6 +682,7 @@ private fun FluentPlayerApp(viewModel: PlayerViewModel = viewModel()) {
                         isCurrentNcmTrack = currentNcmId != null,
                         isCurrentLocalFavorited = isCurrentLocalFav,
                         favoriteMenuLabel = favMenuLabel,
+                        placedActions = placedPlayerActions,
                         onDismiss = { showMoreSheet = false },
                         onOpenTags = {
                             tagsTrackId = currentTrack?.id
@@ -670,26 +717,26 @@ private fun FluentPlayerApp(viewModel: PlayerViewModel = viewModel()) {
                             else -> ""
                         },
                         isFmMode = state.ncmFmModeActive,
-                        hasArtist = (currentTrack?.ncmArtistId ?: 0L) > 0L,
-                        hasAlbum = (currentTrack?.ncmAlbumId ?: 0L) > 0L,
+                        hasArtist = currentTrack != null && currentTrack.displayArtist.isNotBlank() && currentTrack.displayArtist != "未知艺术家",
+                        hasAlbum = currentTrack != null && currentTrack.metadata.album.isNotBlank(),
                         onOpenComments = { currentNcmSong?.let { viewModel.openSongComments(it) } },
                         onOpenWiki = { currentNcmSong?.let { viewModel.openSongWiki(it) } },
                         onRequestDownload = { currentNcmSong?.let { downloadTargetSong = it } },
                         onOpenSleepTimer = { showSleepTimerSheet = true },
                         onOpenArtist = {
-                            val aid = currentTrack?.ncmArtistId ?: 0L
-                            if (aid > 0L) {
-                                isPlayerExpanded = false
-                                selectedTab = 1
-                                viewModel.openNcmArtist(aid)
+                            currentTrack?.let { tr ->
+                                viewModel.openArtistFromTrack(tr) {
+                                    isPlayerExpanded = false
+                                    selectedTab = 1
+                                }
                             }
                         },
                         onOpenAlbum = {
-                            val albId = currentTrack?.ncmAlbumId ?: 0L
-                            if (albId > 0L) {
-                                isPlayerExpanded = false
-                                selectedTab = 1
-                                viewModel.openNcmAlbum(albId)
+                            currentTrack?.let { tr ->
+                                viewModel.openAlbumFromTrack(tr) {
+                                    isPlayerExpanded = false
+                                    selectedTab = 1
+                                }
                             }
                         },
                         onTrashFm = { viewModel.trashCurrentFmSong() },
@@ -716,9 +763,25 @@ private fun FluentPlayerApp(viewModel: PlayerViewModel = viewModel()) {
                         qrUrl = state.ncmQrUrl,
                         qrStatusText = state.ncmQrStatusText,
                         isCheckingCookie = state.ncmIsCheckingLogin,
+                        phoneAuthBusy = state.ncmPhoneAuthBusy,
+                        phoneAuthError = state.ncmPhoneAuthError,
+                        smsCooldownSec = state.ncmSmsCooldownSec,
+                        onClearPhoneError = { viewModel.clearNcmPhoneAuthError() },
+                        onSendSmsCode = { phone, ct -> viewModel.sendNcmSmsCode(phone, ct) },
+                        onLoginWithSms = { phone, ct, code ->
+                            viewModel.loginNcmWithSms(phone, ct, code, forVipSlot = ncmLoginForVipSlot) {
+                                showNcmLoginSheet = false
+                            }
+                        },
+                        onLoginWithPassword = { phone, ct, pwd ->
+                            viewModel.loginNcmWithPassword(phone, ct, pwd, forVipSlot = ncmLoginForVipSlot) {
+                                showNcmLoginSheet = false
+                            }
+                        },
                         onDismiss = {
                             showNcmLoginSheet = false
                             viewModel.stopNcmQrLogin()
+                            viewModel.clearNcmPhoneAuthError()
                         },
                         onStartQr = { viewModel.startNcmQrLogin(forVipSlot = ncmLoginForVipSlot) },
                         onCopyQrUrl = { url -> viewModel.copyText(context, "网易云扫码链接", url) },
@@ -1339,6 +1402,18 @@ private fun FluentMiniPlayerBar(
         (state.positionMs.toFloat() / state.durationMs.toFloat()).coerceIn(0f, 1f)
     } else 0f
     var swipeAccum by remember { mutableFloatStateOf(0f) }
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val pressScale by animateFloatAsState(
+        targetValue = if (isPressed) 0.985f else 1f,
+        animationSpec = tween(durationMillis = if (isPressed) 90 else 180),
+        label = "miniPlayerPressScale",
+    )
+    val pressDimAlpha by animateFloatAsState(
+        targetValue = if (isPressed) 0.14f else 0f,
+        animationSpec = tween(durationMillis = if (isPressed) 90 else 220),
+        label = "miniPlayerPressDim",
+    )
 
     FluentAcrylicSurface(
         acrylicEnabled = state.acrylicEnabled,
@@ -1351,6 +1426,11 @@ private fun FluentMiniPlayerBar(
         showTopHighlight = true,
         modifier = modifier
             .fillMaxWidth()
+            .graphicsLayer {
+                scaleX = pressScale
+                scaleY = pressScale
+            }
+            .clip(shape)
             .pointerInput(track.id) {
                 detectHorizontalDragGestures(
                     onDragStart = { swipeAccum = 0f },
@@ -1365,8 +1445,13 @@ private fun FluentMiniPlayerBar(
                     onDragCancel = { swipeAccum = 0f },
                 )
             }
-            .clickable(onClick = onExpand),
+            .clickable(
+                interactionSource = interactionSource,
+                indication = LocalIndication.current,
+                onClick = onExpand,
+            ),
     ) {
+        Box(modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.fillMaxWidth()) {
             Box(
                 modifier = Modifier
@@ -1451,6 +1536,17 @@ private fun FluentMiniPlayerBar(
                     iconSize = 17.dp,
                 )
             }
+        }
+        if (pressDimAlpha > 0.005f) {
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .background(
+                        color = (if (colors.isDark) Color.White else Color.Black).copy(alpha = pressDimAlpha),
+                        shape = shape,
+                    ),
+            )
+        }
         }
     }
 }

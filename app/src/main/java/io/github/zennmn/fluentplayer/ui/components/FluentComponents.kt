@@ -3,6 +3,7 @@ package io.github.zennmn.fluentplayer.ui.components
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -17,10 +18,12 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -55,25 +58,31 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
@@ -107,6 +116,7 @@ import com.microsoft.fluentui.tokenized.menu.Dialog as MsDialog
 import com.microsoft.fluentui.tokenized.navigation.SideRail as MsSideRail
 import com.microsoft.fluentui.tokenized.navigation.TabBar as MsTabBar
 import com.microsoft.fluentui.tokenized.navigation.TabData as MsTabData
+import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
 /**
@@ -157,6 +167,7 @@ fun FluentText(
     color: Color = FluentTheme.colors.textPrimary,
     maxLines: Int = Int.MAX_VALUE,
     overflow: TextOverflow = TextOverflow.Clip,
+    softWrap: Boolean = true,
 ) {
     BasicText(
         text = text,
@@ -164,7 +175,58 @@ fun FluentText(
         style = style.copy(color = color),
         maxLines = maxLines,
         overflow = overflow,
+        softWrap = softWrap,
     )
+}
+
+/**
+ * Single-line marquee text with smooth DST_IN horizontal edge fade when content scrolls.
+ */
+@Composable
+fun FadingMarqueeText(
+    text: String,
+    modifier: Modifier = Modifier,
+    style: TextStyle = FluentTheme.typography.body,
+    color: Color = FluentTheme.colors.textPrimary,
+    fadeWidth: Dp = 18.dp,
+) {
+    val density = LocalDensity.current
+    val fadePx = with(density) { fadeWidth.toPx() }
+    Box(
+        modifier = modifier
+            .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
+            .drawWithContent {
+                drawContent()
+                val w = size.width
+                if (w > fadePx * 2f) {
+                    val leftEnd = (fadePx / w).coerceIn(0f, 0.2f)
+                    val rightStart = 1f - leftEnd
+                    drawRect(
+                        brush = Brush.horizontalGradient(
+                            colorStops = arrayOf(
+                                0f to Color.Transparent,
+                                leftEnd * 0.35f to Color.Black.copy(alpha = 0.28f),
+                                leftEnd to Color.Black,
+                                rightStart to Color.Black,
+                                (1f - leftEnd * 0.35f) to Color.Black.copy(alpha = 0.28f),
+                                1f to Color.Transparent,
+                            ),
+                        ),
+                        blendMode = BlendMode.DstIn,
+                    )
+                }
+            },
+    ) {
+        BasicText(
+            text = text,
+            modifier = Modifier
+                .fillMaxWidth()
+                .basicMarquee(iterations = Int.MAX_VALUE),
+            style = style.copy(color = color),
+            maxLines = 1,
+            softWrap = false,
+        )
+    }
 }
 
 @Composable
@@ -1092,6 +1154,13 @@ fun FluentBottomSheet(
 ) {
     val colors = FluentTheme.colors
     val motionProfile = LocalMotionCurvePreset.current.profile()
+    val scope = rememberCoroutineScope()
+    val density = LocalDensity.current
+    val dragOffsetY = remember { Animatable(0f) }
+    val dismissDragThresholdPx = with(density) { 108.dp.toPx() }
+    LaunchedEffect(visible) {
+        if (visible) dragOffsetY.snapTo(0f)
+    }
     if (visible) {
         BackHandler(onBack = onDismiss)
     }
@@ -1132,6 +1201,7 @@ fun FluentBottomSheet(
                     .fillMaxWidth()
                     .widthIn(max = 560.dp)
                     .heightIn(max = sheetMaxHeight)
+                    .offset { IntOffset(0, dragOffsetY.value.roundToInt().coerceAtLeast(0)) }
                     .clip(topShape)
                     .background(colors.layerFill, topShape)
                     .border(1.dp, colors.cardStroke, topShape)
@@ -1142,57 +1212,82 @@ fun FluentBottomSheet(
                     )
                     .navigationBarsPadding(),
             ) {
-                Box(
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(top = 10.dp, bottom = 4.dp),
-                    contentAlignment = Alignment.Center,
+                        .pointerInput(onDismiss) {
+                            detectVerticalDragGestures(
+                                onDragEnd = {
+                                    if (dragOffsetY.value > dismissDragThresholdPx) {
+                                        onDismiss()
+                                    } else {
+                                        scope.launch {
+                                            dragOffsetY.animateTo(
+                                                0f,
+                                                tween(motionProfile.enterDurationMs, easing = motionProfile.backBounce),
+                                            )
+                                        }
+                                    }
+                                },
+                                onDragCancel = {
+                                    scope.launch {
+                                        dragOffsetY.animateTo(
+                                            0f,
+                                            tween(motionProfile.standardDurationMs, easing = motionProfile.standard),
+                                        )
+                                    }
+                                },
+                                onVerticalDrag = { _, dragAmount ->
+                                    val next = (dragOffsetY.value + dragAmount).coerceAtLeast(0f)
+                                    scope.launch { dragOffsetY.snapTo(next) }
+                                },
+                            )
+                        },
                 ) {
                     Box(
                         modifier = Modifier
-                            .width(36.dp)
-                            .height(4.dp)
-                            .clip(CircleShape)
-                            .background(colors.textTertiary.copy(alpha = 0.45f)),
-                    )
-                }
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 18.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        FluentText(
-                            text = title,
-                            style = FluentTheme.typography.title,
-                            color = colors.textPrimary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
+                            .fillMaxWidth()
+                            .padding(top = 10.dp, bottom = 4.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .width(36.dp)
+                                .height(4.dp)
+                                .clip(CircleShape)
+                                .background(colors.textTertiary.copy(alpha = 0.45f)),
                         )
-                        if (!subtitle.isNullOrBlank()) {
-                            Spacer(Modifier.height(2.dp))
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 18.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
                             FluentText(
-                                text = subtitle,
-                                style = FluentTheme.typography.caption,
-                                color = colors.textSecondary,
+                                text = title,
+                                style = FluentTheme.typography.title,
+                                color = colors.textPrimary,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
+                            if (!subtitle.isNullOrBlank()) {
+                                Spacer(Modifier.height(2.dp))
+                                FluentText(
+                                    text = subtitle,
+                                    style = FluentTheme.typography.caption,
+                                    color = colors.textSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                        if (headerAction != null) {
+                            Spacer(Modifier.width(8.dp))
+                            headerAction()
                         }
                     }
-                    if (headerAction != null) {
-                        headerAction()
-                        Spacer(Modifier.width(6.dp))
-                    }
-                    FluentSubtleIconButton(
-                        onClick = onDismiss,
-                        imageVector = FluentIcons.Close,
-                        contentDescription = "关闭",
-                        tint = colors.textSecondary,
-                        size = 34.dp,
-                        iconSize = 16.dp,
-                    )
                 }
                 FluentDivider()
                 Column(

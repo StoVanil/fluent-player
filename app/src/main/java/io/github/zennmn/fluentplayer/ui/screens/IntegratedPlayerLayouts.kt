@@ -58,6 +58,7 @@ import io.github.zennmn.fluentplayer.core.PlayerActionButton
 import io.github.zennmn.fluentplayer.core.RepeatMode
 import io.github.zennmn.fluentplayer.formatTime
 import io.github.zennmn.fluentplayer.ui.components.CoverSwipeCarousel
+import io.github.zennmn.fluentplayer.ui.components.FadingMarqueeText
 import io.github.zennmn.fluentplayer.ui.components.FluentBadge
 import io.github.zennmn.fluentplayer.ui.components.FluentIcon
 import io.github.zennmn.fluentplayer.ui.components.FluentSubtleIconButton
@@ -101,6 +102,8 @@ fun IntegratedPortraitPlayerBody(
     onOpenMore: () -> Unit,
     onOpenViper: () -> Unit,
     onOpenSleepTimer: () -> Unit = {},
+    onOpenArtist: () -> Unit = {},
+    onOpenAlbum: () -> Unit = {},
     onImportLyrics: () -> Unit,
     onCopyLyricLine: (String, String) -> Unit,
     modifier: Modifier = Modifier,
@@ -308,12 +311,10 @@ fun IntegratedPortraitPlayerBody(
                             .weight(1f)
                             .clickable { onSwitchLayout(PlayerLayoutStyle.MINIMAL_COVER) },
                     ) {
-                        FluentText(
+                        FadingMarqueeText(
                             text = currentTrack?.displayTitle ?: "未选择曲目",
                             style = FluentTheme.typography.title,
                             color = Color.White.copy(alpha = whitePalette.primaryAlpha),
-                            maxLines = 1,
-                            modifier = Modifier.basicMarquee(),
                         )
                         FluentText(
                             text = currentTrack?.displayArtist ?: "请导入音频",
@@ -321,6 +322,9 @@ fun IntegratedPortraitPlayerBody(
                             color = Color.White.copy(alpha = whitePalette.secondaryAlpha),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(4.dp))
+                                .clickable(enabled = currentTrack != null) { onOpenArtist() },
                         )
                     }
                     TitleRightActionButtons(
@@ -346,12 +350,10 @@ fun IntegratedPortraitPlayerBody(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        FluentText(
+                        FadingMarqueeText(
                             text = currentTrack?.displayTitle ?: "未选择曲目",
                             style = FluentTheme.typography.titleLarge,
                             color = Color.White.copy(alpha = whitePalette.primaryAlpha),
-                            maxLines = 1,
-                            modifier = Modifier.basicMarquee(),
                         )
                         FluentText(
                             text = currentTrack?.displayArtist ?: "请导入音频",
@@ -359,6 +361,9 @@ fun IntegratedPortraitPlayerBody(
                             color = Color.White.copy(alpha = whitePalette.secondaryAlpha),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(4.dp))
+                                .clickable(enabled = currentTrack != null) { onOpenArtist() },
                         )
                     }
                     TitleRightActionButtons(
@@ -464,6 +469,10 @@ fun IntegratedPortraitPlayerBody(
                         text = qualityLabel,
                         style = FluentTheme.typography.badge,
                         color = Color.White.copy(alpha = whitePalette.secondaryAlpha * 0.85f),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(4.dp))
+                            .clickable(onClick = onOpenTags)
+                            .padding(horizontal = 6.dp),
                     )
                     FluentText(
                         text = formatTime(state.durationMs),

@@ -1,7 +1,9 @@
 package io.github.zennmn.fluentplayer.ui.theme
 
 import android.app.Activity
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.material.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
@@ -339,6 +341,10 @@ fun FluentTheme(
         }
     }
 
+    val nativeRipple = remember(isDark) {
+        ripple(bounded = true, color = if (isDark) Color.White else Color.Black)
+    }
+
     MsFluentTheme(
         aliasTokens = aliasTokens,
         themeMode = msThemeMode,
@@ -347,6 +353,7 @@ fun FluentTheme(
             LocalFluentColors provides colors,
             LocalFluentTypography provides FluentTypography(),
             LocalFluentShapes provides FluentShapes(),
+            LocalIndication provides nativeRipple,
             content = content,
         )
     }

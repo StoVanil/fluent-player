@@ -95,7 +95,9 @@ import io.github.zennmn.fluentplayer.core.PlayerActionButton
 import io.github.zennmn.fluentplayer.core.PlayerCustomActions
 import io.github.zennmn.fluentplayer.core.RepeatMode
 import io.github.zennmn.fluentplayer.formatTime
+import io.github.zennmn.fluentplayer.ui.components.BlurPipeline
 import io.github.zennmn.fluentplayer.ui.components.CoverSwipeCarousel
+import io.github.zennmn.fluentplayer.ui.components.FadingMarqueeText
 import io.github.zennmn.fluentplayer.ui.components.FluentAccentButton
 import io.github.zennmn.fluentplayer.ui.components.FluentAcrylicSurface
 import io.github.zennmn.fluentplayer.ui.components.FluentBadge
@@ -108,6 +110,7 @@ import io.github.zennmn.fluentplayer.ui.components.FluentStandardButton
 import io.github.zennmn.fluentplayer.ui.components.FluentSubtleIconButton
 import io.github.zennmn.fluentplayer.ui.components.FluentText
 import io.github.zennmn.fluentplayer.ui.components.ImmersiveWhitePalette
+import io.github.zennmn.fluentplayer.ui.components.LocalBlurPipeline
 import io.github.zennmn.fluentplayer.ui.components.LocalMotionCurvePreset
 import io.github.zennmn.fluentplayer.ui.components.LyricsSurface
 import io.github.zennmn.fluentplayer.ui.components.PlayerControlsStyle
@@ -152,6 +155,8 @@ fun NowPlayingDrawer(
     onOpenWiki: () -> Unit = {},
     onRequestDownload: () -> Unit = {},
     onOpenSleepTimer: () -> Unit = {},
+    onOpenArtist: () -> Unit = {},
+    onOpenAlbum: () -> Unit = {},
 ) {
     if (visible) {
         BackHandler(onBack = onDismiss)
@@ -372,14 +377,20 @@ fun NowPlayingDrawer(
                     .background(darkBase),
             ) {
                 if (artwork != null) {
-                    val blurMod = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    val blurPipeline = LocalBlurPipeline.current
+                    val blurMod = if (blurPipeline != BlurPipeline.OFF && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                         Modifier.blur(56.dp, edgeTreatment = BlurredEdgeTreatment.Rectangle)
                     } else Modifier
+                    val artAlpha = if (blurPipeline == BlurPipeline.OFF) {
+                        if (isAppleImmersive) 0.24f else 0.16f
+                    } else {
+                        if (isAppleImmersive) 0.56f else 0.28f
+                    }
                     Image(
                         bitmap = artwork.asImageBitmap(),
                         contentDescription = null,
                         contentScale = ContentScale.Crop,
-                        alpha = if (isAppleImmersive) 0.56f else 0.28f,
+                        alpha = artAlpha,
                         modifier = Modifier
                             .fillMaxSize()
                             .then(blurMod),
@@ -509,6 +520,8 @@ fun NowPlayingDrawer(
                                             onAccentColor = onPlayerAccent,
                                             bottomActions = bottomActions,
                                             onAction = dispatchAction,
+                                            onOpenArtist = onOpenArtist,
+                                            onOpenAlbum = onOpenAlbum,
                                         )
                                     } else {
                                         TabletControlsPane(
@@ -523,6 +536,8 @@ fun NowPlayingDrawer(
                                             onAccentColor = onPlayerAccent,
                                             bottomActions = bottomActions,
                                             onAction = dispatchAction,
+                                            onOpenArtist = onOpenArtist,
+                                            onOpenAlbum = onOpenAlbum,
                                         )
                                     }
                                 }
@@ -712,6 +727,8 @@ fun NowPlayingDrawer(
                         onOpenMore = onOpenMore,
                         onOpenViper = onOpenViper,
                         onOpenSleepTimer = onOpenSleepTimer,
+                        onOpenArtist = onOpenArtist,
+                        onOpenAlbum = onOpenAlbum,
                         onImportLyrics = onImportLyrics,
                         onCopyLyricLine = { primary, trans -> viewModel.copyLyricLine(context, primary, trans) },
                         modifier = Modifier
@@ -748,6 +765,8 @@ fun NowPlayingDrawer(
                                 accentLightColor = playerAccentLight,
                                 titleRightActions = titleRightActions,
                                 onAction = dispatchAction,
+                                onOpenArtist = onOpenArtist,
+                                onOpenAlbum = onOpenAlbum,
                                 onPullDrag = onPullDrag,
                                 onPullRelease = onPullRelease,
                                 onArtworkTap = {
@@ -853,12 +872,10 @@ fun NowPlayingDrawer(
                                             }
                                             Spacer(Modifier.width(10.dp))
                                             Column(modifier = Modifier.weight(1f)) {
-                                                FluentText(
+                                                FadingMarqueeText(
                                                     text = currentTrack?.displayTitle ?: "未选择曲目",
                                                     style = FluentTheme.typography.subtitle,
                                                     color = Color.White.copy(alpha = whitePalette.primaryAlpha),
-                                                    maxLines = 1,
-                                                    modifier = Modifier.basicMarquee(),
                                                 )
                                                 FluentText(
                                                     text = currentTrack?.displayArtist ?: "导入音频开始播放",
@@ -866,6 +883,7 @@ fun NowPlayingDrawer(
                                                     color = Color.White.copy(alpha = whitePalette.secondaryAlpha),
                                                     maxLines = 1,
                                                     overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.clickable(enabled = currentTrack != null) { onOpenArtist() },
                                                 )
                                             }
                                             TitleRightActionButtons(
@@ -1228,7 +1246,10 @@ private fun LyricsDockControls(
                     color = Color.White.copy(alpha = 0.62f),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(horizontal = 8.dp),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(4.dp))
+                        .clickable { onAction(PlayerActionButton.AUDIO_TAGS) }
+                        .padding(horizontal = 8.dp),
                 )
                 FluentText(
                     text = formatTime(state.durationMs),
@@ -1374,7 +1395,10 @@ private fun AppleImmersiveWhiteControls(
                     color = Color.White.copy(alpha = palette.secondaryAlpha * 0.85f),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(horizontal = 8.dp),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(4.dp))
+                        .clickable { onAction(PlayerActionButton.AUDIO_TAGS) }
+                        .padding(horizontal = 8.dp),
                 )
                 FluentText(
                     text = formatTime(state.durationMs),
@@ -1652,6 +1676,8 @@ private fun TabletControlsPane(
     onAccentColor: Color,
     bottomActions: List<PlayerActionButton>,
     onAction: (PlayerActionButton) -> Unit,
+    onOpenArtist: () -> Unit = {},
+    onOpenAlbum: () -> Unit = {},
 ) {
     val curvePreset = LocalMotionCurvePreset.current
     val motionProfile = curvePreset.profile()
@@ -1720,6 +1746,8 @@ private fun TabletControlsPane(
                 accentLightColor = accentLightColor,
                 titleRightActions = emptyList(),
                 onAction = onAction,
+                onOpenArtist = onOpenArtist,
+                onOpenAlbum = onOpenAlbum,
                 compact = false,
             )
             Spacer(Modifier.weight(0.45f))
@@ -1754,6 +1782,8 @@ private fun PhoneLandscapeControlsPane(
     onAccentColor: Color,
     bottomActions: List<PlayerActionButton>,
     onAction: (PlayerActionButton) -> Unit,
+    onOpenArtist: () -> Unit = {},
+    onOpenAlbum: () -> Unit = {},
 ) {
     val curvePreset = LocalMotionCurvePreset.current
     val motionProfile = curvePreset.profile()
@@ -1824,6 +1854,8 @@ private fun PhoneLandscapeControlsPane(
                         accentLightColor = accentLightColor,
                         titleRightActions = emptyList(),
                         onAction = onAction,
+                        onOpenArtist = onOpenArtist,
+                        onOpenAlbum = onOpenAlbum,
                         compact = true,
                     )
                 }
@@ -1858,6 +1890,8 @@ private fun AlbumViewBody(
     accentLightColor: Color,
     titleRightActions: List<PlayerActionButton>,
     onAction: (PlayerActionButton) -> Unit,
+    onOpenArtist: () -> Unit = {},
+    onOpenAlbum: () -> Unit = {},
     onPullDrag: (Float) -> Unit,
     onPullRelease: (Float) -> Unit,
     onArtworkTap: () -> Unit,
@@ -1916,6 +1950,8 @@ private fun AlbumViewBody(
                 accentLightColor = accentLightColor,
                 titleRightActions = titleRightActions,
                 onAction = onAction,
+                onOpenArtist = onOpenArtist,
+                onOpenAlbum = onOpenAlbum,
                 compact = false,
             )
             Spacer(Modifier.weight(0.45f))
@@ -1981,6 +2017,8 @@ private fun TrackMetaBlock(
     accentLightColor: Color,
     titleRightActions: List<PlayerActionButton>,
     onAction: (PlayerActionButton) -> Unit,
+    onOpenArtist: () -> Unit = {},
+    onOpenAlbum: () -> Unit = {},
     compact: Boolean,
 ) {
     val currentTrack = state.queue.currentTrack
@@ -1997,28 +2035,45 @@ private fun TrackMetaBlock(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(if (compact) 2.dp else 3.dp),
             ) {
-                FluentText(
+                FadingMarqueeText(
                     text = currentTrack?.displayTitle ?: "未选择曲目",
                     style = if (compact) FluentTheme.typography.title else FluentTheme.typography.titleLarge,
                     color = Color.White,
-                    maxLines = 1,
-                    modifier = Modifier.basicMarquee(),
                 )
-                FluentText(
-                    text = if (currentTrack != null) {
-                        buildString {
-                            append(currentTrack.displayArtist)
-                            if (currentTrack.metadata.album.isNotBlank()) {
-                                append(" — ")
-                                append(currentTrack.metadata.album)
-                            }
-                        }
-                    } else "请从曲库导入音频",
-                    style = if (compact) FluentTheme.typography.caption else FluentTheme.typography.subtitle,
-                    color = Color.White.copy(alpha = 0.72f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    FluentText(
+                        text = currentTrack?.displayArtist ?: "请从曲库导入音频",
+                        style = if (compact) FluentTheme.typography.caption else FluentTheme.typography.subtitle,
+                        color = Color.White.copy(alpha = 0.78f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .weight(1f, fill = false)
+                            .clip(RoundedCornerShape(4.dp))
+                            .clickable(enabled = currentTrack != null) { onOpenArtist() },
+                    )
+                    if (currentTrack != null && currentTrack.metadata.album.isNotBlank()) {
+                        FluentText(
+                            text = " — ",
+                            style = if (compact) FluentTheme.typography.caption else FluentTheme.typography.subtitle,
+                            color = Color.White.copy(alpha = 0.50f),
+                        )
+                        FluentText(
+                            text = currentTrack.metadata.album,
+                            style = if (compact) FluentTheme.typography.caption else FluentTheme.typography.subtitle,
+                            color = Color.White.copy(alpha = 0.68f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .weight(1f, fill = false)
+                                .clip(RoundedCornerShape(4.dp))
+                                .clickable { onOpenAlbum() },
+                        )
+                    }
+                }
             }
             if (titleRightActions.isNotEmpty()) {
                 TitleRightActionButtons(
@@ -2159,7 +2214,10 @@ private fun TransportAndQuickActions(
                     color = Color.White.copy(alpha = 0.62f),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(horizontal = 8.dp),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(4.dp))
+                        .clickable { onAction(PlayerActionButton.AUDIO_TAGS) }
+                        .padding(horizontal = 8.dp),
                 )
                 FluentText(
                     text = formatTime(state.durationMs),

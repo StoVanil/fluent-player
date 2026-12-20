@@ -20,6 +20,8 @@ data class SavedTrackEntry(
     val uriString: String,
     val isDemo: Boolean = false,
     val ncmSongId: Long? = null,
+    val ncmArtistId: Long? = null,
+    val ncmAlbumId: Long? = null,
     val artworkUrl: String? = null,
     val fileName: String = "",
     val containerFormat: String = "",
@@ -35,6 +37,8 @@ data class SavedTrackEntry(
         uriString = uriString,
         isDemo = isDemo,
         ncmSongId = ncmSongId,
+        ncmArtistId = ncmArtistId ?: 0L,
+        ncmAlbumId = ncmAlbumId ?: 0L,
         artworkUrl = artworkUrl,
         metadata = AudioMetadata(
             fileName = fileName,
@@ -54,6 +58,8 @@ data class SavedTrackEntry(
             uriString = track.uriString,
             isDemo = track.isDemo,
             ncmSongId = track.ncmSongId,
+            ncmArtistId = track.ncmArtistId,
+            ncmAlbumId = track.ncmAlbumId,
             artworkUrl = track.artworkUrl,
             fileName = track.metadata.fileName,
             containerFormat = track.metadata.containerFormat,
@@ -142,6 +148,8 @@ class PlaybackStateStore(context: Context) {
                                     put("uriString", e.uriString)
                                     put("isDemo", e.isDemo)
                                     e.ncmSongId?.let { put("ncmSongId", it) }
+                                    e.ncmArtistId?.let { put("ncmArtistId", it) }
+                                    e.ncmAlbumId?.let { put("ncmAlbumId", it) }
                                     e.artworkUrl?.let { put("artworkUrl", it) }
                                     put("fileName", e.fileName)
                                     put("containerFormat", e.containerFormat)
@@ -175,6 +183,8 @@ class PlaybackStateStore(context: Context) {
                     uriString = uri,
                     isDemo = obj["isDemo"]?.jsonPrimitive?.booleanOrNull ?: false,
                     ncmSongId = obj["ncmSongId"]?.jsonPrimitive?.longOrNull,
+                    ncmArtistId = obj["ncmArtistId"]?.jsonPrimitive?.longOrNull,
+                    ncmAlbumId = obj["ncmAlbumId"]?.jsonPrimitive?.longOrNull,
                     artworkUrl = obj["artworkUrl"]?.jsonPrimitive?.contentOrNull,
                     fileName = obj["fileName"]?.jsonPrimitive?.contentOrNull.orEmpty(),
                     containerFormat = obj["containerFormat"]?.jsonPrimitive?.contentOrNull.orEmpty(),

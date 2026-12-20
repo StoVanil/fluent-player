@@ -112,6 +112,153 @@ object PlaybackSessionHost {
     @Volatile
     var hasQueueNavigation: (() -> Boolean) = { syncedQueue.items.size > 1 }
 
+    @Volatile
+    var audioOutputPipeline: AudioOutputPipeline = AudioOutputPipeline.AUDIO_TRACK
+        private set
+
+    @Volatile
+    var aaudioExclusiveMode: Boolean = false
+        private set
+
+    @Volatile
+    var activeAudioPipelineStatus: String = "AudioTrack · 标准输出"
+        private set
+
+    @Volatile
+    var onAudioPipelineStatusChanged: ((String) -> Unit)? = null
+
+    fun setInitialAudioPipeline(pipeline: AudioOutputPipeline, exclusiveMode: Boolean) {
+        audioOutputPipeline = pipeline
+        aaudioExclusiveMode = exclusiveMode
+        activeAudioPipelineStatus = when (pipeline) {
+            AudioOutputPipeline.AUDIO_TRACK -> "AudioTrack · 标准输出"
+            AudioOutputPipeline.OPENSL_ES -> "OpenSL ES · 等待播放"
+            AudioOutputPipeline.AAUDIO -> if (exclusiveMode) "AAudio · 独占模式（等待播放）" else "AAudio · 共享模式（等待播放）"
+        }
+    }
+
+    private fun updatePipelineStatus(status: String) {
+        activeAudioPipelineStatus = status
+        mainHandler.post { onAudioPipelineStatusChanged?.invoke(status) }
+    }
+
+    fun reconfigureAudioPipeline(
+        context: Context,
+        pipeline: AudioOutputPipeline,
+        exclusiveMode: Boolean,
+    ): ExoPlayer {
+        val changed = audioOutputPipeline != pipeline || aaudioExclusiveMode != exclusiveMode
+        audioOutputPipeline = pipeline
+        aaudioExclusiveMode = exclusiveMode
+        val existing = exoPlayer
+        if (!changed && existing != null) return existing
+
+        val oldItem = existing?.currentMediaItem
+        val oldPos = existing?.currentPosition?.coerceAtLeast(0L) ?: 0L
+        val oldPlay = existing?.playWhenReady ?: false
+        val oldSpeed = existing?.playbackParameters?.speed ?: syncedPlaybackSpeed
+
+        val appCtx = context.applicationContext
+        val created = buildExoPlayer(appCtx, pipeline, exclusiveMode)
+        synchronized(this) {
+            exoPlayer = created
+            // Release old session and rebuild pointing at new player so MediaSession stays in sync.
+            val prevSession = mediaSession
+            mediaSession = null
+            prevSession?.release()
+            forwardingPlayer = QueueForwardingPlayer(created)
+            getOrCreateSession(appCtx)
+        }
+        if (oldItem != null) {
+            created.setMediaItem(oldItem)
+            created.prepare()
+            if (oldPos > 0L) created.seekTo(oldPos)
+            created.setPlaybackSpeed(oldSpeed)
+            created.playWhenReady = oldPlay
+            if (oldPlay) created.play()
+        } else {
+            updatePipelineStatus(
+                when (pipeline) {
+                    AudioOutputPipeline.AUDIO_TRACK -> "AudioTrack · 标准输出"
+                    AudioOutputPipeline.OPENSL_ES -> if (FluentNativeAudioBridge.isNativeAvailable) {
+                        "OpenSL ES · 就绪"
+                    } else "OpenSL ES 不可用 · 已回退 AudioTrack"
+                    AudioOutputPipeline.AAUDIO -> if (FluentNativeAudioBridge.isNativeAvailable) {
+                        if (exclusiveMode) "AAudio · 独占模式就绪" else "AAudio · 共享模式就绪"
+                    } else "AAudio 不可用 · 已回退 AudioTrack"
+                },
+            )
+        }
+        existing?.release()
+        return created
+    }
+
+    private fun buildExoPlayer(
+        appCtx: Context,
+        pipeline: AudioOutputPipeline,
+        exclusiveMode: Boolean,
+    ): ExoPlayer {
+        val httpFactory = DefaultHttpDataSource.Factory()
+            .setUserAgent(NcmClient.UA_PC)
+            .setAllowCrossProtocolRedirects(true)
+            .setConnectTimeoutMs(10_000)
+            .setReadTimeoutMs(15_000)
+        val renderersFactory = object : DefaultRenderersFactory(appCtx) {
+            override fun buildAudioSink(
+                context: Context,
+                enableFloatOutput: Boolean,
+                enableAudioTrackPlaybackParams: Boolean,
+            ): AudioSink {
+                val baseSink = DefaultAudioSink.Builder(context)
+                    .setEnableFloatOutput(enableFloatOutput)
+                    .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
+                    .setAudioProcessors(arrayOf(viperAudioProcessor))
+                    .build()
+                return if (pipeline == AudioOutputPipeline.AUDIO_TRACK) {
+                    updatePipelineStatus("AudioTrack · 标准输出")
+                    baseSink
+                } else {
+                    NativePcmAudioSink(
+                        pipeline = pipeline,
+                        exclusiveMode = exclusiveMode,
+                        fallbackSink = baseSink,
+                        viperProcessor = viperAudioProcessor,
+                        onStatusChanged = ::updatePipelineStatus,
+                    )
+                }
+            }
+        }
+        val created = ExoPlayer.Builder(appCtx, renderersFactory)
+            .setMediaSourceFactory(
+                DefaultMediaSourceFactory(DefaultDataSource.Factory(appCtx, httpFactory)),
+            )
+            .setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(C.USAGE_MEDIA)
+                    .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
+                    .build(),
+                /* handleAudioFocus = */ true,
+            )
+            .setWakeMode(C.WAKE_MODE_NETWORK)
+            .setHandleAudioBecomingNoisy(true)
+            .build()
+        created.addListener(
+            object : Player.Listener {
+                override fun onPlaybackStateChanged(playbackState: Int) {
+                    if (playbackState == Player.STATE_ENDED) {
+                        val handler = onTrackEnded
+                        if (handler != null) {
+                            handler.invoke()
+                        } else {
+                            handleBackgroundAutoAdvance(appCtx)
+                        }
+                    }
+                }
+            },
+        )
+        return created
+    }
+
     fun syncPlaybackSnapshot(
         queue: PlaybackQueueState,
         playbackSpeed: Float,
@@ -162,52 +309,7 @@ object PlaybackSessionHost {
             exoPlayer?.let { return it }
             val appCtx = context.applicationContext
             appContextRef = appCtx
-            val httpFactory = DefaultHttpDataSource.Factory()
-                .setUserAgent(NcmClient.UA_PC)
-                .setAllowCrossProtocolRedirects(true)
-                .setConnectTimeoutMs(10_000)
-                .setReadTimeoutMs(15_000)
-            val renderersFactory = object : DefaultRenderersFactory(appCtx) {
-                override fun buildAudioSink(
-                    context: Context,
-                    enableFloatOutput: Boolean,
-                    enableAudioTrackPlaybackParams: Boolean,
-                ): AudioSink {
-                    return DefaultAudioSink.Builder(context)
-                        .setEnableFloatOutput(enableFloatOutput)
-                        .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
-                        .setAudioProcessors(arrayOf(viperAudioProcessor))
-                        .build()
-                }
-            }
-            val created = ExoPlayer.Builder(appCtx, renderersFactory)
-                .setMediaSourceFactory(
-                    DefaultMediaSourceFactory(DefaultDataSource.Factory(appCtx, httpFactory)),
-                )
-                .setAudioAttributes(
-                    AudioAttributes.Builder()
-                        .setUsage(C.USAGE_MEDIA)
-                        .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
-                        .build(),
-                    /* handleAudioFocus = */ true,
-                )
-                .setWakeMode(C.WAKE_MODE_NETWORK)
-                .setHandleAudioBecomingNoisy(true)
-                .build()
-            created.addListener(
-                object : Player.Listener {
-                    override fun onPlaybackStateChanged(playbackState: Int) {
-                        if (playbackState == Player.STATE_ENDED) {
-                            val handler = onTrackEnded
-                            if (handler != null) {
-                                handler.invoke()
-                            } else {
-                                handleBackgroundAutoAdvance(appCtx)
-                            }
-                        }
-                    }
-                },
-            )
+            val created = buildExoPlayer(appCtx, audioOutputPipeline, aaudioExclusiveMode)
             exoPlayer = created
             forwardingPlayer = QueueForwardingPlayer(created)
             return created

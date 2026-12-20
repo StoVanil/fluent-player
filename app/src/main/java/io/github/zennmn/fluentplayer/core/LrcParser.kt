@@ -108,6 +108,31 @@ object LrcParser {
     private val timestampRegex = Regex("\\[(\\d{1,3}):(\\d{2})(?:[.:](\\d{1,3}))?]")
     private val metaTagRegex = Regex("^\\[(ti|ar|al|by|au|offset):([^\\]]*)]$", RegexOption.IGNORE_CASE)
     private val wordTagRegex = Regex("<(\\d{1,3}):(\\d{2})(?:[.:](\\d{1,3}))?>")
+    private val jsonTxRegex = Regex(""""tx"\s*:\s*"((?:\\.|[^"\\])*)"""")
+    private val jsonTimeRegex = Regex(""""t"\s*:\s*(-?\d+)""")
+
+    /**
+     * Parses NetEase Cloud Music inline JSON metadata lines such as
+     * `{"t":-1,"c":[{"tx":"作曲: "},{"tx":"haruka nakamura"}]}`.
+     * Returns null when [line] is not a JSON metadata object.
+     */
+    fun parseNeteaseJsonMetadataLine(line: String): Pair<Long?, String>? {
+        val trimmed = line.trim()
+        if (!trimmed.startsWith("{") || !trimmed.endsWith("}")) return null
+        if (!trimmed.contains("\"c\"") && !trimmed.contains("\"tx\"") && !trimmed.contains("\"t\"")) return null
+        val txParts = jsonTxRegex.findAll(trimmed)
+            .map { match ->
+                match.groupValues[1]
+                    .replace("\\\"", "\"")
+                    .replace("\\\\", "\\")
+                    .replace("\\n", " ")
+                    .replace("\\/", "/")
+            }
+            .toList()
+        val combined = txParts.joinToString("").trim()
+        val ts = jsonTimeRegex.find(trimmed)?.groupValues?.get(1)?.toLongOrNull()
+        return ts to combined
+    }
 
     private data class RawRow(
         val timestampMs: Long,
@@ -125,6 +150,12 @@ object LrcParser {
         for (rawLine in text.split(lineSplitRegex)) {
             val line = rawLine.trim()
             if (line.isEmpty()) continue
+
+            val jsonMeta = parseNeteaseJsonMetadataLine(line)
+            if (jsonMeta != null) {
+                if (jsonMeta.second.isNotBlank()) credits += jsonMeta.second
+                continue
+            }
 
             val metaMatch = metaTagRegex.matchEntire(line)
             if (metaMatch != null) {
@@ -235,11 +266,17 @@ object LrcParser {
     fun parsePlainText(rawText: String, fallbackDurationMs: Long = 0L): LyricSong {
         val rawLines = rawText.removePrefix("\uFEFF").split(lineSplitRegex)
         val result = ArrayList<LyricLine>()
+        val credits = ArrayList<String>()
         var sawBlankAfterContent = false
         for (raw in rawLines) {
             val trimmed = raw.trim()
             if (trimmed.isEmpty()) {
                 if (result.isNotEmpty()) sawBlankAfterContent = true
+                continue
+            }
+            val jsonMeta = parseNeteaseJsonMetadataLine(trimmed)
+            if (jsonMeta != null) {
+                if (jsonMeta.second.isNotBlank()) credits += jsonMeta.second
                 continue
             }
             result += LyricLine(
@@ -250,10 +287,22 @@ object LrcParser {
             )
             sawBlankAfterContent = false
         }
+        val finalLines = if (result.isEmpty() && credits.isNotEmpty()) {
+            credits.distinct().map { credit ->
+                LyricLine(
+                    begin = 0L,
+                    end = 0L,
+                    main = LyricVoice(text = credit),
+                )
+            }
+        } else {
+            result
+        }
         return LyricSong(
             timing = "None",
             duration = fallbackDurationMs,
-            lines = result,
+            lines = finalLines,
+            credits = credits.distinct(),
         )
     }
 

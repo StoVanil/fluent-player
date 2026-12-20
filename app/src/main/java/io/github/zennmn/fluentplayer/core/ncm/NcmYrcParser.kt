@@ -27,10 +27,17 @@ object NcmYrcParser {
             val transEntries = parseSimpleLrc(translationLrc)
             val romaEntries = parseSimpleLrc(romanizationLrc)
             val lines = ArrayList<LyricLine>()
+            val credits = ArrayList<String>()
 
             cleanYrc.lineSequence().forEach { rawLine ->
                 val trimmed = rawLine.trim()
-                if (trimmed.isEmpty() || trimmed.startsWith("{")) return@forEach
+                if (trimmed.isEmpty()) return@forEach
+                val jsonMeta = LrcParser.parseNeteaseJsonMetadataLine(trimmed)
+                if (jsonMeta != null) {
+                    if (jsonMeta.second.isNotBlank()) credits += jsonMeta.second
+                    return@forEach
+                }
+                if (trimmed.startsWith("{")) return@forEach
                 val match = lineRegex.matchEntire(trimmed) ?: return@forEach
                 val lineBegin = match.groupValues[1].toLongOrNull() ?: return@forEach
                 val lineDur = match.groupValues[2].toLongOrNull() ?: 0L
@@ -77,6 +84,7 @@ object NcmYrcParser {
                 return LyricSong(
                     timing = "Word",
                     lines = lines,
+                    credits = credits.distinct(),
                 )
             }
         }

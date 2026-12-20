@@ -1,8 +1,12 @@
 package io.github.zennmn.fluentplayer.ui.components
 
+import android.app.Activity
+import android.content.ContextWrapper
 import android.graphics.Bitmap
 import android.graphics.BitmapShader
 import android.graphics.Shader
+import android.os.Build
+import android.view.ViewGroup
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -25,15 +29,46 @@ import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
 import dev.chrisbanes.haze.HazeProgressive
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.HazeStyle
 import dev.chrisbanes.haze.HazeTint
 import dev.chrisbanes.haze.hazeEffect
+import eightbitlab.com.blurview.BlurView
+import eightbitlab.com.blurview.RenderEffectBlur
+import eightbitlab.com.blurview.RenderScriptBlur
 import io.github.zennmn.fluentplayer.ui.theme.FluentTheme
 import kotlin.random.Random
+
+enum class BlurPipeline(
+    val id: String,
+    val label: String,
+    val desc: String,
+) {
+    RENDER_EFFECT("render_effect", "RenderEffect", "官方硬件模糊管线（Haze / API 31+）"),
+    BLUR_VIEW("blur_view", "BlurView", "Dimezis BlurView 兼容实时高斯模糊"),
+    OFF("off", "关闭", "关闭背景模糊以降低功耗");
+
+    companion object {
+        fun fromId(id: String?): BlurPipeline =
+            entries.firstOrNull { it.id == id } ?: RENDER_EFFECT
+    }
+}
+
+val LocalBlurPipeline = compositionLocalOf { BlurPipeline.RENDER_EFFECT }
+
+private fun android.content.Context.findActivity(): Activity? {
+    var ctx = this
+    while (ctx is ContextWrapper) {
+        if (ctx is Activity) return ctx
+        ctx = ctx.baseContext
+    }
+    return null
+}
 
 /**
  * Ambient Haze state shared with nested surfaces when a screen provides a live
@@ -92,9 +127,11 @@ fun FluentAcrylicSurface(
     content: @Composable BoxScope.() -> Unit,
 ) {
     val colors = FluentTheme.colors
+    val blurPipeline = LocalBlurPipeline.current
+    val effectivePipeline = if (!acrylicEnabled) BlurPipeline.OFF else blurPipeline
     val fallbackBg = if (colors.isDark) colors.layerFill else colors.cardFill
-    val effectiveTint = tintColor ?: if (acrylicEnabled) {
-        if (hazeState != null) {
+    val effectiveTint = tintColor ?: if (effectivePipeline != BlurPipeline.OFF) {
+        if (hazeState != null || effectivePipeline == BlurPipeline.BLUR_VIEW) {
             if (colors.isDark) Color(0xFF2C2C2C).copy(alpha = 0.72f)
             else Color(0xFFFCFCFC).copy(alpha = 0.78f)
         } else {
@@ -116,7 +153,7 @@ fun FluentAcrylicSurface(
         )
     }
 
-    val blurModifier = if (acrylicEnabled && hazeState != null) {
+    val blurModifier = if (effectivePipeline == BlurPipeline.RENDER_EFFECT && hazeState != null) {
         Modifier.hazeEffect(state = hazeState, style = hazeStyle) {
             this.progressive = progressive
         }
@@ -133,11 +170,46 @@ fun FluentAcrylicSurface(
         }
 
     Box(modifier = baseModifier) {
-        if (!acrylicEnabled) {
+        if (effectivePipeline == BlurPipeline.OFF) {
             Box(
                 modifier = Modifier
                     .matchParentSize()
                     .background(effectiveTint),
+            )
+        } else if (effectivePipeline == BlurPipeline.BLUR_VIEW) {
+            val radiusPx = blurRadius.value.coerceIn(1f, 25f)
+            val overlayArgb = effectiveTint.toArgb()
+            AndroidView(
+                modifier = Modifier.matchParentSize(),
+                factory = { ctx ->
+                    BlurView(ctx).apply {
+                        setOverlayColor(overlayArgb)
+                        val activity = ctx.findActivity()
+                        val root = activity?.window?.decorView?.findViewById<ViewGroup>(android.R.id.content)
+                        if (root != null) {
+                            runCatching {
+                                @Suppress("DEPRECATION")
+                                val algorithm = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                                    RenderEffectBlur()
+                                } else {
+                                    RenderScriptBlur(ctx)
+                                }
+                                setupWith(root, algorithm)
+                                    .setFrameClearDrawable(activity.window.decorView.background)
+                                    .setBlurRadius(radiusPx)
+                                    .setBlurAutoUpdate(true)
+                            }
+                        } else {
+                            setBackgroundColor(overlayArgb)
+                        }
+                    }
+                },
+                update = { view ->
+                    runCatching {
+                        view.setOverlayColor(overlayArgb)
+                        view.setBlurRadius(radiusPx)
+                    }
+                },
             )
         } else if (hazeState == null) {
             // Fallback translucent luminosity tint + subtle grain when no hazeSource is attached

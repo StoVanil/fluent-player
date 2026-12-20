@@ -292,6 +292,168 @@ class NcmClient(context: Context) {
 
     fun getVipCookieForStatusCheck(): String = vipCookieString
 
+    /**
+     * Ported from MeiloX mobile login flow: sends SMS verification code via NetEase API.
+     */
+    suspend fun sendMobileSmsCode(phone: String, countryCode: String = "86"): Result<Unit> =
+        withContext(Dispatchers.IO) {
+            runCatchingCancellable {
+                val cleanPhone = phone.trim().filter(Char::isDigit)
+                val cleanCt = countryCode.trim().filter(Char::isDigit).ifBlank { "86" }
+                require(cleanPhone.length >= 6) { "请输入有效的手机号" }
+                val res = if (useExternalServer && serverBaseUrl.isNotBlank()) {
+                    serverGet(
+                        "/captcha/sent",
+                        mapOf(
+                            "phone" to cleanPhone,
+                            "ctcode" to cleanCt,
+                            "timestamp" to System.currentTimeMillis().toString(),
+                        ),
+                    )
+                } else {
+                    directPost(
+                        uri = "/api/sms/captcha/sent",
+                        data = buildJsonObject {
+                            put("cellphone", cleanPhone)
+                            put("ctcode", cleanCt)
+                        },
+                        mode = CryptoMode.WEAPI,
+                    )
+                }
+                val code = res.body["code"]?.jsonPrimitive?.intOrNull ?: 0
+                if (code != 200) {
+                    val msg = res.body["message"]?.jsonPrimitive?.contentOrNull
+                        ?: res.body["msg"]?.jsonPrimitive?.contentOrNull
+                        ?: "发送验证码失败（状态码 $code）"
+                    throw IllegalStateException(msg)
+                }
+            }
+        }
+
+    /**
+     * Ported from MeiloX mobile SMS login flow: verifies SMS code and stores account cookies.
+     */
+    suspend fun loginWithMobileSms(
+        phone: String,
+        countryCode: String = "86",
+        captcha: String,
+        saveToVip: Boolean = false,
+    ): Result<NcmAccount> = withContext(Dispatchers.IO) {
+        runCatchingCancellable {
+            val cleanPhone = phone.trim().filter(Char::isDigit)
+            val cleanCt = countryCode.trim().filter(Char::isDigit).ifBlank { "86" }
+            val cleanCode = captcha.trim().filter(Char::isDigit)
+            require(cleanPhone.length >= 6) { "请输入有效的手机号" }
+            require(cleanCode.length >= 4) { "请输入完整的短信验证码" }
+
+            val res = if (useExternalServer && serverBaseUrl.isNotBlank()) {
+                serverGet(
+                    "/login/cellphone",
+                    mapOf(
+                        "phone" to cleanPhone,
+                        "countrycode" to cleanCt,
+                        "captcha" to cleanCode,
+                        "timestamp" to System.currentTimeMillis().toString(),
+                    ),
+                )
+            } else {
+                directPost(
+                    uri = "/api/login/cellphone",
+                    data = buildJsonObject {
+                        put("phone", cleanPhone)
+                        put("countrycode", cleanCt)
+                        put("captcha", cleanCode)
+                        put("rememberLogin", "true")
+                    },
+                    mode = CryptoMode.WEAPI,
+                )
+            }
+            finalizeMobileLoginResponse(res, saveToVip)
+        }
+    }
+
+    /**
+     * Ported from MeiloX mobile password login flow: hashes password with MD5 before submission.
+     */
+    suspend fun loginWithMobilePassword(
+        phone: String,
+        countryCode: String = "86",
+        password: String,
+        saveToVip: Boolean = false,
+    ): Result<NcmAccount> = withContext(Dispatchers.IO) {
+        runCatchingCancellable {
+            val cleanPhone = phone.trim().filter(Char::isDigit)
+            val cleanCt = countryCode.trim().filter(Char::isDigit).ifBlank { "86" }
+            require(cleanPhone.length >= 6) { "请输入有效的手机号" }
+            require(password.isNotEmpty()) { "请输入登录密码" }
+            val md5Password = NcmCrypto.md5HexLower(password.toByteArray(StandardCharsets.UTF_8))
+
+            val res = if (useExternalServer && serverBaseUrl.isNotBlank()) {
+                serverGet(
+                    "/login/cellphone",
+                    mapOf(
+                        "phone" to cleanPhone,
+                        "countrycode" to cleanCt,
+                        "md5_password" to md5Password,
+                        "timestamp" to System.currentTimeMillis().toString(),
+                    ),
+                )
+            } else {
+                directPost(
+                    uri = "/api/login/cellphone",
+                    data = buildJsonObject {
+                        put("phone", cleanPhone)
+                        put("countrycode", cleanCt)
+                        put("password", md5Password)
+                        put("rememberLogin", "true")
+                    },
+                    mode = CryptoMode.WEAPI,
+                )
+            }
+            finalizeMobileLoginResponse(res, saveToVip)
+        }
+    }
+
+    private suspend fun finalizeMobileLoginResponse(res: RawResponse, saveToVip: Boolean): NcmAccount {
+        val code = res.body["code"]?.jsonPrimitive?.intOrNull ?: 0
+        if (code != 200) {
+            val msg = res.body["message"]?.jsonPrimitive?.contentOrNull
+                ?: res.body["msg"]?.jsonPrimitive?.contentOrNull
+                ?: when (code) {
+                    502 -> "账号或密码错误"
+                    503 -> "验证码错误"
+                    400 -> "请求参数错误或账号格式不正确"
+                    else -> "登录失败（状态码 $code），若触发风控请改用二维码登录"
+                }
+            throw IllegalStateException(msg)
+        }
+        val bodyCookie = res.body["cookie"]?.jsonPrimitive?.contentOrNull.orEmpty()
+        val baseCookie = if (saveToVip) vipCookieString else cookieString
+        val mergedCookie = mergeSetCookies(baseCookie, bodyCookie, res.setCookies)
+        if (mergedCookie.isBlank() || !parseCookie(mergedCookie).containsKey("MUSIC_U")) {
+            throw IllegalStateException("登录响应未返回有效凭证，若触发网易云安全校验请改用二维码登录")
+        }
+        if (saveToVip) {
+            vipCookieString = mergedCookie
+            prefs.edit().putString("vip_audio_cookie", vipCookieString).apply()
+        } else {
+            cookieString = mergedCookie
+            prefs.edit().putString("cookie", cookieString).apply()
+        }
+        val account = getLoginStatusForCookie(overrideCookie = mergedCookie)
+            ?: res.body["profile"]?.jsonObject?.let { profile ->
+                val uid = profile["userId"]?.jsonPrimitive?.longOrNull ?: return@let null
+                NcmAccount(
+                    uid = uid,
+                    nickname = profile["nickname"]?.jsonPrimitive?.contentOrNull ?: "网易云用户",
+                    avatarUrl = normalizeImageUrl(profile["avatarUrl"]?.jsonPrimitive?.contentOrNull.orEmpty(), 160),
+                    vipType = profile["vipType"]?.jsonPrimitive?.intOrNull ?: 0,
+                )
+            }
+            ?: throw IllegalStateException("已获取凭证但读取用户信息失败")
+        return account
+    }
+
     suspend fun cloudSearch(keywords: String, limit: Int = 30, offset: Int = 0): List<NcmSong> = withContext(Dispatchers.IO) {
         val clean = keywords.trim()
         if (clean.isEmpty()) return@withContext emptyList()

@@ -67,4 +67,10 @@ class PlayerCustomActionsTest {
         assertEquals(original, PlayerCustomActions.deserializeActions(raw))
         assertEquals(emptyList<PlayerActionButton>(), PlayerCustomActions.deserializeActions("unknown,invalid"))
     }
+
+    @Test
+    fun defaults_useLyricPickerAndDropStandaloneImportLyrics() {
+        assertEquals("歌词选择", PlayerActionButton.ONLINE_LYRICS.label)
+        assertEquals(false, PlayerActionButton.IMPORT_LYRICS in PlayerCustomActions.DefaultBottomActions)
+    }
 }

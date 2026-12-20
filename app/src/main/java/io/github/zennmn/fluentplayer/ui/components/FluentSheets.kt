@@ -24,6 +24,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -38,8 +40,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.zennmn.fluentplayer.BuildConfig
@@ -371,6 +377,8 @@ fun FluentOnlineLyricsSheet(
     onDismiss: () -> Unit,
     onSearch: (OnlineLyricSource, String) -> Unit,
     onApply: (OnlineLyricCandidate) -> Unit,
+    onImportLocalLyrics: () -> Unit = {},
+    onApplyEmbeddedLyrics: () -> Unit = {},
 ) {
     val colors = FluentTheme.colors
     val sources = remember {
@@ -388,13 +396,55 @@ fun FluentOnlineLyricsSheet(
     FluentBottomSheet(
         visible = visible,
         onDismiss = onDismiss,
-        title = "在线歌词匹配",
-        subtitle = "直连 网易云 YRC / AMLL TTML / QQ QRC / LrcLib",
+        title = "歌词选择",
+        subtitle = "在线多源匹配 · 导入本地文件 · 音频内嵌歌词",
     ) {
         Column(
             modifier = Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                FluentStandardButton(
+                    onClick = { onDismiss(); onImportLocalLyrics() },
+                    modifier = Modifier.weight(1f),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        FluentIcon(
+                            imageVector = FluentIcons.FolderOpen,
+                            contentDescription = null,
+                            tint = colors.accent,
+                            modifier = Modifier.size(14.dp),
+                        )
+                        FluentText("导入本地歌词", style = FluentTheme.typography.caption, color = colors.textPrimary, maxLines = 1, softWrap = false)
+                    }
+                }
+                FluentStandardButton(
+                    onClick = { onDismiss(); onApplyEmbeddedLyrics() },
+                    modifier = Modifier.weight(1f),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        FluentIcon(
+                            imageVector = FluentIcons.Lyrics,
+                            contentDescription = null,
+                            tint = colors.accent,
+                            modifier = Modifier.size(14.dp),
+                        )
+                        FluentText("恢复内嵌歌词", style = FluentTheme.typography.caption, color = colors.textPrimary, maxLines = 1, softWrap = false)
+                    }
+                }
+            }
+            FluentDivider()
             FluentPivotTabs(
                 tabs = sources.map { it.second },
                 selectedIndex = selectedSourceIdx,
@@ -532,6 +582,7 @@ fun FluentMoreMenuSheet(
     isFmMode: Boolean = false,
     hasArtist: Boolean = false,
     hasAlbum: Boolean = false,
+    placedActions: Set<PlayerActionButton> = emptySet(),
     onOpenComments: () -> Unit = {},
     onOpenWiki: () -> Unit = {},
     onRequestDownload: () -> Unit = {},
@@ -542,10 +593,117 @@ fun FluentMoreMenuSheet(
 ) {
     val colors = FluentTheme.colors
     val speeds = listOf(0.75f, 1.0f, 1.25f, 1.5f)
+    val menuItems = buildList<Triple<String, androidx.compose.ui.graphics.vector.ImageVector, () -> Unit>> {
+        if (isFmMode && isCurrentNcmTrack) {
+            add(Triple("私人 FM · 不喜欢并跳过", FluentIcons.Close, { onDismiss(); onTrashFm() }))
+        }
+        if (PlayerActionButton.AUDIO_TAGS !in placedActions) {
+            add(Triple("查看音频标签详情", FluentIcons.Info, { onDismiss(); onOpenTags() }))
+        }
+        if (PlayerActionButton.ONLINE_LYRICS !in placedActions) {
+            add(Triple("歌词选择（在线 / 本地 / 内嵌）", FluentIcons.Lyrics, { onDismiss(); onOpenOnlineLyrics() }))
+        }
+        if (isCurrentNcmTrack && PlayerActionButton.FAVORITE !in placedActions) {
+            add(
+                Triple(
+                    favoriteMenuLabel ?: if (isCurrentLocalFavorited) "取消收藏" else "加入收藏",
+                    if (isCurrentLocalFavorited) FluentIcons.HeartFilled else FluentIcons.Heart,
+                    { onDismiss(); onToggleLocalFavorite() },
+                ),
+            )
+        }
+        if (isCurrentNcmTrack && PlayerActionButton.COMMENTS !in placedActions) {
+            add(Triple("歌曲评论", FluentIcons.Comment, { onDismiss(); onOpenComments() }))
+        }
+        if (isCurrentNcmTrack && PlayerActionButton.SONG_WIKI !in placedActions) {
+            add(Triple("歌曲百科", FluentIcons.Info, { onDismiss(); onOpenWiki() }))
+        }
+        if (isCurrentNcmTrack && PlayerActionButton.DOWNLOAD !in placedActions) {
+            add(Triple("按音质下载歌曲", FluentIcons.ArrowDown, { onDismiss(); onRequestDownload() }))
+        }
+        if (hasArtist) {
+            add(Triple("查看歌手主页", FluentIcons.Library, { onDismiss(); onOpenArtist() }))
+        }
+        if (hasAlbum) {
+            add(Triple("查看专辑详情", FluentIcons.Album, { onDismiss(); onOpenAlbum() }))
+        }
+        add(
+            Triple(
+                if (activePlayerTab == 0) "切换至歌词视图" else "切换至专辑封面视图",
+                if (activePlayerTab == 0) FluentIcons.Lyrics else FluentIcons.Album,
+                { onDismiss(); onTogglePlayerTab() },
+            ),
+        )
+        add(
+            Triple(
+                if (lyricsIntegratedEnabled) "退出歌词集成排版（样式二）" else "开启歌词集成排版（样式二）",
+                FluentIcons.Lyrics,
+                { onDismiss(); onToggleLyricsIntegrated() },
+            ),
+        )
+        add(
+            Triple(
+                if (playerControlsStyle == PlayerControlsStyle.MACOS_IMMERSIVE) {
+                    "切换回默认 Fluent 控件"
+                } else {
+                    "切换至 Apple 沉浸白透控件"
+                },
+                FluentIcons.Dock,
+                { onDismiss(); onToggleControlsStyle() },
+            ),
+        )
+        add(
+            Triple(
+                if (hidePlayerTabBar) "显示「专辑/歌词」标签栏" else "隐藏「专辑/歌词」标签栏",
+                FluentIcons.EyeOff,
+                { onDismiss(); onToggleHideTabBar() },
+            ),
+        )
+        if (PlayerActionButton.PURE_MODE !in placedActions) {
+            add(
+                Triple(
+                    if (pureMode) "退出纯净歌词模式" else "进入纯净歌词模式",
+                    FluentIcons.Sparkles,
+                    { onDismiss(); onTogglePureMode() },
+                ),
+            )
+        }
+        if (PlayerActionButton.INCOGNITO !in placedActions) {
+            add(
+                Triple(
+                    if (incognitoMode) "退出无痕模式（清理痕迹）" else "开启无痕模式（私人聆听）",
+                    FluentIcons.Info,
+                    { onDismiss(); onToggleIncognitoMode() },
+                ),
+            )
+        }
+        add(Triple("歌词外观与偏移调节", FluentIcons.TextFont, { onDismiss(); onOpenLyricTuning() }))
+        if (PlayerActionButton.VIPER_DSP !in placedActions) {
+            add(
+                Triple(
+                    if (viperEnabled) "ViPER4Android 调音（已启用）" else "ViPER4Android 调音",
+                    FluentIcons.Equalizer,
+                    { onDismiss(); onOpenViperDsp() },
+                ),
+            )
+        }
+        if (PlayerActionButton.SLEEP_TIMER !in placedActions) {
+            add(
+                Triple(
+                    if (sleepTimerLabel.isNotBlank()) "定时关闭（$sleepTimerLabel）" else "定时关闭",
+                    FluentIcons.Timer,
+                    { onDismiss(); onOpenSleepTimer() },
+                ),
+            )
+        }
+        add(Triple("自定义播放页按钮", FluentIcons.Settings, { onDismiss(); onOpenCustomizeButtons() }))
+    }
+
     FluentBottomSheet(
         visible = visible,
         onDismiss = onDismiss,
         title = "更多操作",
+        subtitle = "已自动隐藏播放页现有快捷入口",
     ) {
         Column(
             modifier = Modifier
@@ -555,125 +713,10 @@ fun FluentMoreMenuSheet(
         ) {
             FluentCard(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.fillMaxWidth()) {
-                    MenuActionRow("查看音频标签详情", FluentIcons.Info) {
-                        onDismiss(); onOpenTags()
-                    }
-                    FluentDivider()
-                    MenuActionRow("在线匹配歌词", FluentIcons.Search) {
-                        onDismiss(); onOpenOnlineLyrics()
-                    }
-                    FluentDivider()
-                    MenuActionRow("导入本地歌词文件", FluentIcons.FolderOpen) {
-                        onDismiss(); onImportLyrics()
-                    }
-                    FluentDivider()
-                    MenuActionRow("恢复音频内嵌歌词", FluentIcons.Lyrics) {
-                        onDismiss(); onApplyEmbedded()
-                    }
-                    FluentDivider()
-                    MenuActionRow(
-                        title = if (activePlayerTab == 0) "切换至歌词视图" else "切换至专辑封面视图",
-                        icon = if (activePlayerTab == 0) FluentIcons.Lyrics else FluentIcons.Album,
-                    ) {
-                        onDismiss(); onTogglePlayerTab()
-                    }
-                    FluentDivider()
-                    MenuActionRow(
-                        title = if (hidePlayerTabBar) "显示「专辑/歌词」标签栏" else "隐藏「专辑/歌词」标签栏",
-                        icon = FluentIcons.EyeOff,
-                    ) {
-                        onDismiss(); onToggleHideTabBar()
-                    }
-                    FluentDivider()
-                    MenuActionRow(
-                        title = if (playerControlsStyle == PlayerControlsStyle.MACOS_IMMERSIVE) {
-                            "切换回默认 Fluent 控件"
-                        } else {
-                            "切换至 Apple 沉浸白透控件"
-                        },
-                        icon = FluentIcons.Dock,
-                    ) {
-                        onDismiss(); onToggleControlsStyle()
-                    }
-                    FluentDivider()
-                    MenuActionRow(if (pureMode) "退出纯净歌词模式" else "进入纯净歌词模式", FluentIcons.Sparkles) {
-                        onDismiss(); onTogglePureMode()
-                    }
-                    FluentDivider()
-                    MenuActionRow(if (incognitoMode) "退出无痕模式（清理痕迹）" else "开启无痕模式（私人聆听）", FluentIcons.Info) {
-                        onDismiss(); onToggleIncognitoMode()
-                    }
-                    if (isCurrentNcmTrack) {
-                        FluentDivider()
-                        MenuActionRow(
-                            title = favoriteMenuLabel ?: if (isCurrentLocalFavorited) "取消收藏" else "加入收藏",
-                            icon = if (isCurrentLocalFavorited) FluentIcons.HeartFilled else FluentIcons.Heart,
-                        ) {
-                            onDismiss(); onToggleLocalFavorite()
-                        }
-                    }
-                    FluentDivider()
-                    MenuActionRow(
-                        title = if (lyricsIntegratedEnabled) "退出歌词集成排版（样式二）" else "开启歌词集成排版（样式二）",
-                        icon = FluentIcons.Lyrics,
-                    ) {
-                        onDismiss(); onToggleLyricsIntegrated()
-                    }
-                    FluentDivider()
-                    MenuActionRow(
-                        title = "歌词外观与偏移调节",
-                        icon = FluentIcons.TextFont,
-                    ) {
-                        onDismiss(); onOpenLyricTuning()
-                    }
-                    FluentDivider()
-                    MenuActionRow(
-                        title = if (viperEnabled) "ViPER4Android 调音（已启用）" else "ViPER4Android 调音",
-                        icon = FluentIcons.Equalizer,
-                    ) {
-                        onDismiss(); onOpenViperDsp()
-                    }
-                    FluentDivider()
-                    MenuActionRow("自定义播放页按钮", FluentIcons.Settings) {
-                        onDismiss(); onOpenCustomizeButtons()
-                    }
-                    FluentDivider()
-                    MenuActionRow(
-                        title = if (sleepTimerLabel.isNotBlank()) "定时关闭（$sleepTimerLabel）" else "定时关闭",
-                        icon = FluentIcons.Timer,
-                    ) {
-                        onDismiss(); onOpenSleepTimer()
-                    }
-                    if (isCurrentNcmTrack) {
-                        FluentDivider()
-                        MenuActionRow("歌曲评论", FluentIcons.Comment) {
-                            onDismiss(); onOpenComments()
-                        }
-                        FluentDivider()
-                        MenuActionRow("歌曲百科", FluentIcons.Info) {
-                            onDismiss(); onOpenWiki()
-                        }
-                        FluentDivider()
-                        MenuActionRow("按音质下载歌曲", FluentIcons.ArrowDown) {
-                            onDismiss(); onRequestDownload()
-                        }
-                    }
-                    if (hasArtist) {
-                        FluentDivider()
-                        MenuActionRow("查看歌手主页", FluentIcons.Library) {
-                            onDismiss(); onOpenArtist()
-                        }
-                    }
-                    if (hasAlbum) {
-                        FluentDivider()
-                        MenuActionRow("查看专辑详情", FluentIcons.Album) {
-                            onDismiss(); onOpenAlbum()
-                        }
-                    }
-                    if (isFmMode && isCurrentNcmTrack) {
-                        FluentDivider()
-                        MenuActionRow("私人 FM · 不喜欢并跳过", FluentIcons.Close) {
-                            onDismiss(); onTrashFm()
+                    menuItems.forEachIndexed { idx, (title, icon, action) ->
+                        MenuActionRow(title = title, icon = icon, onClick = action)
+                        if (idx < menuItems.lastIndex) {
+                            FluentDivider()
                         }
                     }
                 }
@@ -1007,17 +1050,30 @@ fun FluentNcmLoginSheet(
     qrUrl: String?,
     qrStatusText: String,
     isCheckingCookie: Boolean,
+    phoneAuthBusy: Boolean = false,
+    phoneAuthError: String? = null,
+    smsCooldownSec: Int = 0,
+    onClearPhoneError: () -> Unit = {},
+    onSendSmsCode: (phone: String, countryCode: String) -> Unit = { _, _ -> },
+    onLoginWithSms: (phone: String, countryCode: String, code: String) -> Unit = { _, _, _ -> },
+    onLoginWithPassword: (phone: String, countryCode: String, password: String) -> Unit = { _, _, _ -> },
     onDismiss: () -> Unit,
     onStartQr: () -> Unit,
     onCopyQrUrl: (String) -> Unit,
     onLoginWithCookie: (String) -> Unit,
 ) {
     val colors = FluentTheme.colors
-    var selectedTab by remember { mutableIntStateOf(0) }
+    var selectedTab by remember { mutableIntStateOf(0) } // 0: 手机号, 1: 二维码, 2: Cookie
+    var phoneMethodTab by remember { mutableIntStateOf(0) } // 0: 短信验证码, 1: 密码登录
+    var countryCode by remember { mutableStateOf("86") }
+    var phoneInput by remember { mutableStateOf("") }
+    var smsCodeInput by remember { mutableStateOf("") }
+    var passwordInput by remember { mutableStateOf("") }
+    var showPassword by remember { mutableStateOf(false) }
     var cookieInput by remember { mutableStateOf("") }
 
     LaunchedEffect(visible, selectedTab, forVipSlot) {
-        if (visible && selectedTab == 0) {
+        if (visible && selectedTab == 1) {
             onStartQr()
         }
     }
@@ -1026,7 +1082,7 @@ fun FluentNcmLoginSheet(
         visible = visible,
         onDismiss = onDismiss,
         title = if (forVipSlot) "绑定共享 VIP 播放账号" else "登录网易云音乐",
-        subtitle = if (forVipSlot) "仅用于获取 VIP 音频流链接，听歌记录与收藏保持隔离" else "通过 ncm-api-rs 协议安全验证并同步歌单",
+        subtitle = if (forVipSlot) "仅用于获取 VIP 音频流链接，听歌记录与收藏保持隔离" else "支持手机号登录（移植 MeiloX 流程）、二维码与 Cookie",
     ) {
         Column(
             modifier = Modifier
@@ -1036,106 +1092,324 @@ fun FluentNcmLoginSheet(
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             FluentPivotTabs(
-                tabs = listOf("二维码登录", "Cookie 登录"),
+                tabs = listOf("手机号登录", "二维码", "Cookie"),
                 selectedIndex = selectedTab,
-                onSelect = { selectedTab = it },
+                onSelect = {
+                    selectedTab = it
+                    onClearPhoneError()
+                },
                 modifier = Modifier.fillMaxWidth(),
             )
 
-            if (selectedTab == 0) {
-                val matrix = remember(qrUrl) {
-                    qrUrl?.takeIf { it.isNotBlank() }?.let { runCatching { QrCodeMatrix.encode(it) }.getOrNull() }
-                }
-                if (matrix != null) {
-                    Box(
-                        modifier = Modifier
-                            .size(216.dp)
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(Color.White)
-                            .padding(14.dp),
-                        contentAlignment = Alignment.Center,
+            when (selectedTab) {
+                0 -> {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        Canvas(modifier = Modifier.size(188.dp)) {
-                            val cell = size.width / matrix.size.toFloat()
-                            for (y in 0 until matrix.size) {
-                                for (x in 0 until matrix.size) {
-                                    if (matrix.get(x, y)) {
-                                        drawRect(
-                                            color = Color.Black,
-                                            topLeft = Offset(x * cell, y * cell),
-                                            size = Size(cell + 0.5f, cell + 0.5f),
-                                        )
-                                    }
+                        FluentPivotTabs(
+                            tabs = listOf("短信验证码", "密码登录"),
+                            selectedIndex = phoneMethodTab,
+                            onSelect = {
+                                phoneMethodTab = it
+                                onClearPhoneError()
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .width(74.dp)
+                                    .height(42.dp)
+                                    .clip(RoundedCornerShape(FluentTheme.shapes.controlRadius))
+                                    .background(colors.controlFill)
+                                    .border(1.dp, colors.controlStroke, RoundedCornerShape(FluentTheme.shapes.controlRadius))
+                                    .padding(horizontal = 10.dp),
+                                contentAlignment = Alignment.CenterStart,
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    FluentText("+", style = FluentTheme.typography.bodyStrong, color = colors.textSecondary)
+                                    BasicTextField(
+                                        value = countryCode,
+                                        onValueChange = { raw ->
+                                            countryCode = raw.filter(Char::isDigit).take(4)
+                                            onClearPhoneError()
+                                        },
+                                        singleLine = true,
+                                        textStyle = FluentTheme.typography.bodyStrong.copy(color = colors.textPrimary),
+                                        cursorBrush = SolidColor(colors.accent),
+                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                        modifier = Modifier.fillMaxWidth(),
+                                    )
                                 }
                             }
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(42.dp)
+                                    .clip(RoundedCornerShape(FluentTheme.shapes.controlRadius))
+                                    .background(colors.controlFill)
+                                    .border(1.dp, colors.controlStroke, RoundedCornerShape(FluentTheme.shapes.controlRadius))
+                                    .padding(horizontal = 12.dp),
+                                contentAlignment = Alignment.CenterStart,
+                            ) {
+                                if (phoneInput.isEmpty()) {
+                                    FluentText("输入手机号", style = FluentTheme.typography.body, color = colors.textTertiary)
+                                }
+                                BasicTextField(
+                                    value = phoneInput,
+                                    onValueChange = { raw ->
+                                        phoneInput = raw.filter(Char::isDigit).take(15)
+                                        onClearPhoneError()
+                                    },
+                                    singleLine = true,
+                                    textStyle = FluentTheme.typography.body.copy(color = colors.textPrimary),
+                                    cursorBrush = SolidColor(colors.accent),
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
                         }
-                    }
-                } else {
-                    FluentCard(
-                        modifier = Modifier.size(200.dp),
-                        contentPadding = PaddingValues(16.dp),
-                    ) {
-                        Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                            FluentText(
-                                text = qrStatusText.ifBlank { "准备中..." },
-                                style = FluentTheme.typography.caption,
-                                color = colors.textSecondary,
-                            )
+
+                        if (phoneMethodTab == 0) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(42.dp)
+                                        .clip(RoundedCornerShape(FluentTheme.shapes.controlRadius))
+                                        .background(colors.controlFill)
+                                        .border(1.dp, colors.controlStroke, RoundedCornerShape(FluentTheme.shapes.controlRadius))
+                                        .padding(horizontal = 12.dp),
+                                    contentAlignment = Alignment.CenterStart,
+                                ) {
+                                    if (smsCodeInput.isEmpty()) {
+                                        FluentText("短信验证码", style = FluentTheme.typography.body, color = colors.textTertiary)
+                                    }
+                                    BasicTextField(
+                                        value = smsCodeInput,
+                                        onValueChange = { raw ->
+                                            smsCodeInput = raw.filter(Char::isDigit).take(8)
+                                            onClearPhoneError()
+                                        },
+                                        singleLine = true,
+                                        textStyle = FluentTheme.typography.body.copy(color = colors.textPrimary),
+                                        cursorBrush = SolidColor(colors.accent),
+                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                        modifier = Modifier.fillMaxWidth(),
+                                    )
+                                }
+                                FluentStandardButton(
+                                    onClick = { onSendSmsCode(phoneInput, countryCode.ifBlank { "86" }) },
+                                    enabled = !phoneAuthBusy && smsCooldownSec == 0 && phoneInput.length >= 6,
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                                ) {
+                                    FluentText(
+                                        text = if (smsCooldownSec > 0) "${smsCooldownSec}s 后重发" else "获取验证码",
+                                        style = FluentTheme.typography.caption,
+                                        color = if (!phoneAuthBusy && smsCooldownSec == 0 && phoneInput.length >= 6) colors.accent else colors.textTertiary,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                    )
+                                }
+                            }
+                        } else {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(42.dp)
+                                    .clip(RoundedCornerShape(FluentTheme.shapes.controlRadius))
+                                    .background(colors.controlFill)
+                                    .border(1.dp, colors.controlStroke, RoundedCornerShape(FluentTheme.shapes.controlRadius))
+                                    .padding(start = 12.dp, end = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Box(modifier = Modifier.weight(1f)) {
+                                    if (passwordInput.isEmpty()) {
+                                        FluentText("输入网易云密码", style = FluentTheme.typography.body, color = colors.textTertiary)
+                                    }
+                                    BasicTextField(
+                                        value = passwordInput,
+                                        onValueChange = {
+                                            passwordInput = it
+                                            onClearPhoneError()
+                                        },
+                                        singleLine = true,
+                                        textStyle = FluentTheme.typography.body.copy(color = colors.textPrimary),
+                                        cursorBrush = SolidColor(colors.accent),
+                                        visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
+                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                                        modifier = Modifier.fillMaxWidth(),
+                                    )
+                                }
+                                FluentSubtleIconButton(
+                                    onClick = { showPassword = !showPassword },
+                                    imageVector = if (showPassword) FluentIcons.EyeOff else FluentIcons.Info,
+                                    contentDescription = if (showPassword) "隐藏密码" else "显示密码",
+                                    tint = colors.textSecondary,
+                                    size = 30.dp,
+                                    iconSize = 15.dp,
+                                )
+                            }
                         }
-                    }
-                }
 
-                FluentText(
-                    text = qrStatusText.ifBlank { "请使用网易云音乐 App 扫码确认" },
-                    style = FluentTheme.typography.bodyStrong,
-                    color = colors.textPrimary,
-                )
+                        if (!phoneAuthError.isNullOrBlank()) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(FluentTheme.shapes.controlRadius))
+                                    .background(colors.danger.copy(alpha = 0.12f))
+                                    .border(1.dp, colors.danger.copy(alpha = 0.35f), RoundedCornerShape(FluentTheme.shapes.controlRadius))
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                            ) {
+                                FluentText(phoneAuthError, style = FluentTheme.typography.caption, color = colors.danger)
+                            }
+                        }
 
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FluentStandardButton(onClick = onStartQr) {
-                        FluentText(
-                            text = "刷新二维码",
-                            style = FluentTheme.typography.bodyStrong,
-                            color = colors.textPrimary,
-                        )
-                    }
-                    if (!qrUrl.isNullOrBlank()) {
-                        FluentAccentButton(onClick = { onCopyQrUrl(qrUrl) }) {
+                        FluentAccentButton(
+                            onClick = {
+                                val ct = countryCode.ifBlank { "86" }
+                                if (phoneMethodTab == 0) {
+                                    onLoginWithSms(phoneInput, ct, smsCodeInput)
+                                } else {
+                                    onLoginWithPassword(phoneInput, ct, passwordInput)
+                                }
+                            },
+                            enabled = !phoneAuthBusy && phoneInput.length >= 6 &&
+                                if (phoneMethodTab == 0) smsCodeInput.length >= 4 else passwordInput.isNotEmpty(),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
                             FluentText(
-                                text = "复制扫码链接",
+                                text = if (phoneAuthBusy) "登录中…" else "登录",
                                 style = FluentTheme.typography.bodyStrong,
                                 color = colors.onAccent,
                             )
                         }
+
+                        FluentCard(
+                            modifier = Modifier.fillMaxWidth(),
+                            backgroundColor = colors.cardSecondary,
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                        ) {
+                            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                FluentText("登录提示", style = FluentTheme.typography.caption, color = colors.textPrimary)
+                                FluentText(
+                                    text = if (phoneMethodTab == 0) {
+                                        "与 MeiloX 一致支持国际区号 + 短信验证码登录；若网易云提示环境验证或发送受限，请切换至「二维码」扫码登录。"
+                                    } else {
+                                        "密码经本地 MD5 摘要后通过 WEAPI 提交，不保存明文；若触发风控校验请改用「短信验证码」或「二维码」。"
+                                    },
+                                    style = FluentTheme.typography.badge,
+                                    color = colors.textSecondary,
+                                )
+                            }
+                        }
                     }
                 }
-            } else {
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
+                1 -> {
+                    val matrix = remember(qrUrl) {
+                        qrUrl?.takeIf { it.isNotBlank() }?.let { runCatching { QrCodeMatrix.encode(it) }.getOrNull() }
+                    }
+                    if (matrix != null) {
+                        Box(
+                            modifier = Modifier
+                                .size(216.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(Color.White)
+                                .padding(14.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Canvas(modifier = Modifier.size(188.dp)) {
+                                val cell = size.width / matrix.size.toFloat()
+                                for (y in 0 until matrix.size) {
+                                    for (x in 0 until matrix.size) {
+                                        if (matrix.get(x, y)) {
+                                            drawRect(
+                                                color = Color.Black,
+                                                topLeft = Offset(x * cell, y * cell),
+                                                size = Size(cell + 0.5f, cell + 0.5f),
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        FluentCard(
+                            modifier = Modifier.size(200.dp),
+                            contentPadding = PaddingValues(16.dp),
+                        ) {
+                            Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                                FluentText(
+                                    text = qrStatusText.ifBlank { "准备中..." },
+                                    style = FluentTheme.typography.caption,
+                                    color = colors.textSecondary,
+                                )
+                            }
+                        }
+                    }
+
                     FluentText(
-                        text = "粘贴包含 MUSIC_U 的 Cookie 字符串（或直接粘贴 MUSIC_U 的值）：",
-                        style = FluentTheme.typography.caption,
-                        color = colors.textSecondary,
+                        text = qrStatusText.ifBlank { "请使用网易云音乐 App 扫码确认" },
+                        style = FluentTheme.typography.bodyStrong,
+                        color = colors.textPrimary,
                     )
-                    FluentTextField(
-                        value = cookieInput,
-                        onValueChange = { cookieInput = it },
-                        placeholder = "MUSIC_U=...",
-                        leadingIcon = FluentIcons.Info,
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FluentStandardButton(onClick = onStartQr) {
+                            FluentText(
+                                text = "刷新二维码",
+                                style = FluentTheme.typography.bodyStrong,
+                                color = colors.textPrimary,
+                            )
+                        }
+                        if (!qrUrl.isNullOrBlank()) {
+                            FluentAccentButton(onClick = { onCopyQrUrl(qrUrl) }) {
+                                FluentText(
+                                    text = "复制扫码链接",
+                                    style = FluentTheme.typography.bodyStrong,
+                                    color = colors.onAccent,
+                                )
+                            }
+                        }
+                    }
+                }
+                else -> {
+                    Column(
                         modifier = Modifier.fillMaxWidth(),
-                    )
-                    FluentAccentButton(
-                        onClick = { onLoginWithCookie(cookieInput) },
-                        enabled = !isCheckingCookie && cookieInput.isNotBlank(),
-                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         FluentText(
-                            text = if (isCheckingCookie) "验证中..." else "验证并登录",
-                            style = FluentTheme.typography.bodyStrong,
-                            color = colors.onAccent,
+                            text = "粘贴包含 MUSIC_U 的 Cookie 字符串（或直接粘贴 MUSIC_U 的值）：",
+                            style = FluentTheme.typography.caption,
+                            color = colors.textSecondary,
                         )
+                        FluentTextField(
+                            value = cookieInput,
+                            onValueChange = { cookieInput = it },
+                            placeholder = "MUSIC_U=...",
+                            leadingIcon = FluentIcons.Info,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        FluentAccentButton(
+                            onClick = { onLoginWithCookie(cookieInput) },
+                            enabled = !isCheckingCookie && cookieInput.isNotBlank(),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            FluentText(
+                                text = if (isCheckingCookie) "验证中..." else "验证并登录",
+                                style = FluentTheme.typography.bodyStrong,
+                                color = colors.onAccent,
+                            )
+                        }
                     }
                 }
             }

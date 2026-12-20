@@ -84,4 +84,24 @@ class LrcParserTest {
         assertEquals(3500L, song.lines[0].end)
         assertEquals(8000L, song.lines[1].end)
     }
+
+    @Test
+    fun extractsNeteaseJsonCreditsInsteadOfRawJsonLines() {
+        val raw = """{"t":-1,"c":[{"tx":"作曲: "},{"tx":"haruka nakamura"}]}"""
+        val (song, format) = LrcParser.parse(raw, fallbackDurationMs = 120_000L)
+        assertEquals(LyricsFormat.PLAIN_TEXT, format)
+        assertEquals(listOf("作曲: haruka nakamura"), song.credits)
+        assertTrue(song.lines.none { it.main.text.contains("{") || it.main.text.contains("\"tx\"") })
+        assertEquals("作曲: haruka nakamura", song.lines.first().main.text)
+
+        val lrcWithJson = """
+            {"t":0,"c":[{"tx":"作词: "},{"tx":"Test"}]}
+            [00:01.00]第一句歌词
+        """.trimIndent()
+        val (song2, format2) = LrcParser.parse(lrcWithJson, fallbackDurationMs = 60_000L)
+        assertEquals(LyricsFormat.LRC_LINE, format2)
+        assertEquals(listOf("作词: Test"), song2.credits)
+        assertEquals(1, song2.lines.size)
+        assertEquals("第一句歌词", song2.lines[0].main.text)
+    }
 }

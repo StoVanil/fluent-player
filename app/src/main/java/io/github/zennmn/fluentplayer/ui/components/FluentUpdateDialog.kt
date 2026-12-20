@@ -186,73 +186,130 @@ fun FluentUpdateDialog(
                 ?: release?.htmlUrl?.takeIf { it.isNotBlank() }
                 ?: "https://github.com/${state.githubRepo}/releases"
 
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 when (state.status) {
                     UpdateStatus.DOWNLOADING -> {
                         FluentStandardButton(
                             onClick = onCancelDownload,
-                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 9.dp),
                         ) {
-                            FluentText("取消下载", style = FluentTheme.typography.caption, color = colors.textPrimary)
+                            FluentText(
+                                text = "取消下载",
+                                style = FluentTheme.typography.bodyStrong,
+                                color = colors.textPrimary,
+                                maxLines = 1,
+                                softWrap = false,
+                            )
                         }
                     }
                     UpdateStatus.READY_TO_INSTALL -> {
-                        FluentStandardButton(
-                            onClick = onDismiss,
-                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-                        ) {
-                            FluentText("稍后", style = FluentTheme.typography.caption, color = colors.textPrimary)
-                        }
                         FluentAccentButton(
                             onClick = onInstall,
-                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
                         ) {
-                            FluentText("立即安装", style = FluentTheme.typography.bodyStrong, color = colors.onAccent)
-                        }
-                    }
-                    UpdateStatus.ERROR -> {
-                        FluentStandardButton(
-                            onClick = { onOpenInBrowser(browserUrl) },
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                        ) {
-                            FluentText("浏览器下载", style = FluentTheme.typography.caption, color = colors.textPrimary)
-                        }
-                        FluentAccentButton(
-                            onClick = onDownload,
-                            enabled = !release?.apkDownloadUrl.isNullOrBlank(),
-                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-                        ) {
-                            FluentText("重试", style = FluentTheme.typography.bodyStrong, color = colors.onAccent)
-                        }
-                    }
-                    else -> {
-                        if (release != null) {
-                            FluentStandardButton(
-                                onClick = { onSkipVersion(release.tagName) },
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
-                            ) {
-                                FluentText("忽略此版", style = FluentTheme.typography.caption, color = colors.textSecondary)
-                            }
+                            FluentText(
+                                text = "立即安装",
+                                style = FluentTheme.typography.bodyStrong,
+                                color = colors.onAccent,
+                                maxLines = 1,
+                                softWrap = false,
+                            )
                         }
                         FluentStandardButton(
-                            onClick = { onOpenInBrowser(browserUrl) },
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
-                        ) {
-                            FluentText("浏览器打开", style = FluentTheme.typography.caption, color = colors.textPrimary)
-                        }
-                        FluentAccentButton(
-                            onClick = onDownload,
-                            enabled = !release?.apkDownloadUrl.isNullOrBlank(),
+                            onClick = onDismiss,
+                            modifier = Modifier.fillMaxWidth(),
                             contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
                         ) {
                             FluentText(
-                                text = if (!release?.apkDownloadUrl.isNullOrBlank()) "下载更新" else "无 APK",
+                                text = "稍后",
+                                style = FluentTheme.typography.caption,
+                                color = colors.textPrimary,
+                                maxLines = 1,
+                                softWrap = false,
+                            )
+                        }
+                    }
+                    UpdateStatus.ERROR -> {
+                        FluentAccentButton(
+                            onClick = onDownload,
+                            enabled = !release?.apkDownloadUrl.isNullOrBlank(),
+                            modifier = Modifier.fillMaxWidth(),
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                        ) {
+                            FluentText(
+                                text = "重试",
                                 style = FluentTheme.typography.bodyStrong,
                                 color = colors.onAccent,
+                                maxLines = 1,
+                                softWrap = false,
                             )
+                        }
+                        FluentStandardButton(
+                            onClick = { onOpenInBrowser(browserUrl) },
+                            modifier = Modifier.fillMaxWidth(),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                        ) {
+                            FluentText(
+                                text = "浏览器下载",
+                                style = FluentTheme.typography.caption,
+                                color = colors.textPrimary,
+                                maxLines = 1,
+                                softWrap = false,
+                            )
+                        }
+                    }
+                    else -> {
+                        FluentAccentButton(
+                            onClick = onDownload,
+                            enabled = !release?.apkDownloadUrl.isNullOrBlank(),
+                            modifier = Modifier.fillMaxWidth(),
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                        ) {
+                            FluentText(
+                                text = if (!release?.apkDownloadUrl.isNullOrBlank()) "下载更新" else "暂无安装包",
+                                style = FluentTheme.typography.bodyStrong,
+                                color = colors.onAccent,
+                                maxLines = 1,
+                                softWrap = false,
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            if (release != null) {
+                                FluentStandardButton(
+                                    onClick = { onSkipVersion(release.tagName) },
+                                    modifier = Modifier.weight(1f),
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                                ) {
+                                    FluentText(
+                                        text = "忽略此版",
+                                        style = FluentTheme.typography.caption,
+                                        color = colors.textSecondary,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                    )
+                                }
+                            }
+                            FluentStandardButton(
+                                onClick = { onOpenInBrowser(browserUrl) },
+                                modifier = Modifier.weight(1f),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                            ) {
+                                FluentText(
+                                    text = "浏览器打开",
+                                    style = FluentTheme.typography.caption,
+                                    color = colors.textPrimary,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                )
+                            }
                         }
                     }
                 }

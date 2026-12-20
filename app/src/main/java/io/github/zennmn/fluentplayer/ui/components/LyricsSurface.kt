@@ -235,7 +235,7 @@ fun LyricsSurface(
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         FluentAccentButton(onClick = onSearchOnlineLyrics) {
                             FluentText(
-                                text = "在线匹配歌词",
+                                text = "歌词选择",
                                 style = FluentTheme.typography.bodyStrong,
                                 color = FluentTheme.colors.onAccent,
                             )

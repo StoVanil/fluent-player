@@ -144,7 +144,7 @@ object NcmCrypto {
         return bytesToHexLower(padded)
     }
 
-    private fun md5HexLower(data: ByteArray): String =
+    fun md5HexLower(data: ByteArray): String =
         bytesToHexLower(MessageDigest.getInstance("MD5").digest(data))
 
     fun bytesToHexUpper(bytes: ByteArray): String = buildString(bytes.size * 2) {
