@@ -14,6 +14,12 @@ enum class PlayerActionButton(
     REPEAT_MODE("repeat_mode", "循环模式", "循环"),
     SPEED("speed", "播放倍速", "倍速"),
     EMBEDDED_LYRICS("embedded_lyrics", "内嵌歌词", "内嵌词"),
+    FAVORITE("favorite", "收藏歌曲", "收藏"),
+    COMMENTS("comments", "歌曲评论", "评论"),
+    SONG_WIKI("song_wiki", "歌曲百科", "百科"),
+    DOWNLOAD("download", "下载歌曲", "下载"),
+    SLEEP_TIMER("sleep_timer", "定时关闭", "定时"),
+    VIPER_DSP("viper_dsp", "ViPER 调音", "调音"),
     MORE("more", "更多菜单", "更多");
 
     companion object {
@@ -25,8 +31,14 @@ object PlayerCustomActions {
     const val MAX_TOP_RIGHT_CUSTOM = 2
     const val MIN_BOTTOM_ACTIONS = 1
     const val MAX_BOTTOM_ACTIONS = 5
+    const val MAX_TITLE_RIGHT_ACTIONS = 3
 
     val DefaultTopRightActions: List<PlayerActionButton> = listOf(PlayerActionButton.MORE)
+
+    val DefaultTitleRightActions: List<PlayerActionButton> = listOf(
+        PlayerActionButton.FAVORITE,
+        PlayerActionButton.COMMENTS,
+    )
 
     val DefaultBottomActions: List<PlayerActionButton> = listOf(
         PlayerActionButton.QUEUE,
@@ -38,8 +50,28 @@ object PlayerCustomActions {
     val SelectableTopRightPool: List<PlayerActionButton> =
         PlayerActionButton.entries.filter { it != PlayerActionButton.MORE }
 
+    val SelectableTitleRightPool: List<PlayerActionButton> = listOf(
+        PlayerActionButton.FAVORITE,
+        PlayerActionButton.COMMENTS,
+        PlayerActionButton.SONG_WIKI,
+        PlayerActionButton.DOWNLOAD,
+        PlayerActionButton.SLEEP_TIMER,
+        PlayerActionButton.AUDIO_TAGS,
+        PlayerActionButton.ONLINE_LYRICS,
+        PlayerActionButton.VIPER_DSP,
+        PlayerActionButton.QUEUE,
+        PlayerActionButton.PURE_MODE,
+        PlayerActionButton.MORE,
+    )
+
     val SelectableBottomPool: List<PlayerActionButton> =
         PlayerActionButton.entries.filter { it != PlayerActionButton.MORE }
+
+    /**
+     * Keeps 0..3 unique action buttons placed beside the song title in player layouts.
+     */
+    fun normalizeTitleRightActions(raw: List<PlayerActionButton>): List<PlayerActionButton> =
+        raw.distinct().take(MAX_TITLE_RIGHT_ACTIONS)
 
     /**
      * Always enforces that [PlayerActionButton.MORE] is present and locked at the trailing position.

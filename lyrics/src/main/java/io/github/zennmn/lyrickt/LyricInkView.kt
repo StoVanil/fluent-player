@@ -324,6 +324,16 @@ internal class LyricInkView(
     private var backingWrapperPivotY = 0f
     private val rowPressInsetPx = dp(KARAOKE_ROW_MARGIN_DP).roundToInt()
     private var rowPressBackground: Drawable? = null
+    /** When false, suppresses the rectangular press/selection highlight background on lyric rows. */
+    var showRowPressHighlight: Boolean = true
+        set(value) {
+            if (field == value) return
+            field = value
+            if (!value) {
+                rowPressBackground = null
+                if (background != null) background = null
+            }
+        }
     private var touchActivationAllowed = true
     internal val rowActivationAllowed: Boolean get() = touchActivationAllowed
 
@@ -447,7 +457,7 @@ internal class LyricInkView(
             backingLineScale.set(if (isStatic) 1f else .75f)
             backgroundSlide.set(if (backgroundVisible) 0f else hiddenBackgroundSlide())
         }
-        val nextBackground = if (line != null && !isStatic && !interlude) pressBackground() else null
+        val nextBackground = if (showRowPressHighlight && line != null && !isStatic && !interlude) pressBackground() else null
         if (background !== nextBackground) background = nextBackground
         invalidateLayout()
     }
@@ -551,6 +561,7 @@ internal class LyricInkView(
     private fun hiddenBackgroundSlide(): Float = if (backgroundAbove) 80f else -80f
 
     private fun pressBackground(): Drawable? {
+        if (!showRowPressHighlight) return null
         rowPressBackground?.let { return it }
         val base = theme.rowPressBackground(context) ?: return null
         return object : DrawableWrapper(base) {

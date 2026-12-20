@@ -2,6 +2,7 @@ package io.github.zennmn.fluentplayer.ui.screens
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -12,6 +13,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -37,7 +39,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -45,6 +49,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
@@ -52,6 +57,8 @@ import androidx.compose.ui.unit.dp
 import io.github.zennmn.fluentplayer.BuildConfig
 import io.github.zennmn.fluentplayer.PlayerUiState
 import io.github.zennmn.fluentplayer.PlayerViewModel
+import io.github.zennmn.fluentplayer.formatFileSize
+import io.github.zennmn.fluentplayer.formatTime
 import io.github.zennmn.fluentplayer.core.PseudoWordGranularity
 import io.github.zennmn.fluentplayer.core.ncm.NcmAudioQuality
 import io.github.zennmn.fluentplayer.core.update.ApkUpdateInstaller
@@ -106,6 +113,9 @@ fun SettingsScreen(
     onOpenNcmLogin: () -> Unit,
     onOpenVipLogin: () -> Unit,
     onOpenAbout: () -> Unit,
+    onOpenDownloads: () -> Unit = {},
+    onOpenSleepTimer: () -> Unit = {},
+    onOpenListeningStats: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val colors = FluentTheme.colors
@@ -192,6 +202,9 @@ fun SettingsScreen(
                         onOpenNcmLogin = onOpenNcmLogin,
                         onOpenVipLogin = onOpenVipLogin,
                         onOpenAbout = onOpenAbout,
+                        onOpenDownloads = onOpenDownloads,
+                        onOpenSleepTimer = onOpenSleepTimer,
+                        onOpenListeningStats = onOpenListeningStats,
                     )
                 }
             }
@@ -290,6 +303,9 @@ fun SettingsScreen(
                             onOpenNcmLogin = onOpenNcmLogin,
                             onOpenVipLogin = onOpenVipLogin,
                             onOpenAbout = onOpenAbout,
+                            onOpenDownloads = onOpenDownloads,
+                            onOpenSleepTimer = onOpenSleepTimer,
+                            onOpenListeningStats = onOpenListeningStats,
                         )
                     }
                 }
@@ -390,6 +406,9 @@ private fun SettingsCategoryDetail(
     onOpenNcmLogin: () -> Unit,
     onOpenVipLogin: () -> Unit,
     onOpenAbout: () -> Unit,
+    onOpenDownloads: () -> Unit,
+    onOpenSleepTimer: () -> Unit,
+    onOpenListeningStats: () -> Unit,
 ) {
     when (category) {
         SettingsCategory.APPEARANCE -> AppearanceSection(
@@ -410,7 +429,13 @@ private fun SettingsCategoryDetail(
             onOpenNcmLogin = onOpenNcmLogin,
             onOpenVipLogin = onOpenVipLogin,
         )
-        SettingsCategory.PLAYBACK -> PlaybackStorageSection(state = state, viewModel = viewModel)
+        SettingsCategory.PLAYBACK -> PlaybackStorageSection(
+            state = state,
+            viewModel = viewModel,
+            onOpenDownloads = onOpenDownloads,
+            onOpenSleepTimer = onOpenSleepTimer,
+            onOpenListeningStats = onOpenListeningStats,
+        )
         SettingsCategory.ABOUT -> AboutSection(
             state = state,
             viewModel = viewModel,
@@ -428,6 +453,8 @@ private fun AppearanceSection(
     val colors = FluentTheme.colors
     val motionProfile = LocalMotionCurvePreset.current.profile()
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        AppearanceLiveDemoCard(state = state)
+
         FluentCard(modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.fillMaxWidth()) {
                 Column(
@@ -619,6 +646,7 @@ private fun AppearanceSection(
                         style = FluentTheme.typography.caption,
                         color = colors.textSecondary,
                     )
+                    MotionCurveDemoBox(preset = state.motionCurvePreset)
                 }
                 FluentDivider()
                 Column(
@@ -894,71 +922,377 @@ private fun LyricsCategorySection(
 }
 
 @Composable
+private fun AppearanceLiveDemoCard(state: PlayerUiState) {
+    val colors = FluentTheme.colors
+    val layoutLabel = when (state.playerLayoutStyle) {
+        PlayerLayoutStyle.CLASSIC_FLUENT -> "经典双标签"
+        PlayerLayoutStyle.LYRICS_INTEGRATED -> "歌词集成"
+        PlayerLayoutStyle.MINIMAL_COVER -> "极简大封面"
+    }
+    FluentCard(modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(14.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                FluentText("实时外观预览", style = FluentTheme.typography.bodyStrong, color = colors.textPrimary)
+                FluentBadge(
+                    text = "${if (state.acrylicEnabled) "Acrylic" else "Fluent"} · $layoutLabel",
+                    containerColor = colors.accentContainer,
+                    contentColor = colors.accent,
+                )
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(colors.controlFill)
+                    .border(1.dp, colors.controlStroke, RoundedCornerShape(8.dp))
+                    .padding(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                // Mini layout mockup
+                Box(
+                    modifier = Modifier
+                        .size(width = 58.dp, height = 84.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(colors.accent.copy(alpha = 0.22f))
+                        .border(1.dp, colors.accent.copy(alpha = 0.45f), RoundedCornerShape(8.dp))
+                        .padding(6.dp),
+                ) {
+                    Column(
+                        modifier = Modifier.fillMaxSize(),
+                        verticalArrangement = Arrangement.SpaceBetween,
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(0.75f)
+                                .height(4.dp)
+                                .clip(CircleShape)
+                                .background(colors.textPrimary.copy(alpha = 0.28f)),
+                        )
+                        when (state.playerLayoutStyle) {
+                            PlayerLayoutStyle.LYRICS_INTEGRATED -> Column(
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                            ) {
+                                Box(Modifier.fillMaxWidth(0.7f).height(4.dp).clip(CircleShape).background(colors.textPrimary.copy(alpha = 0.30f)))
+                                Box(Modifier.fillMaxWidth(0.95f).height(6.dp).clip(CircleShape).background(colors.accent))
+                                Box(Modifier.fillMaxWidth(0.75f).height(4.dp).clip(CircleShape).background(colors.textPrimary.copy(alpha = 0.30f)))
+                            }
+                            PlayerLayoutStyle.MINIMAL_COVER -> Box(
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(colors.accent.copy(alpha = 0.65f)),
+                            )
+                            PlayerLayoutStyle.CLASSIC_FLUENT -> Column(
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(28.dp)
+                                        .clip(RoundedCornerShape(5.dp))
+                                        .background(colors.accent.copy(alpha = 0.65f)),
+                                )
+                                Box(Modifier.fillMaxWidth(0.8f).height(3.dp).clip(CircleShape).background(colors.textPrimary.copy(alpha = 0.35f)))
+                            }
+                        }
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(6.dp)
+                                .clip(CircleShape)
+                                .background(colors.accent.copy(alpha = 0.45f)),
+                        )
+                    }
+                }
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    FluentText("Fluent 2 强调色与卡片", style = FluentTheme.typography.bodyStrong, color = colors.textPrimary)
+                    FluentText(
+                        text = if (state.useArtworkColor) "当前随封面动态取色" else "当前使用预设强调色",
+                        style = FluentTheme.typography.caption,
+                        color = colors.textSecondary,
+                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(5.dp)
+                            .clip(CircleShape)
+                            .background(colors.textPrimary.copy(alpha = 0.12f)),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(0.62f)
+                                .height(5.dp)
+                                .clip(CircleShape)
+                                .background(colors.accent),
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        FluentBadge(text = "主按钮", containerColor = colors.accent, contentColor = colors.onAccent)
+                        FluentBadge(text = if (state.micaTintEnabled) "Mica 开启" else "Mica 关闭", containerColor = colors.accentContainer, contentColor = colors.accent)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MotionCurveDemoBox(preset: MotionCurvePreset) {
+    val colors = FluentTheme.colors
+    val profile = preset.profile()
+    val progress = remember { Animatable(0f) }
+    var replayKey by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(preset, replayKey) {
+        progress.snapTo(0f)
+        progress.animateTo(
+            targetValue = 1f,
+            animationSpec = tween(durationMillis = profile.drawerEnterDurationMs + 180, easing = profile.enterSpatial),
+        )
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(6.dp))
+            .background(colors.controlFill)
+            .border(1.dp, colors.controlStroke, RoundedCornerShape(6.dp))
+            .padding(10.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            FluentText("曲线实时演示（${preset.label}）", style = FluentTheme.typography.badge, color = colors.textSecondary)
+            FluentStandardButton(
+                onClick = { replayKey++ },
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 3.dp),
+            ) {
+                FluentText("重播", style = FluentTheme.typography.badge, color = colors.accent)
+            }
+        }
+        BoxWithConstraints(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(22.dp),
+            contentAlignment = Alignment.CenterStart,
+        ) {
+            val travel = maxWidth - 28.dp
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(4.dp)
+                    .clip(CircleShape)
+                    .background(colors.textPrimary.copy(alpha = 0.12f)),
+            )
+            Box(
+                modifier = Modifier
+                    .graphicsLayer {
+                        val px = travel.toPx() * progress.value
+                        translationX = px
+                        val s = 0.85f + 0.15f * progress.value
+                        scaleX = s
+                        scaleY = s
+                    }
+                    .size(width = 28.dp, height = 12.dp)
+                    .clip(CircleShape)
+                    .background(colors.accent),
+            )
+        }
+    }
+}
+
+@Composable
 private fun PlaybackStorageSection(
     state: PlayerUiState,
     viewModel: PlayerViewModel,
+    onOpenDownloads: () -> Unit,
+    onOpenSleepTimer: () -> Unit,
+    onOpenListeningStats: () -> Unit,
 ) {
     val colors = FluentTheme.colors
-    FluentCard(modifier = Modifier.fillMaxWidth()) {
-        Column(modifier = Modifier.fillMaxWidth()) {
-            SwitchSettingRow(
-                title = "保存上一次的播放进度",
-                subtitle = "退出或切后台时保存队列、倍速与播放位置，下次启动自动恢复",
-                checked = state.rememberPlaybackProgress,
-                onCheckedChange = { viewModel.setRememberPlaybackProgress(it) },
-            )
-            FluentDivider()
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    FluentText("在线歌词磁盘缓存", style = FluentTheme.typography.bodyStrong, color = colors.textPrimary)
-                    FluentText(
-                        text = "当前已缓存 ${state.onlineLyricCacheCount} 首曲目歌词",
-                        style = FluentTheme.typography.caption,
-                        color = colors.textSecondary,
-                    )
-                }
-                FluentStandardButton(
-                    onClick = { viewModel.clearOnlineLyricCache() },
-                    enabled = state.onlineLyricCacheCount > 0,
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+    val usage = state.storageUsage
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        FluentCard(modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                SwitchSettingRow(
+                    title = "保存上一次的播放进度",
+                    subtitle = "退出或切后台时保存队列、倍速与播放位置，下次启动自动恢复",
+                    checked = state.rememberPlaybackProgress,
+                    onCheckedChange = { viewModel.setRememberPlaybackProgress(it) },
+                )
+                FluentDivider()
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onOpenSleepTimer() }
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    FluentText(
-                        text = "清空缓存",
-                        style = FluentTheme.typography.caption,
-                        color = if (state.onlineLyricCacheCount > 0) colors.textPrimary else colors.textTertiary,
-                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        FluentText("定时关闭", style = FluentTheme.typography.bodyStrong, color = colors.textPrimary)
+                        val timerDesc = when {
+                            state.sleepTimerRemainingMs > 0L -> "剩余 ${formatTime(state.sleepTimerRemainingMs)}"
+                            state.sleepTimerStopAfterCurrent -> "播完当前曲目后停止"
+                            else -> "未开启 · 支持倒计时与播完本首停止"
+                        }
+                        FluentText(timerDesc, style = FluentTheme.typography.caption, color = colors.textSecondary)
+                    }
+                    FluentIcon(imageVector = FluentIcons.ChevronRight, contentDescription = null, tint = colors.textTertiary, modifier = Modifier.size(16.dp))
+                }
+                FluentDivider()
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onOpenListeningStats() }
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        FluentText("听歌统计", style = FluentTheme.typography.bodyStrong, color = colors.textPrimary)
+                        FluentText(
+                            text = "本地累计 ${state.listeningStats.totalPlayCount} 次播放 · ${state.listeningStats.totalDurationMs / 60_000L} 分钟",
+                            style = FluentTheme.typography.caption,
+                            color = colors.textSecondary,
+                        )
+                    }
+                    FluentIcon(imageVector = FluentIcons.ChevronRight, contentDescription = null, tint = colors.textTertiary, modifier = Modifier.size(16.dp))
                 }
             }
-            FluentDivider()
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    FluentText("本地最近播放记录", style = FluentTheme.typography.bodyStrong, color = colors.textPrimary)
-                    FluentText(
-                        text = "共 ${state.localHistory.size} 条本地记录",
-                        style = FluentTheme.typography.caption,
-                        color = colors.textSecondary,
-                    )
-                }
-                FluentStandardButton(
-                    onClick = { viewModel.clearLocalHistory() },
-                    enabled = state.localHistory.isNotEmpty(),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+        }
+
+        FluentCard(modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    FluentText(
-                        text = "清空历史",
-                        style = FluentTheme.typography.caption,
-                        color = if (state.localHistory.isNotEmpty()) colors.danger else colors.textTertiary,
-                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        FluentText("已下载歌曲（离线播放）", style = FluentTheme.typography.bodyStrong, color = colors.textPrimary)
+                        FluentText(
+                            text = "${usage.downloadsCount} 首 · ${formatFileSize(usage.downloadsBytes)}",
+                            style = FluentTheme.typography.caption,
+                            color = colors.textSecondary,
+                        )
+                    }
+                    FluentAccentButton(
+                        onClick = onOpenDownloads,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    ) {
+                        FluentText("管理下载", style = FluentTheme.typography.caption, color = colors.onAccent)
+                    }
+                }
+                FluentDivider()
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        FluentText("音频与临时缓存", style = FluentTheme.typography.bodyStrong, color = colors.textPrimary)
+                        FluentText(
+                            text = "当前占用 ${formatFileSize(usage.audioCacheBytes)}",
+                            style = FluentTheme.typography.caption,
+                            color = colors.textSecondary,
+                        )
+                    }
+                    FluentStandardButton(
+                        onClick = { viewModel.clearAudioCache() },
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    ) {
+                        FluentText("清理", style = FluentTheme.typography.caption, color = colors.textPrimary)
+                    }
+                }
+                FluentDivider()
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        FluentText("封面图片缓存", style = FluentTheme.typography.bodyStrong, color = colors.textPrimary)
+                        FluentText(
+                            text = "当前占用 ${formatFileSize(usage.imageCacheBytes)}",
+                            style = FluentTheme.typography.caption,
+                            color = colors.textSecondary,
+                        )
+                    }
+                    FluentStandardButton(
+                        onClick = { viewModel.clearImageCache() },
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    ) {
+                        FluentText("清理", style = FluentTheme.typography.caption, color = colors.textPrimary)
+                    }
+                }
+                FluentDivider()
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        FluentText("在线歌词磁盘缓存", style = FluentTheme.typography.bodyStrong, color = colors.textPrimary)
+                        FluentText(
+                            text = "已缓存 ${state.onlineLyricCacheCount} 首 · ${formatFileSize(usage.lyricCacheBytes)}",
+                            style = FluentTheme.typography.caption,
+                            color = colors.textSecondary,
+                        )
+                    }
+                    FluentStandardButton(
+                        onClick = { viewModel.clearOnlineLyricCache(); viewModel.refreshStorageUsage() },
+                        enabled = state.onlineLyricCacheCount > 0,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    ) {
+                        FluentText(
+                            text = "清空缓存",
+                            style = FluentTheme.typography.caption,
+                            color = if (state.onlineLyricCacheCount > 0) colors.textPrimary else colors.textTertiary,
+                        )
+                    }
+                }
+                FluentDivider()
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        FluentText("本地最近播放记录", style = FluentTheme.typography.bodyStrong, color = colors.textPrimary)
+                        FluentText(
+                            text = "共 ${state.localHistory.size} 条本地记录",
+                            style = FluentTheme.typography.caption,
+                            color = colors.textSecondary,
+                        )
+                    }
+                    FluentStandardButton(
+                        onClick = { viewModel.clearLocalHistory() },
+                        enabled = state.localHistory.isNotEmpty(),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    ) {
+                        FluentText(
+                            text = "清空历史",
+                            style = FluentTheme.typography.caption,
+                            color = if (state.localHistory.isNotEmpty()) colors.danger else colors.textTertiary,
+                        )
+                    }
                 }
             }
         }
@@ -1142,6 +1476,8 @@ private fun AboutSection(
     var mirrorInput by remember(update.customMirrorPrefix) { mutableStateOf(update.customMirrorPrefix) }
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        AppearanceLiveDemoCard(state = state)
+
         FluentCard(modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.fillMaxWidth()) {
                 Row(

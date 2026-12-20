@@ -25,9 +25,93 @@ data class NcmSong(
     val artworkUrl: String = "",
     val durationMs: Long = 0L,
     val fee: Int = 0,
+    val artistId: Long = 0L,
+    val albumId: Long = 0L,
 ) {
     val isVipOnly: Boolean get() = fee == 1
 }
+
+enum class NcmSearchType(val typeCode: Int, val label: String) {
+    SONG(1, "单曲"),
+    ALBUM(10, "专辑"),
+    ARTIST(100, "歌手"),
+    PLAYLIST(1000, "歌单"),
+}
+
+data class NcmArtist(
+    val id: Long,
+    val name: String,
+    val avatarUrl: String = "",
+    val alias: String = "",
+    val albumSize: Int = 0,
+    val musicSize: Int = 0,
+    val briefDesc: String = "",
+)
+
+data class NcmAlbum(
+    val id: Long,
+    val name: String,
+    val artistName: String = "",
+    val artistId: Long = 0L,
+    val coverUrl: String = "",
+    val publishTimeMs: Long = 0L,
+    val size: Int = 0,
+    val company: String = "",
+    val description: String = "",
+)
+
+data class NcmArtistDetail(
+    val artist: NcmArtist,
+    val hotSongs: List<NcmSong>,
+    val albums: List<NcmAlbum>,
+)
+
+data class NcmAlbumDetail(
+    val album: NcmAlbum,
+    val songs: List<NcmSong>,
+)
+
+data class NcmComment(
+    val id: Long,
+    val userName: String,
+    val userAvatar: String = "",
+    val content: String,
+    val timeStr: String = "",
+    val likedCount: Long = 0L,
+    val repliedUser: String = "",
+    val repliedContent: String = "",
+)
+
+data class NcmCommentsPage(
+    val total: Long,
+    val hotComments: List<NcmComment>,
+    val comments: List<NcmComment>,
+    val hasMore: Boolean,
+)
+
+data class NcmWikiBlock(
+    val title: String,
+    val content: String,
+)
+
+data class NcmSongWiki(
+    val songId: Long,
+    val songName: String,
+    val artists: String,
+    val albumName: String,
+    val publishTime: String = "",
+    val genres: List<String> = emptyList(),
+    val languages: List<String> = emptyList(),
+    val bpm: String = "",
+    val tags: List<String> = emptyList(),
+    val blocks: List<NcmWikiBlock> = emptyList(),
+)
+
+data class NcmUserPlayRecordItem(
+    val song: NcmSong,
+    val playCount: Int,
+    val score: Int,
+)
 
 data class NcmPlaylist(
     val id: Long,

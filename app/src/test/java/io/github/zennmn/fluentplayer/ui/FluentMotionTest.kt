@@ -7,6 +7,7 @@ import io.github.zennmn.fluentplayer.ui.components.MotionCurvePreset
 import io.github.zennmn.fluentplayer.ui.components.computeCardRevealDelayMs
 import io.github.zennmn.fluentplayer.ui.components.computeCardRevealIntensity
 import io.github.zennmn.fluentplayer.ui.components.computeImmersiveWhitePalette
+import io.github.zennmn.fluentplayer.ui.components.computeVelocityRevealStartOffsetDp
 import io.github.zennmn.fluentplayer.ui.components.profile
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -126,5 +127,15 @@ class FluentMotionTest {
         assertEquals(0f, computeCardRevealIntensity(6, columns = 1, skipAnimation = false), 0.001f)
         assertEquals(0f, computeCardRevealIntensity(20, columns = 2, skipAnimation = false), 0.001f)
         assertEquals(0f, computeCardRevealIntensity(0, columns = 1, skipAnimation = true), 0.001f)
+    }
+
+    @Test
+    fun velocityRevealStartOffset_extendsDownwardOnFastScroll() {
+        val slow = computeVelocityRevealStartOffsetDp(100f)
+        val mid = computeVelocityRevealStartOffsetDp(1200f)
+        val fast = computeVelocityRevealStartOffsetDp(2600f)
+        assertEquals(20f, slow, 0.01f)
+        assertTrue("Mid scroll offset should be between slow and fast (was $mid)", mid > slow && mid < fast)
+        assertEquals(156f, fast, 0.01f)
     }
 }

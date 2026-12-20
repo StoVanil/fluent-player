@@ -11,6 +11,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonArray
@@ -736,7 +737,9 @@ class NcmClient(context: Context) {
             ?.joinToString(" / ")
             .orEmpty()
             .ifBlank { "未知艺术家" }
+        val artistId = artistsArr?.firstOrNull()?.jsonObject?.get("id")?.jsonPrimitive?.longOrNull ?: 0L
         val albumObj = obj["al"]?.jsonObject ?: obj["album"]?.jsonObject
+        val albumId = albumObj?.get("id")?.jsonPrimitive?.longOrNull ?: 0L
         val album = albumObj?.get("name")?.jsonPrimitive?.contentOrNull.orEmpty()
         val picUrl = albumObj?.get("picUrl")?.jsonPrimitive?.contentOrNull.orEmpty()
         val dt = obj["dt"]?.jsonPrimitive?.longOrNull ?: obj["duration"]?.jsonPrimitive?.longOrNull ?: 0L
@@ -749,8 +752,233 @@ class NcmClient(context: Context) {
             artworkUrl = normalizeImageUrl(picUrl, 512),
             durationMs = dt,
             fee = fee,
+            artistId = artistId,
+            albumId = albumId,
         )
     }
+
+    suspend fun searchAlbums(keywords: String, limit: Int = 30): Result<List<NcmAlbum>> = withContext(Dispatchers.IO) {
+        if (keywords.isBlank()) return@withContext Result.success(emptyList())
+        ensureAnonymousIfNeeded()
+        runCatchingCancellable {
+            val res = if (useExternalServer && serverBaseUrl.isNotBlank()) {
+                serverGet("/cloudsearch", mapOf("keywords" to keywords, "type" to "10", "limit" to limit.toString()))
+            } else {
+                directPost(
+                    uri = "/api/cloudsearch/pc",
+                    data = buildJsonObject {
+                        put("s", keywords)
+                        put("type", 10)
+                        put("limit", limit)
+                        put("offset", 0)
+                        put("total", true)
+                    },
+                    mode = CryptoMode.WEAPI,
+                )
+            }
+            NcmExtendedParsers.parseAlbumSearch(res.body)
+        }
+    }
+
+    suspend fun searchArtists(keywords: String, limit: Int = 30): Result<List<NcmArtist>> = withContext(Dispatchers.IO) {
+        if (keywords.isBlank()) return@withContext Result.success(emptyList())
+        ensureAnonymousIfNeeded()
+        runCatchingCancellable {
+            val res = if (useExternalServer && serverBaseUrl.isNotBlank()) {
+                serverGet("/cloudsearch", mapOf("keywords" to keywords, "type" to "100", "limit" to limit.toString()))
+            } else {
+                directPost(
+                    uri = "/api/cloudsearch/pc",
+                    data = buildJsonObject {
+                        put("s", keywords)
+                        put("type", 100)
+                        put("limit", limit)
+                        put("offset", 0)
+                        put("total", true)
+                    },
+                    mode = CryptoMode.WEAPI,
+                )
+            }
+            NcmExtendedParsers.parseArtistSearch(res.body)
+        }
+    }
+
+    suspend fun searchPlaylists(keywords: String, limit: Int = 30): Result<List<NcmPlaylist>> = withContext(Dispatchers.IO) {
+        if (keywords.isBlank()) return@withContext Result.success(emptyList())
+        ensureAnonymousIfNeeded()
+        runCatchingCancellable {
+            val res = if (useExternalServer && serverBaseUrl.isNotBlank()) {
+                serverGet("/cloudsearch", mapOf("keywords" to keywords, "type" to "1000", "limit" to limit.toString()))
+            } else {
+                directPost(
+                    uri = "/api/cloudsearch/pc",
+                    data = buildJsonObject {
+                        put("s", keywords)
+                        put("type", 1000)
+                        put("limit", limit)
+                        put("offset", 0)
+                        put("total", true)
+                    },
+                    mode = CryptoMode.WEAPI,
+                )
+            }
+            NcmExtendedParsers.parsePlaylistSearch(res.body)
+        }
+    }
+
+    suspend fun getArtistDetail(artistId: Long): Result<NcmArtistDetail> = withContext(Dispatchers.IO) {
+        ensureAnonymousIfNeeded()
+        runCatchingCancellable {
+            val artistRes = if (useExternalServer && serverBaseUrl.isNotBlank()) {
+                serverGet("/artists", mapOf("id" to artistId.toString()))
+            } else {
+                directPost("/api/v1/artist/$artistId", buildJsonObject {}, CryptoMode.WEAPI)
+            }
+            val albumsRes = runCatchingCancellable {
+                if (useExternalServer && serverBaseUrl.isNotBlank()) {
+                    serverGet("/artist/album", mapOf("id" to artistId.toString(), "limit" to "30"))
+                } else {
+                    directPost(
+                        "/api/artist/albums/$artistId",
+                        buildJsonObject {
+                            put("limit", 30)
+                            put("offset", 0)
+                            put("total", true)
+                        },
+                        CryptoMode.WEAPI,
+                    )
+                }
+            }.getOrNull()
+            val detail = NcmExtendedParsers.parseArtistDetail(artistId, artistRes.body, albumsRes?.body)
+            val hotSongs = artistRes.body["hotSongs"]?.jsonArray?.let { parseSongsArray(it) }.orEmpty()
+            detail.copy(hotSongs = hotSongs)
+        }
+    }
+
+    suspend fun getAlbumDetail(albumId: Long): Result<NcmAlbumDetail> = withContext(Dispatchers.IO) {
+        ensureAnonymousIfNeeded()
+        runCatchingCancellable {
+            val res = if (useExternalServer && serverBaseUrl.isNotBlank()) {
+                serverGet("/album", mapOf("id" to albumId.toString()))
+            } else {
+                directPost("/api/v1/album/$albumId", buildJsonObject {}, CryptoMode.WEAPI)
+            }
+            val album = NcmExtendedParsers.parseAlbumObject(res.body["album"]?.jsonObject, albumId)
+            val songs = res.body["songs"]?.jsonArray?.let { parseSongsArray(it) }.orEmpty()
+                .map { s -> if (s.artworkUrl.isBlank() && album.coverUrl.isNotBlank()) s.copy(artworkUrl = album.coverUrl) else s }
+            NcmAlbumDetail(album = album, songs = songs)
+        }
+    }
+
+    suspend fun getSongComments(songId: Long, limit: Int = 25, offset: Int = 0): Result<NcmCommentsPage> =
+        withContext(Dispatchers.IO) {
+            ensureAnonymousIfNeeded()
+            runCatchingCancellable {
+                val res = if (useExternalServer && serverBaseUrl.isNotBlank()) {
+                    serverGet(
+                        "/comment/music",
+                        mapOf("id" to songId.toString(), "limit" to limit.toString(), "offset" to offset.toString()),
+                    )
+                } else {
+                    directPost(
+                        uri = "/api/v1/resource/comments/R_SO_4_$songId",
+                        data = buildJsonObject {
+                            put("rid", "R_SO_4_$songId")
+                            put("limit", limit)
+                            put("offset", offset)
+                            put("beforeTime", 0)
+                        },
+                        mode = CryptoMode.WEAPI,
+                    )
+                }
+                NcmExtendedParsers.parseCommentsPage(res.body)
+            }
+        }
+
+    suspend fun getSongWiki(song: NcmSong): Result<NcmSongWiki> = withContext(Dispatchers.IO) {
+        ensureAnonymousIfNeeded()
+        runCatchingCancellable {
+            val res = runCatchingCancellable {
+                if (useExternalServer && serverBaseUrl.isNotBlank()) {
+                    serverGet("/song/wiki/summary", mapOf("id" to song.id.toString()))
+                } else {
+                    directPost(
+                        uri = "/api/song/wiki/summary",
+                        data = buildJsonObject { put("songId", song.id) },
+                        mode = CryptoMode.EAPI,
+                    )
+                }
+            }.getOrNull()
+            NcmExtendedParsers.parseSongWiki(song, res?.body)
+        }
+    }
+
+    suspend fun getPersonalFm(): Result<List<NcmSong>> = withContext(Dispatchers.IO) {
+        ensureAnonymousIfNeeded()
+        runCatchingCancellable {
+            val res = if (useExternalServer && serverBaseUrl.isNotBlank()) {
+                serverGet("/personal_fm", mapOf("timestamp" to System.currentTimeMillis().toString()))
+            } else {
+                directPost(
+                    uri = "/api/v1/radio/get",
+                    data = buildJsonObject {},
+                    mode = CryptoMode.WEAPI,
+                )
+            }
+            val arr = res.body["data"]?.jsonArray ?: return@runCatchingCancellable emptyList()
+            parseSongsArray(arr)
+        }
+    }
+
+    suspend fun trashFmSong(songId: Long): Result<Unit> = withContext(Dispatchers.IO) {
+        runCatchingCancellable {
+            if (useExternalServer && serverBaseUrl.isNotBlank()) {
+                serverGet("/fm_trash", mapOf("id" to songId.toString()))
+            } else {
+                directPost(
+                    uri = "/api/radio/trash/add",
+                    data = buildJsonObject {
+                        put("songId", songId)
+                        put("time", 25)
+                        put("alg", "RT")
+                    },
+                    mode = CryptoMode.WEAPI,
+                )
+            }
+            Unit
+        }
+    }
+
+    suspend fun getUserPlayRecord(uid: Long, type: Int = 1): Result<List<NcmUserPlayRecordItem>> =
+        withContext(Dispatchers.IO) {
+            if (uid <= 0L) return@withContext Result.success(emptyList())
+            runCatchingCancellable {
+                val res = if (useExternalServer && serverBaseUrl.isNotBlank()) {
+                    serverGet("/user/record", mapOf("uid" to uid.toString(), "type" to type.toString()))
+                } else {
+                    directPost(
+                        uri = "/api/v1/play/record",
+                        data = buildJsonObject {
+                            put("uid", uid)
+                            put("type", type)
+                        },
+                        mode = CryptoMode.WEAPI,
+                    )
+                }
+                val listKey = if (type == 1) "weekData" else "allData"
+                val arr = res.body[listKey]?.jsonArray ?: return@runCatchingCancellable emptyList()
+                arr.mapNotNull { el ->
+                    val o = el as? JsonObject ?: return@mapNotNull null
+                    val songObj = o["song"]?.jsonObject ?: return@mapNotNull null
+                    val song = parseSongsArray(JsonArray(listOf(songObj))).firstOrNull() ?: return@mapNotNull null
+                    NcmUserPlayRecordItem(
+                        song = song,
+                        playCount = o["playCount"]?.jsonPrimitive?.intOrNull ?: 0,
+                        score = o["score"]?.jsonPrimitive?.intOrNull ?: 0,
+                    )
+                }
+            }
+        }
 
     private data class RawResponse(val body: JsonObject, val setCookies: List<String>)
 
@@ -972,4 +1200,223 @@ class NcmClient(context: Context) {
 
     private fun serializeCookie(map: Map<String, String>): String =
         map.entries.joinToString("; ") { (k, v) -> "$k=$v" }
+}
+
+/**
+ * Pure JSON parsers for extended NetEase Cloud Music endpoints (unit-testable offline).
+ */
+object NcmExtendedParsers {
+
+    fun parseAlbumSearch(body: JsonObject): List<NcmAlbum> {
+        val arr = (body["result"] as? JsonObject)?.get("albums") as? JsonArray ?: return emptyList()
+        return arr.mapNotNull { el ->
+            val obj = el as? JsonObject ?: return@mapNotNull null
+            val id = obj["id"]?.jsonPrimitive?.longOrNull ?: return@mapNotNull null
+            parseAlbumObject(obj, id)
+        }
+    }
+
+    fun parseArtistSearch(body: JsonObject): List<NcmArtist> {
+        val arr = (body["result"] as? JsonObject)?.get("artists") as? JsonArray ?: return emptyList()
+        return arr.mapNotNull { el ->
+            val obj = el as? JsonObject ?: return@mapNotNull null
+            parseArtistObject(obj)
+        }
+    }
+
+    fun parsePlaylistSearch(body: JsonObject): List<NcmPlaylist> {
+        val arr = (body["result"] as? JsonObject)?.get("playlists") as? JsonArray ?: return emptyList()
+        return arr.mapNotNull { el ->
+            val obj = el as? JsonObject ?: return@mapNotNull null
+            val id = obj["id"]?.jsonPrimitive?.longOrNull ?: return@mapNotNull null
+            val name = obj["name"]?.jsonPrimitive?.contentOrNull.orEmpty()
+            val cover = obj["coverImgUrl"]?.jsonPrimitive?.contentOrNull
+                ?: obj["picUrl"]?.jsonPrimitive?.contentOrNull.orEmpty()
+            val trackCount = obj["trackCount"]?.jsonPrimitive?.intOrNull ?: 0
+            val playCount = obj["playCount"]?.jsonPrimitive?.longOrNull ?: 0L
+            val creator = (obj["creator"] as? JsonObject)?.get("nickname")?.jsonPrimitive?.contentOrNull.orEmpty()
+            NcmPlaylist(
+                id = id,
+                name = name,
+                coverUrl = NcmClient.normalizeImageUrl(cover, 360),
+                trackCount = trackCount,
+                playCount = playCount,
+                creatorName = creator,
+            )
+        }
+    }
+
+    fun parseArtistObject(obj: JsonObject): NcmArtist? {
+        val id = obj["id"]?.jsonPrimitive?.longOrNull ?: return null
+        val name = obj["name"]?.jsonPrimitive?.contentOrNull.orEmpty()
+        val pic = obj["picUrl"]?.jsonPrimitive?.contentOrNull
+            ?: obj["img1v1Url"]?.jsonPrimitive?.contentOrNull.orEmpty()
+        val alias = (obj["alias"] as? JsonArray)?.mapNotNull { it.jsonPrimitive.contentOrNull }
+            ?.joinToString(" / ").orEmpty()
+        return NcmArtist(
+            id = id,
+            name = name,
+            avatarUrl = NcmClient.normalizeImageUrl(pic, 360),
+            alias = alias,
+            albumSize = obj["albumSize"]?.jsonPrimitive?.intOrNull ?: 0,
+            musicSize = obj["musicSize"]?.jsonPrimitive?.intOrNull ?: 0,
+            briefDesc = obj["briefDesc"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+        )
+    }
+
+    fun parseAlbumObject(obj: JsonObject?, fallbackId: Long = 0L): NcmAlbum {
+        val id = obj?.get("id")?.jsonPrimitive?.longOrNull ?: fallbackId
+        val name = obj?.get("name")?.jsonPrimitive?.contentOrNull.orEmpty().ifBlank { "未知专辑" }
+        val artistObj = obj?.get("artist") as? JsonObject
+        val artistName = artistObj?.get("name")?.jsonPrimitive?.contentOrNull
+            ?: (obj?.get("artists") as? JsonArray)?.mapNotNull {
+                (it as? JsonObject)?.get("name")?.jsonPrimitive?.contentOrNull
+            }?.joinToString(" / ").orEmpty()
+        val artistId = artistObj?.get("id")?.jsonPrimitive?.longOrNull
+            ?: (obj?.get("artists") as? JsonArray)?.firstOrNull()?.let {
+                (it as? JsonObject)?.get("id")?.jsonPrimitive?.longOrNull
+            } ?: 0L
+        val pic = obj?.get("picUrl")?.jsonPrimitive?.contentOrNull.orEmpty()
+        return NcmAlbum(
+            id = id,
+            name = name,
+            artistName = artistName.ifBlank { "未知歌手" },
+            artistId = artistId,
+            coverUrl = NcmClient.normalizeImageUrl(pic, 512),
+            publishTimeMs = obj?.get("publishTime")?.jsonPrimitive?.longOrNull ?: 0L,
+            size = obj?.get("size")?.jsonPrimitive?.intOrNull ?: 0,
+            company = obj?.get("company")?.jsonPrimitive?.contentOrNull.orEmpty(),
+            description = obj?.get("description")?.jsonPrimitive?.contentOrNull.orEmpty(),
+        )
+    }
+
+    fun parseArtistDetail(artistId: Long, artistBody: JsonObject, albumsBody: JsonObject?): NcmArtistDetail {
+        val artistObj = artistBody["artist"] as? JsonObject
+        val artist = artistObj?.let { parseArtistObject(it) }
+            ?: NcmArtist(id = artistId, name = "歌手 #$artistId")
+        val albumsArr = albumsBody?.get("hotAlbums") as? JsonArray
+        val albums = albumsArr?.mapNotNull { el ->
+            val obj = el as? JsonObject ?: return@mapNotNull null
+            val id = obj["id"]?.jsonPrimitive?.longOrNull ?: return@mapNotNull null
+            parseAlbumObject(obj, id)
+        }.orEmpty()
+        return NcmArtistDetail(artist = artist, hotSongs = emptyList(), albums = albums)
+    }
+
+    fun parseCommentsPage(body: JsonObject): NcmCommentsPage {
+        val total = body["total"]?.jsonPrimitive?.longOrNull ?: 0L
+        val hasMore = body["more"]?.jsonPrimitive?.booleanOrNull ?: false
+        val hot = (body["hotComments"] as? JsonArray)?.mapNotNull { parseComment(it as? JsonObject) }.orEmpty()
+        val latest = (body["comments"] as? JsonArray)?.mapNotNull { parseComment(it as? JsonObject) }.orEmpty()
+        return NcmCommentsPage(
+            total = total,
+            hotComments = hot,
+            comments = latest,
+            hasMore = hasMore,
+        )
+    }
+
+    private fun parseComment(obj: JsonObject?): NcmComment? {
+        if (obj == null) return null
+        val id = obj["commentId"]?.jsonPrimitive?.longOrNull ?: return null
+        val user = obj["user"] as? JsonObject
+        val replied = (obj["beReplied"] as? JsonArray)?.firstOrNull() as? JsonObject
+        val repliedUser = (replied?.get("user") as? JsonObject)?.get("nickname")?.jsonPrimitive?.contentOrNull.orEmpty()
+        val repliedContent = replied?.get("content")?.jsonPrimitive?.contentOrNull.orEmpty()
+        return NcmComment(
+            id = id,
+            userName = user?.get("nickname")?.jsonPrimitive?.contentOrNull.orEmpty().ifBlank { "网易云用户" },
+            userAvatar = NcmClient.normalizeImageUrl(user?.get("avatarUrl")?.jsonPrimitive?.contentOrNull.orEmpty(), 96),
+            content = obj["content"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+            timeStr = obj["timeStr"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+            likedCount = obj["likedCount"]?.jsonPrimitive?.longOrNull ?: 0L,
+            repliedUser = repliedUser,
+            repliedContent = repliedContent,
+        )
+    }
+
+    fun parseSongWiki(song: NcmSong, body: JsonObject?): NcmSongWiki {
+        val blocks = ArrayList<NcmWikiBlock>()
+        val tags = ArrayList<String>()
+        val genres = ArrayList<String>()
+        val languages = ArrayList<String>()
+        var bpm = ""
+        var publishTime = ""
+
+        val rawBlocks = ((body?.get("data") as? JsonObject)?.get("blocks") as? JsonArray).orEmpty()
+        for (blockEl in rawBlocks) {
+            val blockObj = blockEl as? JsonObject ?: continue
+            val uiElement = blockObj["uiElement"] as? JsonObject
+            val blockTitle = (uiElement?.get("mainTitle") as? JsonObject)
+                ?.get("title")?.jsonPrimitive?.contentOrNull.orEmpty()
+            val creatives = (blockObj["creatives"] as? JsonArray).orEmpty()
+            val collectedLines = ArrayList<String>()
+            for (cEl in creatives) {
+                val cObj = cEl as? JsonObject ?: continue
+                val cTitle = ((cObj["uiElement"] as? JsonObject)?.get("mainTitle") as? JsonObject)
+                    ?.get("title")?.jsonPrimitive?.contentOrNull.orEmpty()
+                val textLinks = ((cObj["uiElement"] as? JsonObject)?.get("textLinks") as? JsonArray)
+                    ?.mapNotNull { (it as? JsonObject)?.get("text")?.jsonPrimitive?.contentOrNull }
+                    ?.filter { it.isNotBlank() }
+                    .orEmpty()
+                val resources = (cObj["resources"] as? JsonArray).orEmpty()
+                val resTitles = resources.mapNotNull { rEl ->
+                    val rUi = (rEl as? JsonObject)?.get("uiElement") as? JsonObject
+                    (rUi?.get("mainTitle") as? JsonObject)?.get("title")?.jsonPrimitive?.contentOrNull
+                }.filter { it.isNotBlank() }
+
+                val values = (textLinks + resTitles).distinct()
+                when {
+                    cTitle.contains("曲风") || cTitle.contains("流派") -> genres.addAll(values)
+                    cTitle.contains("语种") -> languages.addAll(values)
+                    cTitle.contains("BPM", ignoreCase = true) -> if (bpm.isBlank()) bpm = values.joinToString(" / ")
+                    cTitle.contains("发行") -> if (publishTime.isBlank()) publishTime = values.joinToString(" / ")
+                    cTitle.contains("标签") || cTitle.contains("场景") || cTitle.contains("情绪") -> tags.addAll(values)
+                }
+                if (cTitle.isNotBlank() && values.isNotEmpty()) {
+                    collectedLines.add("$cTitle：${values.joinToString("、")}")
+                } else if (values.isNotEmpty()) {
+                    collectedLines.add(values.joinToString("、"))
+                } else {
+                    val desc = ((cObj["uiElement"] as? JsonObject)?.get("descriptions") as? JsonArray)
+                        ?.mapNotNull { (it as? JsonObject)?.get("description")?.jsonPrimitive?.contentOrNull }
+                        ?.joinToString("\n").orEmpty()
+                    if (desc.isNotBlank()) collectedLines.add(desc)
+                }
+            }
+            if (blockTitle.isNotBlank() && collectedLines.isNotEmpty()) {
+                blocks.add(NcmWikiBlock(title = blockTitle, content = collectedLines.joinToString("\n")))
+            }
+        }
+
+        if (blocks.isEmpty()) {
+            blocks.add(
+                NcmWikiBlock(
+                    title = "基础档案",
+                    content = buildString {
+                        append("歌曲：${song.name}\n")
+                        append("歌手：${song.artists}\n")
+                        if (song.album.isNotBlank()) append("专辑：${song.album}\n")
+                        if (song.durationMs > 0L) {
+                            val sec = song.durationMs / 1000L
+                            append("时长：${sec / 60}分${sec % 60}秒")
+                        }
+                    }.trim(),
+                ),
+            )
+        }
+
+        return NcmSongWiki(
+            songId = song.id,
+            songName = song.name,
+            artists = song.artists,
+            albumName = song.album,
+            publishTime = publishTime,
+            genres = genres.distinct(),
+            languages = languages.distinct(),
+            bpm = bpm,
+            tags = tags.distinct(),
+            blocks = blocks,
+        )
+    }
 }

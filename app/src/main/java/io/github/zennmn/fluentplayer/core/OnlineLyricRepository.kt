@@ -141,6 +141,8 @@ class OnlineLyricRepository(
         }
     }
 
+    fun cacheDirectory(): File = cacheDir
+
     fun cacheCount(): Int = cacheDir.listFiles { f -> f.isFile && f.name.endsWith(".json") }?.size ?: 0
 
     fun clearCache(): Int {

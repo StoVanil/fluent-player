@@ -64,6 +64,11 @@ fun FluentQueueSheet(
     onSelectTrack: (String) -> Unit,
     onRemoveTrack: (String) -> Unit,
     onClearQueue: () -> Unit,
+    onMoveUp: (String) -> Unit = {},
+    onMoveDown: (String) -> Unit = {},
+    onMoveToNext: (String) -> Unit = {},
+    onShuffleUpcoming: () -> Unit = {},
+    onClearExceptCurrent: () -> Unit = {},
 ) {
     val colors = FluentTheme.colors
     FluentBottomSheet(
@@ -73,15 +78,29 @@ fun FluentQueueSheet(
         subtitle = "共 ${queue.items.size} 首曲目",
         headerAction = if (queue.items.isNotEmpty()) {
             {
-                FluentStandardButton(
-                    onClick = onClearQueue,
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 5.dp),
-                ) {
-                    FluentText(
-                        text = "清空",
-                        style = FluentTheme.typography.caption,
-                        color = colors.danger,
-                    )
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (queue.items.size > 2) {
+                        FluentStandardButton(
+                            onClick = onShuffleUpcoming,
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 5.dp),
+                        ) {
+                            FluentText("打乱", style = FluentTheme.typography.caption, color = colors.textPrimary)
+                        }
+                    }
+                    if (queue.items.size > 1 && queue.currentTrack != null) {
+                        FluentStandardButton(
+                            onClick = onClearExceptCurrent,
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 5.dp),
+                        ) {
+                            FluentText("仅留当前", style = FluentTheme.typography.caption, color = colors.textSecondary)
+                        }
+                    }
+                    FluentStandardButton(
+                        onClick = onClearQueue,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 5.dp),
+                    ) {
+                        FluentText("清空", style = FluentTheme.typography.caption, color = colors.danger)
+                    }
                 }
             }
         } else null,
@@ -189,15 +208,46 @@ fun FluentQueueSheet(
                                     style = FluentTheme.typography.badge,
                                     color = colors.textTertiary,
                                 )
-                                Spacer(Modifier.width(4.dp))
+                                Spacer(Modifier.width(2.dp))
+                            }
+                            if (!isCurrent && queue.items.size > 1) {
+                                FluentSubtleIconButton(
+                                    onClick = { onMoveToNext(track.id) },
+                                    imageVector = FluentIcons.SkipNext,
+                                    contentDescription = "下一首播放",
+                                    tint = colors.accent,
+                                    size = 26.dp,
+                                    iconSize = 13.dp,
+                                )
+                            }
+                            val idxInQueue = queue.items.indexOfFirst { it.id == track.id }
+                            if (idxInQueue > 0) {
+                                FluentSubtleIconButton(
+                                    onClick = { onMoveUp(track.id) },
+                                    imageVector = FluentIcons.ArrowUp,
+                                    contentDescription = "上移",
+                                    tint = colors.textSecondary,
+                                    size = 26.dp,
+                                    iconSize = 13.dp,
+                                )
+                            }
+                            if (idxInQueue in 0 until queue.items.lastIndex) {
+                                FluentSubtleIconButton(
+                                    onClick = { onMoveDown(track.id) },
+                                    imageVector = FluentIcons.ArrowDown,
+                                    contentDescription = "下移",
+                                    tint = colors.textSecondary,
+                                    size = 26.dp,
+                                    iconSize = 13.dp,
+                                )
                             }
                             FluentSubtleIconButton(
                                 onClick = { onRemoveTrack(track.id) },
                                 imageVector = FluentIcons.Close,
                                 contentDescription = "移除",
                                 tint = colors.textTertiary,
-                                size = 30.dp,
-                                iconSize = 14.dp,
+                                size = 26.dp,
+                                iconSize = 13.dp,
                             )
                         }
                     }
@@ -478,6 +528,17 @@ fun FluentMoreMenuSheet(
     onToggleLocalFavorite: () -> Unit = {},
     onOpenCustomizeButtons: () -> Unit,
     onSetSpeed: (Float) -> Unit,
+    sleepTimerLabel: String = "",
+    isFmMode: Boolean = false,
+    hasArtist: Boolean = false,
+    hasAlbum: Boolean = false,
+    onOpenComments: () -> Unit = {},
+    onOpenWiki: () -> Unit = {},
+    onRequestDownload: () -> Unit = {},
+    onOpenSleepTimer: () -> Unit = {},
+    onOpenArtist: () -> Unit = {},
+    onOpenAlbum: () -> Unit = {},
+    onTrashFm: () -> Unit = {},
 ) {
     val colors = FluentTheme.colors
     val speeds = listOf(0.75f, 1.0f, 1.25f, 1.5f)
@@ -576,6 +637,45 @@ fun FluentMoreMenuSheet(
                     MenuActionRow("自定义播放页按钮", FluentIcons.Settings) {
                         onDismiss(); onOpenCustomizeButtons()
                     }
+                    FluentDivider()
+                    MenuActionRow(
+                        title = if (sleepTimerLabel.isNotBlank()) "定时关闭（$sleepTimerLabel）" else "定时关闭",
+                        icon = FluentIcons.Timer,
+                    ) {
+                        onDismiss(); onOpenSleepTimer()
+                    }
+                    if (isCurrentNcmTrack) {
+                        FluentDivider()
+                        MenuActionRow("歌曲评论", FluentIcons.Comment) {
+                            onDismiss(); onOpenComments()
+                        }
+                        FluentDivider()
+                        MenuActionRow("歌曲百科", FluentIcons.Info) {
+                            onDismiss(); onOpenWiki()
+                        }
+                        FluentDivider()
+                        MenuActionRow("按音质下载歌曲", FluentIcons.ArrowDown) {
+                            onDismiss(); onRequestDownload()
+                        }
+                    }
+                    if (hasArtist) {
+                        FluentDivider()
+                        MenuActionRow("查看歌手主页", FluentIcons.Library) {
+                            onDismiss(); onOpenArtist()
+                        }
+                    }
+                    if (hasAlbum) {
+                        FluentDivider()
+                        MenuActionRow("查看专辑详情", FluentIcons.Album) {
+                            onDismiss(); onOpenAlbum()
+                        }
+                    }
+                    if (isFmMode && isCurrentNcmTrack) {
+                        FluentDivider()
+                        MenuActionRow("私人 FM · 不喜欢并跳过", FluentIcons.Close) {
+                            onDismiss(); onTrashFm()
+                        }
+                    }
                 }
             }
             FluentCard(
@@ -619,9 +719,12 @@ fun FluentCustomizeButtonsSheet(
     visible: Boolean,
     topRightActions: List<PlayerActionButton>,
     bottomActions: List<PlayerActionButton>,
+    titleRightActions: List<PlayerActionButton> = PlayerCustomActions.DefaultTitleRightActions,
     onDismiss: () -> Unit,
     onToggleTopRight: (PlayerActionButton) -> Unit,
     onMoveTopRight: (PlayerActionButton, Int) -> Unit,
+    onToggleTitleRight: (PlayerActionButton) -> Unit = {},
+    onMoveTitleRight: (PlayerActionButton, Int) -> Unit = { _, _ -> },
     onToggleBottom: (PlayerActionButton) -> Unit,
     onMoveBottom: (PlayerActionButton, Int) -> Unit,
     onResetDefaults: () -> Unit,
@@ -633,7 +736,7 @@ fun FluentCustomizeButtonsSheet(
         visible = visible,
         onDismiss = onDismiss,
         title = "自定义播放页按钮",
-        subtitle = "右上角「更多」为必选项，始终固定在最右侧",
+        subtitle = "支持右上角、曲名右侧及底部按钮自定义",
         headerAction = {
             FluentStandardButton(
                 onClick = onResetDefaults,
@@ -654,18 +757,27 @@ fun FluentCustomizeButtonsSheet(
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             FluentPivotTabs(
-                tabs = listOf("右上角按钮", "底部按钮"),
+                tabs = listOf("右上角", "曲名右侧", "底部按钮"),
                 selectedIndex = selectedTab,
                 onSelect = { selectedTab = it },
             )
 
             val isTopRight = selectedTab == 0
-            val activeList = if (isTopRight) topRightActions else bottomActions
-            val pool = if (isTopRight) PlayerCustomActions.SelectableTopRightPool else PlayerCustomActions.SelectableBottomPool
-            val limitHint = if (isTopRight) {
-                "可选 0~${PlayerCustomActions.MAX_TOP_RIGHT_CUSTOM} 个快捷按钮（末尾固定保留「更多」）"
-            } else {
-                "可选 ${PlayerCustomActions.MIN_BOTTOM_ACTIONS}~${PlayerCustomActions.MAX_BOTTOM_ACTIONS} 个底部快捷按钮"
+            val isTitleRight = selectedTab == 1
+            val activeList = when (selectedTab) {
+                0 -> topRightActions
+                1 -> titleRightActions
+                else -> bottomActions
+            }
+            val pool = when (selectedTab) {
+                0 -> PlayerCustomActions.SelectableTopRightPool
+                1 -> PlayerCustomActions.SelectableTitleRightPool
+                else -> PlayerCustomActions.SelectableBottomPool
+            }
+            val limitHint = when (selectedTab) {
+                0 -> "可选 0~${PlayerCustomActions.MAX_TOP_RIGHT_CUSTOM} 个快捷按钮（末尾固定保留「更多」）"
+                1 -> "可选 0~${PlayerCustomActions.MAX_TITLE_RIGHT_ACTIONS} 个曲名右侧按钮（作用于三种播放页）"
+                else -> "可选 ${PlayerCustomActions.MIN_BOTTOM_ACTIONS}~${PlayerCustomActions.MAX_BOTTOM_ACTIONS} 个底部快捷按钮"
             }
 
             FluentCard(
@@ -738,7 +850,7 @@ fun FluentCustomizeButtonsSheet(
                         FluentDivider()
                     }
 
-                    val selectableActive = activeList.filter { it != PlayerActionButton.MORE }
+                    val selectableActive = if (isTitleRight) activeList else activeList.filter { it != PlayerActionButton.MORE }
                     pool.forEachIndexed { idx, action ->
                         val activeIdx = selectableActive.indexOf(action)
                         val isSelected = activeIdx >= 0
@@ -746,7 +858,11 @@ fun FluentCustomizeButtonsSheet(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clickable {
-                                    if (isTopRight) onToggleTopRight(action) else onToggleBottom(action)
+                                    when {
+                                        isTopRight -> onToggleTopRight(action)
+                                        isTitleRight -> onToggleTitleRight(action)
+                                        else -> onToggleBottom(action)
+                                    }
                                 }
                                 .padding(horizontal = 14.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -767,7 +883,11 @@ fun FluentCustomizeButtonsSheet(
                             if (isSelected && selectableActive.size > 1) {
                                 FluentStandardButton(
                                     onClick = {
-                                        if (isTopRight) onMoveTopRight(action, -1) else onMoveBottom(action, -1)
+                                        when {
+                                            isTopRight -> onMoveTopRight(action, -1)
+                                            isTitleRight -> onMoveTitleRight(action, -1)
+                                            else -> onMoveBottom(action, -1)
+                                        }
                                     },
                                     enabled = activeIdx > 0,
                                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
@@ -780,7 +900,11 @@ fun FluentCustomizeButtonsSheet(
                                 }
                                 FluentStandardButton(
                                     onClick = {
-                                        if (isTopRight) onMoveTopRight(action, 1) else onMoveBottom(action, 1)
+                                        when {
+                                            isTopRight -> onMoveTopRight(action, 1)
+                                            isTitleRight -> onMoveTitleRight(action, 1)
+                                            else -> onMoveBottom(action, 1)
+                                        }
                                     },
                                     enabled = activeIdx < selectableActive.lastIndex,
                                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
@@ -795,7 +919,11 @@ fun FluentCustomizeButtonsSheet(
                             FluentToggleSwitch(
                                 checked = isSelected,
                                 onCheckedChange = {
-                                    if (isTopRight) onToggleTopRight(action) else onToggleBottom(action)
+                                    when {
+                                        isTopRight -> onToggleTopRight(action)
+                                        isTitleRight -> onToggleTitleRight(action)
+                                        else -> onToggleBottom(action)
+                                    }
                                 },
                             )
                         }
@@ -819,6 +947,12 @@ private fun playerActionIcon(action: PlayerActionButton) = when (action) {
     PlayerActionButton.REPEAT_MODE -> FluentIcons.RepeatAll
     PlayerActionButton.SPEED -> FluentIcons.Speed
     PlayerActionButton.EMBEDDED_LYRICS -> FluentIcons.Sparkles
+    PlayerActionButton.FAVORITE -> FluentIcons.Heart
+    PlayerActionButton.COMMENTS -> FluentIcons.Comment
+    PlayerActionButton.SONG_WIKI -> FluentIcons.Info
+    PlayerActionButton.DOWNLOAD -> FluentIcons.ArrowDown
+    PlayerActionButton.SLEEP_TIMER -> FluentIcons.Timer
+    PlayerActionButton.VIPER_DSP -> FluentIcons.Equalizer
     PlayerActionButton.MORE -> FluentIcons.MoreHorizontal
 }
 

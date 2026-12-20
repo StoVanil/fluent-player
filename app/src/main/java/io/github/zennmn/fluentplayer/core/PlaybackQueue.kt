@@ -19,6 +19,8 @@ data class TrackItem(
     val metadata: AudioMetadata = AudioMetadata(),
     val ncmSongId: Long? = null,
     val artworkUrl: String? = null,
+    val ncmArtistId: Long = 0L,
+    val ncmAlbumId: Long = 0L,
 ) {
     val displayTitle: String
         get() = metadata.title.ifBlank { metadata.fileName.ifBlank { "未知曲目" } }
@@ -85,6 +87,59 @@ data class PlaybackQueueState(
             else -> currentIndex
         }
         return copy(items = updated, currentIndex = nextIndex)
+    }
+
+    fun moveTrack(fromIndex: Int, toIndex: Int): PlaybackQueueState {
+        if (fromIndex !in items.indices || toIndex !in items.indices || fromIndex == toIndex) return this
+        val updated = items.toMutableList()
+        val moved = updated.removeAt(fromIndex)
+        updated.add(toIndex, moved)
+        val nextCurrent = when {
+            currentIndex == fromIndex -> toIndex
+            fromIndex < currentIndex && toIndex >= currentIndex -> currentIndex - 1
+            fromIndex > currentIndex && toIndex <= currentIndex -> currentIndex + 1
+            else -> currentIndex
+        }
+        return copy(items = updated, currentIndex = nextCurrent)
+    }
+
+    fun moveTrackToNext(trackId: String): PlaybackQueueState {
+        val from = items.indexOfFirst { it.id == trackId }
+        if (from < 0 || items.size <= 1 || from == currentIndex) return this
+        val target = when {
+            currentIndex < 0 -> 0
+            from < currentIndex -> currentIndex
+            else -> (currentIndex + 1).coerceAtMost(items.lastIndex)
+        }
+        return moveTrack(from, target)
+    }
+
+    fun insertNext(track: TrackItem): PlaybackQueueState {
+        val existingIdx = items.indexOfFirst { it.uriString == track.uriString || it.id == track.id }
+        if (existingIdx >= 0) {
+            return moveTrackToNext(items[existingIdx].id)
+        }
+        if (items.isEmpty()) {
+            return copy(items = listOf(track), currentIndex = 0)
+        }
+        val insertPos = (currentIndex + 1).coerceIn(0, items.size)
+        val updated = items.toMutableList().apply { add(insertPos, track) }
+        val nextCurrent = if (currentIndex < 0) 0 else currentIndex
+        return copy(items = updated, currentIndex = nextCurrent)
+    }
+
+    fun shuffleUpcoming(random: kotlin.random.Random = kotlin.random.Random.Default): PlaybackQueueState {
+        if (items.size <= 2) return this
+        val split = (currentIndex + 1).coerceIn(0, items.size)
+        if (split >= items.lastIndex) return this
+        val head = items.subList(0, split)
+        val tail = items.subList(split, items.size).shuffled(random)
+        return copy(items = head + tail)
+    }
+
+    fun clearExceptCurrent(): PlaybackQueueState {
+        val current = currentTrack ?: return copy(items = emptyList(), currentIndex = -1)
+        return copy(items = listOf(current), currentIndex = 0)
     }
 
     fun cycleRepeatMode(): PlaybackQueueState = copy(repeatMode = repeatMode.next())

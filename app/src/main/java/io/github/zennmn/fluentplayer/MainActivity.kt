@@ -77,9 +77,16 @@ import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
 import io.github.zennmn.fluentplayer.core.AudioMetadata
 import io.github.zennmn.fluentplayer.core.RepeatMode
+import io.github.zennmn.fluentplayer.core.ncm.NcmSong
 import io.github.zennmn.fluentplayer.core.update.ApkUpdateInstaller
 import io.github.zennmn.fluentplayer.service.PlaybackService
 import io.github.zennmn.fluentplayer.ui.components.FluentAboutDialog
+import io.github.zennmn.fluentplayer.ui.components.FluentDownloadManageSheet
+import io.github.zennmn.fluentplayer.ui.components.FluentDownloadQualityDialog
+import io.github.zennmn.fluentplayer.ui.components.FluentListeningStatsSheet
+import io.github.zennmn.fluentplayer.ui.components.FluentSleepTimerSheet
+import io.github.zennmn.fluentplayer.ui.components.FluentSongCommentsSheet
+import io.github.zennmn.fluentplayer.ui.components.FluentSongWikiSheet
 import io.github.zennmn.fluentplayer.ui.components.FluentUpdateDialog
 import io.github.zennmn.fluentplayer.ui.components.FluentAccentButton
 import io.github.zennmn.fluentplayer.ui.components.FluentAcrylicSurface
@@ -205,6 +212,10 @@ private fun FluentPlayerApp(viewModel: PlayerViewModel = viewModel()) {
     var showAboutDialog by remember { mutableStateOf(false) }
     var showLyricTuningSheet by remember { mutableStateOf(false) }
     var showViperSheet by remember { mutableStateOf(false) }
+    var showListeningStatsSheet by remember { mutableStateOf(false) }
+    var showSleepTimerSheet by remember { mutableStateOf(false) }
+    var showDownloadManageSheet by remember { mutableStateOf(false) }
+    var downloadTargetSong by remember { mutableStateOf<NcmSong?>(null) }
 
     // Save last playback progress whenever app stops / enters background
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -221,8 +232,11 @@ private fun FluentPlayerApp(viewModel: PlayerViewModel = viewModel()) {
     // Hierarchical Back navigation: always step up one level before exiting app
     val hasParentLevel = !isPlayerExpanded && !showQueueSheet && !showTagsSheet &&
         !showOnlineLyricsSheet && !showMoreSheet && !showCustomizeButtonsSheet &&
-        !showNcmLoginSheet && !showAboutDialog && !showLyricTuningSheet && !showViperSheet && !state.appUpdate.showUpdateDialog && (
-            (selectedTab == 1 && state.ncmSelectedPlaylist != null) ||
+        !showNcmLoginSheet && !showAboutDialog && !showLyricTuningSheet && !showViperSheet &&
+        !showListeningStatsSheet && !showSleepTimerSheet && !showDownloadManageSheet &&
+        downloadTargetSong == null && state.commentsTargetSong == null && state.wikiTargetSong == null &&
+        !state.appUpdate.showUpdateDialog && (
+            (selectedTab == 1 && (state.ncmSelectedArtist != null || state.ncmSelectedAlbum != null || state.ncmSelectedPlaylist != null)) ||
                 (selectedTab == 2 && settingsCategory != null) ||
                 (selectedTab == 1 && ncmSubTab != 0) ||
                 selectedTab != 0
@@ -230,6 +244,8 @@ private fun FluentPlayerApp(viewModel: PlayerViewModel = viewModel()) {
     if (hasParentLevel) {
         BackHandler {
             when {
+                selectedTab == 1 && state.ncmSelectedArtist != null -> viewModel.closeNcmArtist()
+                selectedTab == 1 && state.ncmSelectedAlbum != null -> viewModel.closeNcmAlbum()
                 selectedTab == 1 && state.ncmSelectedPlaylist != null -> viewModel.closeNcmPlaylist()
                 selectedTab == 2 && settingsCategory != null -> setSettingsCategory(null)
                 selectedTab == 1 && ncmSubTab != 0 -> ncmSubTab = 0
@@ -338,6 +354,13 @@ private fun FluentPlayerApp(viewModel: PlayerViewModel = viewModel()) {
                                             },
                                             onExpandPlayer = { isPlayerExpanded = true },
                                             onOpenAbout = { showAboutDialog = true },
+                                            onOpenStats = {
+                                                viewModel.refreshListeningStats(fetchNetease = true)
+                                                showListeningStatsSheet = true
+                                            },
+                                            onOpenDownloads = { showDownloadManageSheet = true },
+                                            onOpenSleepTimer = { showSleepTimerSheet = true },
+                                            onRequestDownload = { song -> downloadTargetSong = song },
                                         )
                                     }
                                 }
@@ -411,6 +434,13 @@ private fun FluentPlayerApp(viewModel: PlayerViewModel = viewModel()) {
                                             },
                                             onExpandPlayer = { isPlayerExpanded = true },
                                             onOpenAbout = { showAboutDialog = true },
+                                            onOpenStats = {
+                                                viewModel.refreshListeningStats(fetchNetease = true)
+                                                showListeningStatsSheet = true
+                                            },
+                                            onOpenDownloads = { showDownloadManageSheet = true },
+                                            onOpenSleepTimer = { showSleepTimerSheet = true },
+                                            onRequestDownload = { song -> downloadTargetSong = song },
                                         )
                                     }
                                     if (currentTrack != null) {
@@ -463,6 +493,13 @@ private fun FluentPlayerApp(viewModel: PlayerViewModel = viewModel()) {
                                     },
                                     onExpandPlayer = { isPlayerExpanded = true },
                                     onOpenAbout = { showAboutDialog = true },
+                                    onOpenStats = {
+                                        viewModel.refreshListeningStats(fetchNetease = true)
+                                        showListeningStatsSheet = true
+                                    },
+                                    onOpenDownloads = { showDownloadManageSheet = true },
+                                    onOpenSleepTimer = { showSleepTimerSheet = true },
+                                    onRequestDownload = { song -> downloadTargetSong = song },
                                     modifier = Modifier
                                         .fillMaxSize()
                                         .hazeSource(mainHazeState),
@@ -497,6 +534,21 @@ private fun FluentPlayerApp(viewModel: PlayerViewModel = viewModel()) {
                         }
                     }
 
+                    val currentNcmSong = remember(currentTrack?.id, currentTrack?.metadata, currentTrack?.artworkUrl) {
+                        currentTrack?.ncmSongId?.let { songId ->
+                            NcmSong(
+                                id = songId,
+                                name = currentTrack.displayTitle,
+                                artists = currentTrack.displayArtist,
+                                album = currentTrack.metadata.album,
+                                artworkUrl = currentTrack.artworkUrl.orEmpty(),
+                                durationMs = currentTrack.metadata.durationMs,
+                                artistId = currentTrack.ncmArtistId,
+                                albumId = currentTrack.ncmAlbumId,
+                            )
+                        }
+                    }
+
                     // Full-screen Now Playing Drawer (split view on wide screens)
                     NowPlayingDrawer(
                         visible = isPlayerExpanded,
@@ -516,6 +568,10 @@ private fun FluentPlayerApp(viewModel: PlayerViewModel = viewModel()) {
                         onImportLyrics = { openLyricsLauncher.launch(arrayOf("*/*")) },
                         onOpenMore = { showMoreSheet = true },
                         onOpenViper = { showViperSheet = true },
+                        onOpenComments = { currentNcmSong?.let { viewModel.openSongComments(it) } },
+                        onOpenWiki = { currentNcmSong?.let { viewModel.openSongWiki(it) } },
+                        onRequestDownload = { currentNcmSong?.let { downloadTargetSong = it } },
+                        onOpenSleepTimer = { showSleepTimerSheet = true },
                     )
 
                     // Pure Compose Overlays
@@ -534,6 +590,11 @@ private fun FluentPlayerApp(viewModel: PlayerViewModel = viewModel()) {
                             showQueueSheet = false
                             isPlayerExpanded = false
                         },
+                        onMoveUp = { id -> viewModel.moveQueueItemUp(id) },
+                        onMoveDown = { id -> viewModel.moveQueueItemDown(id) },
+                        onMoveToNext = { id -> viewModel.moveQueueItemToNext(id) },
+                        onShuffleUpcoming = { viewModel.shuffleQueueUpcoming() },
+                        onClearExceptCurrent = { viewModel.clearQueueExceptCurrent() },
                     )
 
                     FluentAudioTagsSheet(
@@ -603,15 +664,47 @@ private fun FluentPlayerApp(viewModel: PlayerViewModel = viewModel()) {
                         onToggleLocalFavorite = { viewModel.toggleCurrentNcmLocalFavorite() },
                         onOpenCustomizeButtons = { showCustomizeButtonsSheet = true },
                         onSetSpeed = { viewModel.setPlaybackSpeed(it) },
+                        sleepTimerLabel = when {
+                            state.sleepTimerRemainingMs > 0L -> formatTime(state.sleepTimerRemainingMs)
+                            state.sleepTimerStopAfterCurrent -> "本首播完"
+                            else -> ""
+                        },
+                        isFmMode = state.ncmFmModeActive,
+                        hasArtist = (currentTrack?.ncmArtistId ?: 0L) > 0L,
+                        hasAlbum = (currentTrack?.ncmAlbumId ?: 0L) > 0L,
+                        onOpenComments = { currentNcmSong?.let { viewModel.openSongComments(it) } },
+                        onOpenWiki = { currentNcmSong?.let { viewModel.openSongWiki(it) } },
+                        onRequestDownload = { currentNcmSong?.let { downloadTargetSong = it } },
+                        onOpenSleepTimer = { showSleepTimerSheet = true },
+                        onOpenArtist = {
+                            val aid = currentTrack?.ncmArtistId ?: 0L
+                            if (aid > 0L) {
+                                isPlayerExpanded = false
+                                selectedTab = 1
+                                viewModel.openNcmArtist(aid)
+                            }
+                        },
+                        onOpenAlbum = {
+                            val albId = currentTrack?.ncmAlbumId ?: 0L
+                            if (albId > 0L) {
+                                isPlayerExpanded = false
+                                selectedTab = 1
+                                viewModel.openNcmAlbum(albId)
+                            }
+                        },
+                        onTrashFm = { viewModel.trashCurrentFmSong() },
                     )
 
                     FluentCustomizeButtonsSheet(
                         visible = showCustomizeButtonsSheet,
                         topRightActions = state.topRightActions,
+                        titleRightActions = state.titleRightActions,
                         bottomActions = state.bottomActions,
                         onDismiss = { showCustomizeButtonsSheet = false },
                         onToggleTopRight = { viewModel.toggleTopRightAction(it) },
                         onMoveTopRight = { action, delta -> viewModel.moveTopRightAction(action, delta) },
+                        onToggleTitleRight = { viewModel.toggleTitleRightAction(it) },
+                        onMoveTitleRight = { action, delta -> viewModel.moveTitleRightAction(action, delta) },
                         onToggleBottom = { viewModel.toggleBottomAction(it) },
                         onMoveBottom = { action, delta -> viewModel.moveBottomAction(action, delta) },
                         onResetDefaults = { viewModel.resetCustomActions() },
@@ -664,6 +757,82 @@ private fun FluentPlayerApp(viewModel: PlayerViewModel = viewModel()) {
                         viewModel = viewModel,
                         onDismiss = { showViperSheet = false },
                     )
+
+                    FluentSongCommentsSheet(
+                        song = state.commentsTargetSong,
+                        page = state.commentsPage,
+                        loading = state.commentsLoading,
+                        error = state.commentsError,
+                        onLoadMore = { state.commentsTargetSong?.let { viewModel.openSongComments(it, append = true) } },
+                        onRetry = { state.commentsTargetSong?.let { viewModel.openSongComments(it, append = false) } },
+                        onDismiss = { viewModel.closeSongComments() },
+                    )
+
+                    FluentSongWikiSheet(
+                        song = state.wikiTargetSong,
+                        wiki = state.songWiki,
+                        loading = state.wikiLoading,
+                        error = state.wikiError,
+                        onOpenArtist = { aid ->
+                            isPlayerExpanded = false
+                            selectedTab = 1
+                            viewModel.openNcmArtist(aid)
+                        },
+                        onOpenAlbum = { albId ->
+                            isPlayerExpanded = false
+                            selectedTab = 1
+                            viewModel.openNcmAlbum(albId)
+                        },
+                        onDismiss = { viewModel.closeSongWiki() },
+                    )
+
+                    FluentListeningStatsSheet(
+                        visible = showListeningStatsSheet,
+                        localStats = state.listeningStats,
+                        ncmWeek = state.ncmWeekRecord,
+                        ncmAll = state.ncmAllRecord,
+                        loadingNcm = state.statsLoadingNcm,
+                        hasNcmAccount = state.ncmAccount != null,
+                        onPlayNcmSong = { song ->
+                            viewModel.playNcmSong(song, autoPlay = true)
+                            showListeningStatsSheet = false
+                            isPlayerExpanded = true
+                        },
+                        onClearLocal = { viewModel.clearLocalListeningStats() },
+                        onDismiss = { showListeningStatsSheet = false },
+                    )
+
+                    FluentSleepTimerSheet(
+                        visible = showSleepTimerSheet,
+                        remainingMs = state.sleepTimerRemainingMs,
+                        stopAfterCurrent = state.sleepTimerStopAfterCurrent,
+                        onStartMinutes = { min -> viewModel.startSleepTimer(min) },
+                        onToggleStopAfterCurrent = { viewModel.setSleepTimerStopAfterCurrent(it) },
+                        onCancelTimer = { viewModel.cancelSleepTimer() },
+                        onDismiss = { showSleepTimerSheet = false },
+                    )
+
+                    FluentDownloadQualityDialog(
+                        song = downloadTargetSong,
+                        defaultQuality = state.ncmAudioQuality,
+                        onSelectQuality = { song, q -> viewModel.downloadNcmSong(song, q) },
+                        onDismiss = { downloadTargetSong = null },
+                    )
+
+                    FluentDownloadManageSheet(
+                        visible = showDownloadManageSheet,
+                        activeDownloads = state.activeDownloads,
+                        completedSongs = state.downloadedSongs,
+                        onCancelTask = { viewModel.cancelSongDownload(it) },
+                        onPlayCompleted = { rec ->
+                            viewModel.playDownloadedRecord(rec)
+                            showDownloadManageSheet = false
+                            isPlayerExpanded = true
+                        },
+                        onDeleteCompleted = { viewModel.deleteDownloadedSong(it) },
+                        onClearAll = { viewModel.clearAllDownloads() },
+                        onDismiss = { showDownloadManageSheet = false },
+                    )
                 }
             }
         }
@@ -688,6 +857,10 @@ private fun MainTabContent(
     onOpenVipLogin: () -> Unit,
     onExpandPlayer: () -> Unit,
     onOpenAbout: () -> Unit,
+    onOpenStats: () -> Unit = {},
+    onOpenDownloads: () -> Unit = {},
+    onOpenSleepTimer: () -> Unit = {},
+    onRequestDownload: (NcmSong) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val curvePreset = LocalMotionCurvePreset.current
@@ -721,6 +894,9 @@ private fun MainTabContent(
                 bottomInsetPadding = bottomInsetPadding,
                 onOpenLogin = onOpenNcmLogin,
                 onSongStarted = onExpandPlayer,
+                onOpenStats = onOpenStats,
+                onOpenDownloads = onOpenDownloads,
+                onRequestDownload = onRequestDownload,
             )
             else -> SettingsScreen(
                 state = state,
@@ -732,6 +908,9 @@ private fun MainTabContent(
                 onOpenNcmLogin = onOpenNcmLogin,
                 onOpenVipLogin = onOpenVipLogin,
                 onOpenAbout = onOpenAbout,
+                onOpenDownloads = onOpenDownloads,
+                onOpenSleepTimer = onOpenSleepTimer,
+                onOpenListeningStats = onOpenStats,
             )
         }
     }

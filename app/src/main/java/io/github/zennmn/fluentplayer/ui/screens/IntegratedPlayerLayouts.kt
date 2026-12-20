@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -52,8 +53,10 @@ import androidx.compose.ui.unit.dp
 import dev.chrisbanes.haze.HazeState
 import io.github.zennmn.fluentplayer.PlayerUiState
 import io.github.zennmn.fluentplayer.PlayerViewModel
+import io.github.zennmn.fluentplayer.core.PlayerActionButton
 import io.github.zennmn.fluentplayer.core.RepeatMode
 import io.github.zennmn.fluentplayer.formatTime
+import io.github.zennmn.fluentplayer.ui.components.CoverSwipeCarousel
 import io.github.zennmn.fluentplayer.ui.components.FluentBadge
 import io.github.zennmn.fluentplayer.ui.components.FluentIcon
 import io.github.zennmn.fluentplayer.ui.components.FluentSubtleIconButton
@@ -83,6 +86,12 @@ fun IntegratedPortraitPlayerBody(
     seedColor: Color,
     whitePalette: ImmersiveWhitePalette,
     accentColor: Color,
+    pureMode: Boolean = false,
+    chromeAlpha: Float = 1f,
+    titleRightActions: List<PlayerActionButton> = emptyList(),
+    onAction: (PlayerActionButton) -> Unit = {},
+    onSingleTapInPure: () -> Unit = {},
+    onUserScrollLyrics: (Boolean) -> Unit = {},
     onSwitchLayout: (PlayerLayoutStyle) -> Unit,
     onDismiss: () -> Unit,
     onOpenQueue: () -> Unit,
@@ -90,6 +99,7 @@ fun IntegratedPortraitPlayerBody(
     onOpenTags: () -> Unit,
     onOpenMore: () -> Unit,
     onOpenViper: () -> Unit,
+    onOpenSleepTimer: () -> Unit = {},
     onImportLyrics: () -> Unit,
     onCopyLyricLine: (String, String) -> Unit,
     modifier: Modifier = Modifier,
@@ -114,6 +124,8 @@ fun IntegratedPortraitPlayerBody(
     }
 
     var topBarHeightPx by remember { mutableIntStateOf(with(density) { 48.dp.roundToPx() }) }
+    var bottomDockHeightPx by remember { mutableIntStateOf(with(density) { 184.dp.roundToPx() }) }
+    var songInfoHeightPx by remember { mutableIntStateOf(with(density) { 64.dp.roundToPx() }) }
     val qualityLabel = remember(currentTrack, state.ncmAudioQuality) {
         when {
             currentTrack?.ncmSongId != null -> "${state.ncmAudioQuality.label}音质"
@@ -122,64 +134,19 @@ fun IntegratedPortraitPlayerBody(
         }
     }
 
-    Column(modifier = modifier.fillMaxSize()) {
-        // Minimal transparent top bar (matches both Image 2 & Image 3)
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .onSizeChanged { topBarHeightPx = it.height }
-                .padding(horizontal = 14.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            FluentSubtleIconButton(
-                onClick = onDismiss,
-                imageVector = FluentIcons.ChevronDown,
-                contentDescription = "收起播放器",
-                tint = Color.White.copy(alpha = whitePalette.primaryAlpha * 0.92f),
-                containerColor = Color.Transparent,
-                size = 38.dp,
-                iconSize = 20.dp,
-            )
-            FluentText(
-                text = if (layoutStyle == PlayerLayoutStyle.LYRICS_INTEGRATED) {
-                    currentTrack?.metadata?.album?.ifBlank { currentTrack.displayTitle } ?: "歌词"
-                } else "歌曲",
-                style = FluentTheme.typography.bodyStrong,
-                color = Color.White.copy(alpha = whitePalette.secondaryAlpha),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(horizontal = 8.dp),
-            )
-            FluentSubtleIconButton(
-                onClick = {
-                    val target = if (layoutStyle == PlayerLayoutStyle.LYRICS_INTEGRATED) {
-                        PlayerLayoutStyle.MINIMAL_COVER
-                    } else PlayerLayoutStyle.LYRICS_INTEGRATED
-                    onSwitchLayout(target)
-                },
-                imageVector = if (layoutStyle == PlayerLayoutStyle.LYRICS_INTEGRATED) FluentIcons.Album else FluentIcons.Lyrics,
-                contentDescription = if (layoutStyle == PlayerLayoutStyle.LYRICS_INTEGRATED) "切换封面" else "切换歌词",
-                tint = Color.White.copy(alpha = whitePalette.primaryAlpha * 0.88f),
-                containerColor = Color.Transparent,
-                size = 38.dp,
-                iconSize = 19.dp,
-            )
-        }
-
+    Box(modifier = modifier.fillMaxSize()) {
         // Upper-middle content area switching cleanly between Image 2 (Lyrics) and Image 3 (Cover)
+        // When Pure Mode hides chrome, lyrics extend full-bleed from status bar to bottom screen edge!
         AnimatedContent(
             targetState = layoutStyle,
             transitionSpec = { fluentCrossfadeTransition(preset = curvePreset) },
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f),
+            modifier = Modifier.fillMaxSize(),
             label = "integratedStyleSwap",
         ) { style ->
             if (style == PlayerLayoutStyle.LYRICS_INTEGRATED) {
-                Column(modifier = Modifier.fillMaxSize()) {
-                    // Full upper area hosts live LyricKt lyrics (replacing Image 2's kaomoji slot!)
+                val effectiveTopObsPx = topBarHeightPx * chromeAlpha
+                val effectiveBotObsPx = (bottomDockHeightPx + songInfoHeightPx) * chromeAlpha
+                Box(modifier = Modifier.fillMaxSize()) {
                     LyricsSurface(
                         viewModel = viewModel,
                         hasLyrics = state.preparedLyric != null,
@@ -190,9 +157,9 @@ fun IntegratedPortraitPlayerBody(
                         showPronunciation = state.showPronunciation,
                         distanceBlur = state.distanceBlur,
                         lightweightMode = state.lightweightMode,
-                        topInsetPx = with(density) { 12.dp.roundToPx() },
-                        topObstructionPx = with(density) { 6.dp.toPx() },
-                        bottomObstructionPx = with(density) { 6.dp.toPx() },
+                        topInsetPx = effectiveTopObsPx.toInt(),
+                        topObstructionPx = effectiveTopObsPx,
+                        bottomObstructionPx = effectiveBotObsPx,
                         focusCenterRatio = state.lyricFocusCenterRatio,
                         typography = lyricTypography,
                         fontWeight = state.lyricFontWeight,
@@ -201,98 +168,102 @@ fun IntegratedPortraitPlayerBody(
                         acrylicEnabled = state.acrylicEnabled,
                         acrylicEdgeColor = darkBase,
                         hazeState = hazeState,
-                        onSingleTapLyrics = { onSwitchLayout(PlayerLayoutStyle.MINIMAL_COVER) },
+                        onSingleTapLyrics = {
+                            if (pureMode) onSingleTapInPure()
+                            else onSwitchLayout(PlayerLayoutStyle.MINIMAL_COVER)
+                        },
+                        onUserScrollLyrics = onUserScrollLyrics,
                         onCopyLyricLine = onCopyLyricLine,
                         onSearchOnlineLyrics = onOpenOnlineLyrics,
                         onImportLyrics = onImportLyrics,
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .weight(1f)
+                            .fillMaxSize()
                             .padding(horizontal = 6.dp),
                     )
-                    // Compact sleek song info row directly below lyrics (no card box, matches Image 2)
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 22.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Box(
+                    if (chromeAlpha > 0.01f) {
+                        Row(
                             modifier = Modifier
-                                .size(46.dp)
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(Color.White.copy(alpha = 0.10f))
-                                .clickable { onSwitchLayout(PlayerLayoutStyle.MINIMAL_COVER) },
-                            contentAlignment = Alignment.Center,
+                                .align(Alignment.BottomCenter)
+                                .fillMaxWidth()
+                                .padding(bottom = with(density) { bottomDockHeightPx.toDp() })
+                                .onSizeChanged { songInfoHeightPx = it.height }
+                                .graphicsLayer { alpha = chromeAlpha }
+                                .padding(horizontal = 22.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            val bmp = state.artworkBitmap
-                            if (bmp != null) {
-                                Image(
-                                    bitmap = bmp.asImageBitmap(),
-                                    contentDescription = "封面",
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier.fillMaxSize(),
+                            Box(
+                                modifier = Modifier
+                                    .size(46.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(Color.White.copy(alpha = 0.10f))
+                                    .clickable { onSwitchLayout(PlayerLayoutStyle.MINIMAL_COVER) },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                val bmp = state.artworkBitmap
+                                if (bmp != null) {
+                                    Image(
+                                        bitmap = bmp.asImageBitmap(),
+                                        contentDescription = "封面",
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize(),
+                                    )
+                                } else {
+                                    FluentIcon(
+                                        imageVector = FluentIcons.MusicNote,
+                                        contentDescription = null,
+                                        tint = Color.White.copy(alpha = 0.78f),
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                }
+                            }
+                            Spacer(Modifier.width(12.dp))
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clickable { onSwitchLayout(PlayerLayoutStyle.MINIMAL_COVER) },
+                            ) {
+                                FluentText(
+                                    text = currentTrack?.displayTitle ?: "未选择曲目",
+                                    style = FluentTheme.typography.title,
+                                    color = Color.White.copy(alpha = whitePalette.primaryAlpha),
+                                    maxLines = 1,
+                                    modifier = Modifier.basicMarquee(),
                                 )
-                            } else {
-                                FluentIcon(
-                                    imageVector = FluentIcons.MusicNote,
-                                    contentDescription = null,
-                                    tint = Color.White.copy(alpha = 0.78f),
-                                    modifier = Modifier.size(20.dp),
+                                FluentText(
+                                    text = currentTrack?.displayArtist ?: "请导入音频",
+                                    style = FluentTheme.typography.caption,
+                                    color = Color.White.copy(alpha = whitePalette.secondaryAlpha),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
                                 )
                             }
-                        }
-                        Spacer(Modifier.width(12.dp))
-                        Column(
-                            modifier = Modifier
-                                .weight(1f)
-                                .clickable { onSwitchLayout(PlayerLayoutStyle.MINIMAL_COVER) },
-                        ) {
-                            FluentText(
-                                text = currentTrack?.displayTitle ?: "未选择曲目",
-                                style = FluentTheme.typography.title,
-                                color = Color.White.copy(alpha = whitePalette.primaryAlpha),
-                                maxLines = 1,
-                                modifier = Modifier.basicMarquee(),
-                            )
-                            FluentText(
-                                text = currentTrack?.displayArtist ?: "请导入音频",
-                                style = FluentTheme.typography.caption,
-                                color = Color.White.copy(alpha = whitePalette.secondaryAlpha),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
+                            TitleRightActionButtons(
+                                actions = titleRightActions,
+                                state = state,
+                                pureMode = pureMode,
+                                whitePalette = whitePalette,
+                                accentLightColor = accentColor,
+                                compact = true,
+                                onAction = onAction,
                             )
                         }
-                        if (currentNcmId != null) {
-                            FluentSubtleIconButton(
-                                onClick = { viewModel.toggleCurrentNcmLocalFavorite() },
-                                imageVector = if (isFav) FluentIcons.HeartFilled else FluentIcons.Heart,
-                                contentDescription = if (isFav) "取消收藏" else "收藏",
-                                tint = if (isFav) Color(0xFFFF6B81) else Color.White.copy(alpha = whitePalette.primaryAlpha),
-                                containerColor = Color.Transparent,
-                                size = 38.dp,
-                                iconSize = 21.dp,
-                            )
-                        }
-                        FluentSubtleIconButton(
-                            onClick = onOpenTags,
-                            imageVector = FluentIcons.Info,
-                            contentDescription = "音频信息",
-                            tint = Color.White.copy(alpha = whitePalette.secondaryAlpha),
-                            containerColor = Color.Transparent,
-                            size = 38.dp,
-                            iconSize = 20.dp,
-                        )
                     }
                 }
             } else {
-                // Image 3: Minimal large centered cover + meta block directly below
+                // Image 3: Minimal large centered cover with swipe carousel + edge bloom
                 val artScale by animateFloatAsState(
                     targetValue = if (state.isPlaying) 1f else 0.94f,
                     animationSpec = tween(durationMillis = motionProfile.enterDurationMs, easing = motionProfile.enterSpatial),
                     label = "minimalCoverScale",
                 )
-                Column(modifier = Modifier.fillMaxSize()) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(
+                            top = with(density) { topBarHeightPx.toDp() },
+                            bottom = with(density) { bottomDockHeightPx.toDp() },
+                        ),
+                ) {
                     BoxWithConstraints(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -301,85 +272,33 @@ fun IntegratedPortraitPlayerBody(
                         contentAlignment = Alignment.Center,
                     ) {
                         val size = minOf(maxWidth, maxHeight * 0.92f).coerceAtLeast(140.dp)
-                        var swipeAccum by remember(currentTrack?.id) { mutableFloatStateOf(0f) }
-                        Box(
-                            modifier = Modifier
-                                .size(size)
-                                .graphicsLayer {
-                                    scaleX = artScale
-                                    scaleY = artScale
-                                }
-                                .shadow(18.dp, RoundedCornerShape(14.dp))
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(Color.White.copy(alpha = 0.08f))
-                                .pointerInput(currentTrack?.id) {
-                                    detectHorizontalDragGestures(
-                                        onDragStart = { swipeAccum = 0f },
-                                        onHorizontalDrag = { change, d ->
-                                            change.consume()
-                                            swipeAccum += d
-                                        },
-                                        onDragEnd = {
-                                            when {
-                                                swipeAccum < -70f -> viewModel.skipNext()
-                                                swipeAccum > 70f -> viewModel.skipPrevious()
-                                            }
-                                            swipeAccum = 0f
-                                        },
-                                        onDragCancel = { swipeAccum = 0f },
-                                    )
-                                }
-                                .clickable(
-                                    interactionSource = remember { MutableInteractionSource() },
-                                    indication = null,
-                                ) { onSwitchLayout(PlayerLayoutStyle.LYRICS_INTEGRATED) },
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            val bmp = state.artworkBitmap
-                            if (bmp != null) {
-                                Image(
-                                    bitmap = bmp.asImageBitmap(),
-                                    contentDescription = "点击切换歌词，左右滑切歌",
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier.fillMaxSize(),
-                                )
-                            } else {
-                                FluentIcon(
-                                    imageVector = FluentIcons.Album,
-                                    contentDescription = null,
-                                    tint = Color.White.copy(alpha = 0.65f),
-                                    modifier = Modifier.size(84.dp),
-                                )
-                            }
-                        }
+                        CoverSwipeCarousel(
+                            trackKey = currentTrack?.id ?: "",
+                            currentBitmap = state.artworkBitmap,
+                            prevBitmap = state.prevArtworkBitmap,
+                            nextBitmap = state.nextArtworkBitmap,
+                            seedColor = seedColor,
+                            coverSize = size,
+                            cornerRadius = 14.dp,
+                            borderColor = Color.White.copy(alpha = 0.22f),
+                            artScale = artScale,
+                            canSkip = state.queue.items.size > 1,
+                            onSwipeNext = { viewModel.skipNext() },
+                            onSwipePrevious = { viewModel.skipPrevious() },
+                            onTap = {
+                                if (pureMode) onSingleTapInPure()
+                                else onSwitchLayout(PlayerLayoutStyle.LYRICS_INTEGRATED)
+                            },
+                        )
                     }
 
-                    // Bottom metadata row directly aligned with Image 3
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 24.dp, vertical = 10.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
+                    // Bottom metadata row (duplicate quality badge removed; kept only below progress bar!)
+                    if (chromeAlpha > 0.01f) {
                         Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            FluentBadge(
-                                text = qualityLabel,
-                                containerColor = Color.White.copy(alpha = 0.14f),
-                                contentColor = Color.White.copy(alpha = whitePalette.primaryAlpha),
-                            )
-                            if (state.viperConfig.masterEnabled) {
-                                FluentBadge(
-                                    text = "ViPER",
-                                    containerColor = accentColor.copy(alpha = 0.28f),
-                                    contentColor = Color.White,
-                                )
-                            }
-                        }
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .graphicsLayer { alpha = chromeAlpha }
+                                .padding(horizontal = 24.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
@@ -398,29 +317,67 @@ fun IntegratedPortraitPlayerBody(
                                     overflow = TextOverflow.Ellipsis,
                                 )
                             }
-                            if (currentNcmId != null) {
-                                FluentSubtleIconButton(
-                                    onClick = { viewModel.toggleCurrentNcmLocalFavorite() },
-                                    imageVector = if (isFav) FluentIcons.HeartFilled else FluentIcons.Heart,
-                                    contentDescription = if (isFav) "取消收藏" else "收藏",
-                                    tint = if (isFav) Color(0xFFFF6B81) else Color.White.copy(alpha = whitePalette.primaryAlpha),
-                                    containerColor = Color.Transparent,
-                                    size = 40.dp,
-                                    iconSize = 22.dp,
-                                )
-                            }
-                            FluentSubtleIconButton(
-                                onClick = { onSwitchLayout(PlayerLayoutStyle.LYRICS_INTEGRATED) },
-                                imageVector = FluentIcons.Lyrics,
-                                contentDescription = "显示歌词",
-                                tint = Color.White.copy(alpha = whitePalette.secondaryAlpha),
-                                containerColor = Color.Transparent,
-                                size = 40.dp,
-                                iconSize = 21.dp,
+                            TitleRightActionButtons(
+                                actions = titleRightActions,
+                                state = state,
+                                pureMode = pureMode,
+                                whitePalette = whitePalette,
+                                accentLightColor = accentColor,
+                                compact = false,
+                                onAction = onAction,
                             )
                         }
                     }
                 }
+            }
+        }
+
+        // Minimal transparent top bar (fades smoothly in Pure Mode)
+        if (chromeAlpha > 0.01f) {
+            Row(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .onSizeChanged { topBarHeightPx = it.height }
+                    .graphicsLayer { alpha = chromeAlpha }
+                    .padding(horizontal = 14.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                FluentSubtleIconButton(
+                    onClick = onDismiss,
+                    imageVector = FluentIcons.ChevronDown,
+                    contentDescription = "收起播放器",
+                    tint = Color.White.copy(alpha = whitePalette.primaryAlpha * 0.92f),
+                    containerColor = Color.Transparent,
+                    size = 38.dp,
+                    iconSize = 20.dp,
+                )
+                FluentText(
+                    text = if (layoutStyle == PlayerLayoutStyle.LYRICS_INTEGRATED) {
+                        currentTrack?.metadata?.album?.ifBlank { currentTrack.displayTitle } ?: "歌词"
+                    } else "歌曲",
+                    style = FluentTheme.typography.bodyStrong,
+                    color = Color.White.copy(alpha = whitePalette.secondaryAlpha),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(horizontal = 8.dp),
+                )
+                FluentSubtleIconButton(
+                    onClick = {
+                        val target = if (layoutStyle == PlayerLayoutStyle.LYRICS_INTEGRATED) {
+                            PlayerLayoutStyle.MINIMAL_COVER
+                        } else PlayerLayoutStyle.LYRICS_INTEGRATED
+                        onSwitchLayout(target)
+                    },
+                    imageVector = if (layoutStyle == PlayerLayoutStyle.LYRICS_INTEGRATED) FluentIcons.Album else FluentIcons.Lyrics,
+                    contentDescription = if (layoutStyle == PlayerLayoutStyle.LYRICS_INTEGRATED) "切换封面" else "切换歌词",
+                    tint = Color.White.copy(alpha = whitePalette.primaryAlpha * 0.88f),
+                    containerColor = Color.Transparent,
+                    size = 38.dp,
+                    iconSize = 19.dp,
+                )
             }
         }
 
@@ -433,9 +390,13 @@ fun IntegratedPortraitPlayerBody(
         }
         val repeatActive = state.queue.repeatMode != RepeatMode.LIST
 
-        Column(
+        if (chromeAlpha > 0.01f) Column(
             modifier = Modifier
+                .align(Alignment.BottomCenter)
                 .fillMaxWidth()
+                .onSizeChanged { bottomDockHeightPx = it.height }
+                .graphicsLayer { alpha = chromeAlpha }
+                .navigationBarsPadding()
                 .padding(horizontal = 22.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
@@ -541,14 +502,10 @@ fun IntegratedPortraitPlayerBody(
                     iconSize = 19.dp,
                 )
                 FluentSubtleIconButton(
-                    onClick = {
-                        val speeds = listOf(0.75f, 1.0f, 1.25f, 1.5f)
-                        val idx = speeds.indexOfFirst { kotlin.math.abs(it - state.playbackSpeed) < 0.05f }
-                        viewModel.setPlaybackSpeed(speeds[(idx + 1) % speeds.size])
-                    },
+                    onClick = onOpenSleepTimer,
                     imageVector = FluentIcons.Timer,
-                    contentDescription = "播放倍速",
-                    tint = Color.White.copy(alpha = if (kotlin.math.abs(state.playbackSpeed - 1f) > 0.05f) 1f else whitePalette.secondaryAlpha),
+                    contentDescription = "定时关闭",
+                    tint = Color.White.copy(alpha = if (state.sleepTimerRemainingMs > 0L || state.sleepTimerStopAfterCurrent) 1f else whitePalette.secondaryAlpha),
                     containerColor = Color.Transparent,
                     size = 40.dp,
                     iconSize = 19.dp,

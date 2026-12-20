@@ -29,10 +29,26 @@ import io.github.zennmn.fluentplayer.ui.components.CardRevealOrigin
 import io.github.zennmn.fluentplayer.ui.components.MotionCurvePreset
 import io.github.zennmn.fluentplayer.ui.components.PlayerControlsStyle
 import io.github.zennmn.fluentplayer.ui.components.PlayerLayoutStyle
+import io.github.zennmn.fluentplayer.core.ActiveDownloadTask
+import io.github.zennmn.fluentplayer.core.ArtworkImageLoader
+import io.github.zennmn.fluentplayer.core.DownloadManagerStore
+import io.github.zennmn.fluentplayer.core.DownloadStatus
+import io.github.zennmn.fluentplayer.core.DownloadedSongRecord
+import io.github.zennmn.fluentplayer.core.ListeningStatsSnapshot
+import io.github.zennmn.fluentplayer.core.ListeningStatsStore
 import io.github.zennmn.fluentplayer.core.PlaybackStateStore
+import io.github.zennmn.fluentplayer.core.StorageUsageSummary
 import io.github.zennmn.fluentplayer.core.dsp.ViperDspConfig
 import io.github.zennmn.fluentplayer.core.dsp.ViperDspPreset
 import io.github.zennmn.fluentplayer.core.dsp.ViperDspStore
+import io.github.zennmn.fluentplayer.core.ncm.NcmAlbum
+import io.github.zennmn.fluentplayer.core.ncm.NcmAlbumDetail
+import io.github.zennmn.fluentplayer.core.ncm.NcmArtist
+import io.github.zennmn.fluentplayer.core.ncm.NcmArtistDetail
+import io.github.zennmn.fluentplayer.core.ncm.NcmCommentsPage
+import io.github.zennmn.fluentplayer.core.ncm.NcmSearchType
+import io.github.zennmn.fluentplayer.core.ncm.NcmSongWiki
+import io.github.zennmn.fluentplayer.core.ncm.NcmUserPlayRecordItem
 import io.github.zennmn.fluentplayer.core.update.ApkUpdateInstaller
 import io.github.zennmn.fluentplayer.core.update.AppUpdateState
 import io.github.zennmn.fluentplayer.core.update.GitHubMirrorPreset
@@ -99,6 +115,8 @@ data class PlayerUiState(
     val lyricVersion: Int = 0,
     val lyricSourceLabel: String = "暂无歌词",
     val artworkBitmap: Bitmap? = null,
+    val prevArtworkBitmap: Bitmap? = null,
+    val nextArtworkBitmap: Bitmap? = null,
     val artworkSeedColor: Color? = null,
     val colorSchemeModeIndex: Int = 0,
     val useArtworkColor: Boolean = true,
@@ -140,6 +158,7 @@ data class PlayerUiState(
     val onlineSearchError: String? = null,
     // Custom player action buttons
     val topRightActions: List<PlayerActionButton> = PlayerCustomActions.DefaultTopRightActions,
+    val titleRightActions: List<PlayerActionButton> = PlayerCustomActions.DefaultTitleRightActions,
     val bottomActions: List<PlayerActionButton> = PlayerCustomActions.DefaultBottomActions,
     // Netease Cloud Music (ncm-api-rs) state
     val ncmAccount: NcmAccount? = null,
@@ -154,7 +173,32 @@ data class PlayerUiState(
     val ncmServerUrl: String = "",
     val ncmAudioQuality: NcmAudioQuality = NcmAudioQuality.EXHIGH,
     val ncmSearchResults: List<NcmSong> = emptyList(),
+    val ncmSearchType: NcmSearchType = NcmSearchType.SONG,
+    val ncmAlbumSearchResults: List<NcmAlbum> = emptyList(),
+    val ncmArtistSearchResults: List<NcmArtist> = emptyList(),
+    val ncmPlaylistSearchResults: List<NcmPlaylist> = emptyList(),
     val ncmIsSearching: Boolean = false,
+    val ncmSelectedArtist: NcmArtistDetail? = null,
+    val ncmSelectedAlbum: NcmAlbumDetail? = null,
+    val ncmIsLoadingDetail: Boolean = false,
+    val ncmFmModeActive: Boolean = false,
+    val commentsTargetSong: NcmSong? = null,
+    val commentsPage: NcmCommentsPage? = null,
+    val commentsLoading: Boolean = false,
+    val commentsError: String? = null,
+    val wikiTargetSong: NcmSong? = null,
+    val songWiki: NcmSongWiki? = null,
+    val wikiLoading: Boolean = false,
+    val wikiError: String? = null,
+    val listeningStats: ListeningStatsSnapshot = ListeningStatsSnapshot(),
+    val ncmWeekRecord: List<NcmUserPlayRecordItem> = emptyList(),
+    val ncmAllRecord: List<NcmUserPlayRecordItem> = emptyList(),
+    val statsLoadingNcm: Boolean = false,
+    val downloadedSongs: List<DownloadedSongRecord> = emptyList(),
+    val activeDownloads: List<ActiveDownloadTask> = emptyList(),
+    val storageUsage: StorageUsageSummary = StorageUsageSummary(),
+    val sleepTimerRemainingMs: Long = 0L,
+    val sleepTimerStopAfterCurrent: Boolean = false,
     val ncmPersonalizedPlaylists: List<NcmPlaylist> = emptyList(),
     val ncmToplists: List<NcmPlaylist> = emptyList(),
     val ncmRecommendedSongs: List<NcmSong> = emptyList(),
@@ -197,6 +241,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     private val localAccountStore = LocalAccountStore(application)
     private val playbackStateStore = PlaybackStateStore(application)
     private val viperDspStore = ViperDspStore(application)
+    private val listeningStatsStore = ListeningStatsStore(application)
+    private val downloadStore = DownloadManagerStore(application)
     private val lyricRepo = OnlineLyricRepository(application, ncmClient)
     private val prefs = application.getSharedPreferences("fluent_player_prefs", Context.MODE_PRIVATE)
     private val artworkCache = object : LruCache<String, Bitmap>(24 * 1024 * 1024) {
@@ -235,9 +281,19 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             topRightActions = PlayerCustomActions.normalizeTopRightActions(
                 PlayerCustomActions.deserializeActions(prefs.getString("top_right_actions", null)),
             ),
+            titleRightActions = if (prefs.contains("title_right_actions")) {
+                PlayerCustomActions.normalizeTitleRightActions(
+                    PlayerCustomActions.deserializeActions(prefs.getString("title_right_actions", null)),
+                )
+            } else {
+                PlayerCustomActions.DefaultTitleRightActions
+            },
             bottomActions = PlayerCustomActions.normalizeBottomActions(
                 PlayerCustomActions.deserializeActions(prefs.getString("bottom_actions", null)),
             ),
+            listeningStats = listeningStatsStore.loadSnapshot(),
+            downloadedSongs = downloadStore.loadCompleted(),
+            storageUsage = downloadStore.computeStorageUsage(lyricRepo.cacheDirectory(), lyricRepo.cacheCount()),
             sharedVipMode = ncmClient.sharedVipMode,
             localFavorites = localAccountStore.loadFavorites(),
             localHistory = localAccountStore.loadHistory(),
@@ -352,6 +408,13 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     private var prefetchTargetSongId: Long? = null
     private var updateCheckJob: Job? = null
     private var updateDownloadJob: Job? = null
+    private var adjacentArtJob: Job? = null
+    private var ncmDetailJob: Job? = null
+    private var commentsJob: Job? = null
+    private var wikiJob: Job? = null
+    private val downloadJobs = LinkedHashMap<Long, Job>()
+    private var lastStatsPersistMs = 0L
+    private var lastTickerWallMs = 0L
 
     private var isDraggingSeek = false
     private var pendingSeekTargetMs: Long? = null
@@ -443,8 +506,24 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     private fun handleTrackEnded() {
+        if (_uiState.value.sleepTimerStopAfterCurrent) {
+            _uiState.update {
+                it.copy(
+                    sleepTimerStopAfterCurrent = false,
+                    sleepTimerRemainingMs = 0L,
+                    isPlaying = false,
+                )
+            }
+            player.pause()
+            lyricsView?.syncPlayback(player.currentPosition.coerceAtLeast(0L), false)
+            showToast("定时关闭：本曲已播完，已停止播放")
+            return
+        }
         val q = _uiState.value.queue
         val nextIdx = q.nextIndex(autoAdvance = true)
+        if (_uiState.value.ncmFmModeActive && q.items.size - q.currentIndex <= 2) {
+            fetchMoreFmTracks()
+        }
         if (nextIdx >= 0 && q.items.size > 1) {
             playIndex(nextIdx, autoPlay = true, fromAutoAdvance = true)
         } else if (nextIdx == 0 && q.repeatMode == RepeatMode.ONE) {
@@ -1176,13 +1255,101 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     fun resetCustomActions() {
         val top = PlayerCustomActions.DefaultTopRightActions
+        val titleRight = PlayerCustomActions.DefaultTitleRightActions
         val bottom = PlayerCustomActions.DefaultBottomActions
         prefs.edit()
             .putString("top_right_actions", PlayerCustomActions.serializeActions(top))
+            .putString("title_right_actions", PlayerCustomActions.serializeActions(titleRight))
             .putString("bottom_actions", PlayerCustomActions.serializeActions(bottom))
             .apply()
-        _uiState.update { it.copy(topRightActions = top, bottomActions = bottom) }
+        _uiState.update { it.copy(topRightActions = top, titleRightActions = titleRight, bottomActions = bottom) }
         showToast("已恢复默认按钮布局")
+    }
+
+    fun toggleTitleRightAction(action: PlayerActionButton) {
+        val current = _uiState.value.titleRightActions
+        val next = if (action in current) {
+            current.filterNot { it == action }
+        } else {
+            if (current.size >= PlayerCustomActions.MAX_TITLE_RIGHT_ACTIONS) {
+                showToast("曲名右侧最多显示 ${PlayerCustomActions.MAX_TITLE_RIGHT_ACTIONS} 个按钮")
+                return
+            }
+            current + action
+        }
+        val normalized = PlayerCustomActions.normalizeTitleRightActions(next)
+        prefs.edit().putString("title_right_actions", PlayerCustomActions.serializeActions(normalized)).apply()
+        _uiState.update { it.copy(titleRightActions = normalized) }
+    }
+
+    fun moveTitleRightAction(action: PlayerActionButton, delta: Int) {
+        val list = _uiState.value.titleRightActions.toMutableList()
+        val idx = list.indexOf(action)
+        val target = idx + delta
+        if (idx < 0 || target !in list.indices) return
+        list.removeAt(idx)
+        list.add(target, action)
+        val normalized = PlayerCustomActions.normalizeTitleRightActions(list)
+        prefs.edit().putString("title_right_actions", PlayerCustomActions.serializeActions(normalized)).apply()
+        _uiState.update { it.copy(titleRightActions = normalized) }
+    }
+
+    fun moveQueueItem(fromIndex: Int, toIndex: Int) {
+        _uiState.update { it.copy(queue = it.queue.moveTrack(fromIndex, toIndex)) }
+        preloadAdjacentArtworks()
+        syncHostSnapshot()
+    }
+
+    fun moveQueueItemUp(trackId: String) {
+        val q = _uiState.value.queue
+        val idx = q.items.indexOfFirst { it.id == trackId }
+        if (idx > 0) moveQueueItem(idx, idx - 1)
+    }
+
+    fun moveQueueItemDown(trackId: String) {
+        val q = _uiState.value.queue
+        val idx = q.items.indexOfFirst { it.id == trackId }
+        if (idx >= 0 && idx < q.items.lastIndex) moveQueueItem(idx, idx + 1)
+    }
+
+    fun moveQueueItemToNext(trackId: String) {
+        _uiState.update { it.copy(queue = it.queue.moveTrackToNext(trackId)) }
+        preloadAdjacentArtworks()
+        syncHostSnapshot()
+        showToast("已移至下一首播放")
+    }
+
+    fun playNcmSongNext(song: NcmSong) {
+        val item = song.toTrackItem()
+        val wasEmpty = _uiState.value.queue.items.isEmpty()
+        _uiState.update { it.copy(queue = it.queue.insertNext(item)) }
+        if (wasEmpty) playCurrentTrack(autoPlay = true)
+        else preloadAdjacentArtworks()
+        syncHostSnapshot()
+        showToast("已加入下一首：${song.name}")
+    }
+
+    fun playLocalTrackNext(track: TrackItem) {
+        val wasEmpty = _uiState.value.queue.items.isEmpty()
+        _uiState.update { it.copy(queue = it.queue.insertNext(track)) }
+        if (wasEmpty) playCurrentTrack(autoPlay = true)
+        else preloadAdjacentArtworks()
+        syncHostSnapshot()
+        showToast("已加入下一首：${track.displayTitle}")
+    }
+
+    fun shuffleQueueUpcoming() {
+        _uiState.update { it.copy(queue = it.queue.shuffleUpcoming()) }
+        preloadAdjacentArtworks()
+        syncHostSnapshot()
+        showToast("已打乱后续播放队列")
+    }
+
+    fun clearQueueExceptCurrent() {
+        _uiState.update { it.copy(queue = it.queue.clearExceptCurrent()) }
+        preloadAdjacentArtworks()
+        syncHostSnapshot()
+        showToast("已清空其他曲目")
     }
 
     fun clearQueue() {
@@ -1300,8 +1467,49 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         metadataJob?.cancel()
         lyricJob?.cancel()
         syncHostSnapshot()
+        preloadAdjacentArtworks()
+
+        if (!_uiState.value.incognitoMode) {
+            listeningStatsStore.recordTrackPlayStart(track)
+            _uiState.update { it.copy(listeningStats = listeningStatsStore.loadSnapshot()) }
+        }
 
         if (track.ncmSongId != null) {
+            val localOfflineFile = downloadStore.findLocalFile(track.ncmSongId)
+            if (localOfflineFile != null) {
+                val itemMetaBuilder = MediaMetadata.Builder()
+                    .setTitle(track.displayTitle)
+                    .setArtist(track.displayArtist)
+                    .setAlbumTitle(track.metadata.album.ifBlank { null })
+                    .setDisplayTitle(track.displayTitle)
+                    .setSubtitle(track.displayArtist)
+                    .setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC)
+                val mediaItem = MediaItem.Builder()
+                    .setUri(Uri.fromFile(localOfflineFile))
+                    .setMediaId(track.id)
+                    .setMediaMetadata(itemMetaBuilder.build())
+                    .build()
+                player.setMediaItem(mediaItem)
+                player.prepare()
+                player.setPlaybackSpeed(_uiState.value.playbackSpeed)
+                player.playWhenReady = autoPlay
+                if (autoPlay) player.play()
+                val rec = _uiState.value.downloadedSongs.firstOrNull { it.songId == track.ncmSongId }
+                val enrichedMeta = track.metadata.copy(
+                    containerFormat = "离线 ${rec?.qualityLabel ?: "AUDIO"}",
+                    fileSizeBytes = localOfflineFile.length(),
+                )
+                _uiState.update { st ->
+                    st.copy(
+                        queue = st.queue.updateMetadata(track.id, enrichedMeta),
+                        positionMs = 0L,
+                        durationMs = track.metadata.durationMs,
+                        isPlaying = autoPlay,
+                    )
+                }
+                updateActiveNcmArtworkAndLyrics(track)
+                return
+            }
             val prefetchedArtBytes = track.artworkUrl?.takeIf { it.isNotBlank() }?.let { url ->
                 artworkCache.get(url)?.let { bmp ->
                     PlaybackSessionHost.compressArtworkForNotification(bmp)
@@ -1659,24 +1867,431 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun searchNcm(query: String) {
+    fun setNcmSearchType(type: NcmSearchType, query: String = "") {
+        _uiState.update { it.copy(ncmSearchType = type) }
+        if (query.isNotBlank()) {
+            searchNcm(query, type)
+        }
+    }
+
+    fun searchNcm(query: String, type: NcmSearchType = _uiState.value.ncmSearchType) {
         val clean = query.trim()
         if (clean.isEmpty()) return
         ncmSearchJob?.cancel()
         ncmSearchJob = viewModelScope.launch {
-            _uiState.update { it.copy(ncmIsSearching = true, ncmError = null) }
-            val result = runCatchingCancellable { ncmClient.cloudSearch(clean, limit = 30) }
-            result.onSuccess { list ->
-                _uiState.update { it.copy(ncmSearchResults = list, ncmIsSearching = false) }
-            }.onFailure { err ->
-                _uiState.update {
-                    it.copy(
-                        ncmIsSearching = false,
-                        ncmError = "搜索失败：${err.message ?: "请检查网络或服务地址"}",
-                    )
+            _uiState.update { it.copy(ncmIsSearching = true, ncmError = null, ncmSearchType = type) }
+            when (type) {
+                NcmSearchType.SONG -> {
+                    val result = runCatchingCancellable { ncmClient.cloudSearch(clean, limit = 30) }
+                    result.onSuccess { list ->
+                        _uiState.update { it.copy(ncmSearchResults = list, ncmIsSearching = false) }
+                    }.onFailure { err ->
+                        _uiState.update {
+                            it.copy(
+                                ncmIsSearching = false,
+                                ncmError = "搜索失败：${err.message ?: "请检查网络或服务地址"}",
+                            )
+                        }
+                    }
+                }
+                NcmSearchType.ALBUM -> {
+                    val result = ncmClient.searchAlbums(clean, limit = 30)
+                    result.onSuccess { list ->
+                        _uiState.update { it.copy(ncmAlbumSearchResults = list, ncmIsSearching = false) }
+                    }.onFailure { err ->
+                        _uiState.update {
+                            it.copy(ncmIsSearching = false, ncmError = "搜索专辑失败：${err.message ?: "请检查网络"}")
+                        }
+                    }
+                }
+                NcmSearchType.ARTIST -> {
+                    val result = ncmClient.searchArtists(clean, limit = 30)
+                    result.onSuccess { list ->
+                        _uiState.update { it.copy(ncmArtistSearchResults = list, ncmIsSearching = false) }
+                    }.onFailure { err ->
+                        _uiState.update {
+                            it.copy(ncmIsSearching = false, ncmError = "搜索歌手失败：${err.message ?: "请检查网络"}")
+                        }
+                    }
+                }
+                NcmSearchType.PLAYLIST -> {
+                    val result = ncmClient.searchPlaylists(clean, limit = 30)
+                    result.onSuccess { list ->
+                        _uiState.update { it.copy(ncmPlaylistSearchResults = list, ncmIsSearching = false) }
+                    }.onFailure { err ->
+                        _uiState.update {
+                            it.copy(ncmIsSearching = false, ncmError = "搜索歌单失败：${err.message ?: "请检查网络"}")
+                        }
+                    }
                 }
             }
         }
+    }
+
+    fun openNcmArtist(artistId: Long) {
+        if (artistId <= 0L) {
+            showToast("当前曲目缺少歌手 ID")
+            return
+        }
+        ncmDetailJob?.cancel()
+        ncmDetailJob = viewModelScope.launch {
+            _uiState.update { it.copy(ncmIsLoadingDetail = true, ncmSelectedAlbum = null, ncmSelectedPlaylist = null) }
+            val result = ncmClient.getArtistDetail(artistId)
+            result.onSuccess { detail ->
+                _uiState.update { it.copy(ncmSelectedArtist = detail, ncmIsLoadingDetail = false) }
+            }.onFailure { err ->
+                _uiState.update { it.copy(ncmIsLoadingDetail = false) }
+                showToast("加载歌手主页失败：${err.message ?: "网络异常"}")
+            }
+        }
+    }
+
+    fun closeNcmArtist() {
+        _uiState.update { it.copy(ncmSelectedArtist = null) }
+    }
+
+    fun openNcmAlbum(albumId: Long) {
+        if (albumId <= 0L) {
+            showToast("当前曲目缺少专辑 ID")
+            return
+        }
+        ncmDetailJob?.cancel()
+        ncmDetailJob = viewModelScope.launch {
+            _uiState.update { it.copy(ncmIsLoadingDetail = true, ncmSelectedArtist = null, ncmSelectedPlaylist = null) }
+            val result = ncmClient.getAlbumDetail(albumId)
+            result.onSuccess { detail ->
+                _uiState.update { it.copy(ncmSelectedAlbum = detail, ncmIsLoadingDetail = false) }
+            }.onFailure { err ->
+                _uiState.update { it.copy(ncmIsLoadingDetail = false) }
+                showToast("加载专辑详情失败：${err.message ?: "网络异常"}")
+            }
+        }
+    }
+
+    fun closeNcmAlbum() {
+        _uiState.update { it.copy(ncmSelectedAlbum = null) }
+    }
+
+    fun openSongComments(song: NcmSong, append: Boolean = false) {
+        commentsJob?.cancel()
+        val offset = if (append) (_uiState.value.commentsPage?.comments?.size ?: 0) else 0
+        commentsJob = viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    commentsTargetSong = song,
+                    commentsLoading = true,
+                    commentsError = null,
+                    commentsPage = if (append) it.commentsPage else null,
+                )
+            }
+            val result = ncmClient.getSongComments(song.id, limit = 25, offset = offset)
+            result.onSuccess { page ->
+                _uiState.update { st ->
+                    val merged = if (append && st.commentsPage != null) {
+                        st.commentsPage.copy(
+                            total = page.total.coerceAtLeast(st.commentsPage.total),
+                            comments = st.commentsPage.comments + page.comments,
+                            hasMore = page.hasMore,
+                        )
+                    } else page
+                    st.copy(commentsPage = merged, commentsLoading = false)
+                }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(commentsLoading = false, commentsError = err.message ?: "获取评论失败")
+                }
+            }
+        }
+    }
+
+    fun closeSongComments() {
+        commentsJob?.cancel()
+        _uiState.update { it.copy(commentsTargetSong = null, commentsPage = null, commentsError = null, commentsLoading = false) }
+    }
+
+    fun openSongWiki(song: NcmSong) {
+        wikiJob?.cancel()
+        wikiJob = viewModelScope.launch {
+            _uiState.update {
+                it.copy(wikiTargetSong = song, wikiLoading = true, wikiError = null, songWiki = null)
+            }
+            val result = ncmClient.getSongWiki(song)
+            result.onSuccess { wiki ->
+                _uiState.update { it.copy(songWiki = wiki, wikiLoading = false) }
+            }.onFailure { err ->
+                _uiState.update { it.copy(wikiLoading = false, wikiError = err.message ?: "获取百科失败") }
+            }
+        }
+    }
+
+    fun closeSongWiki() {
+        wikiJob?.cancel()
+        _uiState.update { it.copy(wikiTargetSong = null, songWiki = null, wikiError = null, wikiLoading = false) }
+    }
+
+    fun startPersonalFm(onStarted: () -> Unit = {}) {
+        viewModelScope.launch {
+            showToast("正在开启私人 FM…")
+            val result = ncmClient.getPersonalFm()
+            result.onSuccess { songs ->
+                if (songs.isEmpty()) {
+                    showToast("私人 FM 暂无推荐，请先登录或稍后再试")
+                    return@onSuccess
+                }
+                val items = songs.map { it.toTrackItem() }
+                _uiState.update {
+                    it.copy(
+                        queue = PlaybackQueueState(items = items, currentIndex = 0, repeatMode = RepeatMode.LIST),
+                        ncmFmModeActive = true,
+                    )
+                }
+                playCurrentTrack(autoPlay = true)
+                onStarted()
+            }.onFailure { err ->
+                showToast("获取私人 FM 失败：${err.message ?: "请检查网络"}")
+            }
+        }
+    }
+
+    private fun fetchMoreFmTracks() {
+        viewModelScope.launch {
+            val result = ncmClient.getPersonalFm()
+            result.onSuccess { more ->
+                if (more.isNotEmpty()) {
+                    _uiState.update { st ->
+                        st.copy(queue = st.queue.addTracks(more.map { it.toTrackItem() }, selectFirstAdded = false))
+                    }
+                    preloadAdjacentArtworks()
+                }
+            }
+        }
+    }
+
+    fun trashCurrentFmSong() {
+        val current = _uiState.value.queue.currentTrack ?: return
+        val songId = current.ncmSongId ?: return
+        viewModelScope.launch {
+            ncmClient.trashFmSong(songId)
+            showToast("已跳过并不再推荐：${current.displayTitle}")
+            skipNext()
+        }
+    }
+
+    fun refreshListeningStats(fetchNetease: Boolean = true) {
+        _uiState.update { it.copy(listeningStats = listeningStatsStore.loadSnapshot()) }
+        val uid = _uiState.value.ncmAccount?.uid ?: return
+        if (!fetchNetease || _uiState.value.incognitoMode) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(statsLoadingNcm = true) }
+            val week = ncmClient.getUserPlayRecord(uid, type = 1).getOrDefault(emptyList())
+            val all = ncmClient.getUserPlayRecord(uid, type = 0).getOrDefault(emptyList())
+            _uiState.update { it.copy(ncmWeekRecord = week, ncmAllRecord = all, statsLoadingNcm = false) }
+        }
+    }
+
+    fun clearLocalListeningStats() {
+        listeningStatsStore.clearStats()
+        _uiState.update { it.copy(listeningStats = ListeningStatsSnapshot()) }
+        showToast("已清空本地听歌统计")
+    }
+
+    fun downloadNcmSong(song: NcmSong, quality: NcmAudioQuality) {
+        if (downloadJobs.containsKey(song.id)) {
+            showToast("该歌曲正在下载中")
+            return
+        }
+        val job = viewModelScope.launch {
+            _uiState.update { st ->
+                val task = ActiveDownloadTask(song = song, quality = quality, status = DownloadStatus.QUEUED)
+                st.copy(activeDownloads = st.activeDownloads.filterNot { it.song.id == song.id } + task)
+            }
+            val urlInfo = runCatchingCancellable { ncmClient.getSongUrl(song.id, quality) }.getOrNull()
+            if (urlInfo == null || urlInfo.url.isBlank()) {
+                _uiState.update { st ->
+                    st.copy(
+                        activeDownloads = st.activeDownloads.map {
+                            if (it.song.id == song.id) it.copy(status = DownloadStatus.FAILED, errorMessage = "无法获取音频链接") else it
+                        },
+                    )
+                }
+                downloadJobs.remove(song.id)
+                showToast("下载失败：无法获取音频链接")
+                return@launch
+            }
+            _uiState.update { st ->
+                st.copy(
+                    activeDownloads = st.activeDownloads.map {
+                        if (it.song.id == song.id) it.copy(status = DownloadStatus.DOWNLOADING) else it
+                    },
+                )
+            }
+            val result = downloadStore.downloadSong(
+                song = song,
+                quality = quality,
+                resolvedUrl = urlInfo.url,
+                extHint = urlInfo.type.ifBlank { "mp3" },
+            ) { dl, total ->
+                val p = if (total > 0L) (dl.toFloat() / total.toFloat()).coerceIn(0f, 1f) else 0f
+                _uiState.update { st ->
+                    st.copy(
+                        activeDownloads = st.activeDownloads.map {
+                            if (it.song.id == song.id) it.copy(progress = p, downloadedBytes = dl, totalBytes = total) else it
+                        },
+                    )
+                }
+            }
+            downloadJobs.remove(song.id)
+            result.onSuccess {
+                _uiState.update { st ->
+                    st.copy(
+                        activeDownloads = st.activeDownloads.filterNot { it.song.id == song.id },
+                        downloadedSongs = downloadStore.loadCompleted(),
+                    )
+                }
+                refreshStorageUsage()
+                showToast("已下载：${song.name}（${quality.label}）")
+            }.onFailure { err ->
+                if (err is kotlinx.coroutines.CancellationException) throw err
+                _uiState.update { st ->
+                    st.copy(
+                        activeDownloads = st.activeDownloads.map {
+                            if (it.song.id == song.id) it.copy(status = DownloadStatus.FAILED, errorMessage = err.message) else it
+                        },
+                    )
+                }
+                showToast(err.message ?: "下载失败")
+            }
+        }
+        downloadJobs[song.id] = job
+    }
+
+    fun cancelSongDownload(songId: Long) {
+        downloadJobs.remove(songId)?.cancel()
+        _uiState.update { st ->
+            st.copy(activeDownloads = st.activeDownloads.filterNot { it.song.id == songId })
+        }
+    }
+
+    fun deleteDownloadedSong(songId: Long) {
+        downloadStore.deleteDownload(songId)
+        _uiState.update { it.copy(downloadedSongs = downloadStore.loadCompleted()) }
+        refreshStorageUsage()
+        showToast("已删除下载文件")
+    }
+
+    fun clearAllDownloads() {
+        downloadStore.clearAllDownloads()
+        _uiState.update { it.copy(downloadedSongs = emptyList()) }
+        refreshStorageUsage()
+        showToast("已清空全部下载")
+    }
+
+    fun refreshStorageUsage() {
+        val count = lyricRepo.cacheCount()
+        _uiState.update {
+            it.copy(
+                onlineLyricCacheCount = count,
+                storageUsage = downloadStore.computeStorageUsage(lyricRepo.cacheDirectory(), count),
+            )
+        }
+    }
+
+    fun clearAudioCache() {
+        downloadStore.clearAudioAndTempCache()
+        refreshStorageUsage()
+        showToast("已清理音频与临时缓存")
+    }
+
+    fun clearImageCache() {
+        downloadStore.clearImageDiskCache()
+        artworkCache.evictAll()
+        refreshStorageUsage()
+        showToast("已清理封面图片缓存")
+    }
+
+    fun startSleepTimer(minutes: Int) {
+        val safeMin = minutes.coerceIn(1, 240)
+        _uiState.update {
+            it.copy(
+                sleepTimerRemainingMs = safeMin * 60_000L,
+                sleepTimerStopAfterCurrent = false,
+            )
+        }
+        showToast("定时关闭已设定：$safeMin 分钟后停止")
+    }
+
+    fun setSleepTimerStopAfterCurrent(enabled: Boolean) {
+        _uiState.update {
+            it.copy(
+                sleepTimerStopAfterCurrent = enabled,
+                sleepTimerRemainingMs = if (enabled) 0L else it.sleepTimerRemainingMs,
+            )
+        }
+        showToast(if (enabled) "将在当前曲目播完后停止" else "已关闭播完本首停止")
+    }
+
+    fun cancelSleepTimer() {
+        _uiState.update { it.copy(sleepTimerRemainingMs = 0L, sleepTimerStopAfterCurrent = false) }
+        showToast("已取消定时关闭")
+    }
+
+    fun playDownloadedRecord(record: DownloadedSongRecord) {
+        val song = NcmSong(
+            id = record.songId,
+            name = record.name,
+            artists = record.artists,
+            album = record.album,
+            artworkUrl = record.artworkUrl,
+            durationMs = record.durationMs,
+        )
+        playNcmSong(song, autoPlay = true)
+    }
+
+    private fun preloadAdjacentArtworks() {
+        val q = _uiState.value.queue
+        if (q.items.size <= 1) {
+            _uiState.update { it.copy(prevArtworkBitmap = null, nextArtworkBitmap = null) }
+            return
+        }
+        val prevTrack = q.items.getOrNull(q.previousIndex())
+        val nextTrack = q.items.getOrNull(q.nextIndex(autoAdvance = false))
+        adjacentArtJob?.cancel()
+        adjacentArtJob = viewModelScope.launch(Dispatchers.IO) {
+            val prevBmp = loadTrackPreviewBitmap(prevTrack)
+            val nextBmp = loadTrackPreviewBitmap(nextTrack)
+            _uiState.update { it.copy(prevArtworkBitmap = prevBmp, nextArtworkBitmap = nextBmp) }
+        }
+    }
+
+    private suspend fun loadTrackPreviewBitmap(track: TrackItem?): Bitmap? {
+        if (track == null) return null
+        val url = track.artworkUrl
+        if (!url.isNullOrBlank()) {
+            artworkCache.get(url)?.let { return it }
+            ArtworkImageLoader.load(getApplication(), url, lowRes = false)?.let { return it }
+        }
+        if (track.ncmSongId == null && track.uriString.isNotBlank()) {
+            return runCatching {
+                val uri = Uri.parse(track.uriString)
+                val meta = if (track.isDemo) {
+                    AudioTagReader.readFromAsset(
+                        getApplication(),
+                        "demo_song.wav",
+                        track.displayTitle,
+                        track.displayArtist,
+                        track.metadata.album,
+                    )
+                } else {
+                    AudioTagReader.readFromUri(getApplication(), uri)
+                }
+                val bytes = meta.artworkBytes
+                if (bytes != null && bytes.isNotEmpty()) {
+                    val opts = BitmapFactory.Options().apply { inSampleSize = 2 }
+                    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+                } else null
+            }.getOrNull()
+        }
+        return null
     }
 
     fun openNcmPlaylist(playlist: NcmPlaylist) {
@@ -1892,6 +2507,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         isDemo = false,
         ncmSongId = id,
         artworkUrl = artworkUrl.ifBlank { null },
+        ncmArtistId = artistId,
+        ncmAlbumId = albumId,
         metadata = AudioMetadata(
             fileName = "$name.mp3",
             containerFormat = "NCM",
@@ -1909,6 +2526,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         album = metadata.album,
         artworkUrl = artworkUrl.orEmpty(),
         durationMs = metadata.durationMs,
+        artistId = ncmArtistId,
+        albumId = ncmAlbumId,
     )
 
     fun startNcmQrLogin(forVipSlot: Boolean = false) {
@@ -2308,8 +2927,38 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     private fun startTicker() {
         tickerJob?.cancel()
+        lastTickerWallMs = System.currentTimeMillis()
         tickerJob = viewModelScope.launch {
             while (isActive) {
+                val now = System.currentTimeMillis()
+                val elapsedWall = (now - lastTickerWallMs).coerceIn(0L, 1_500L)
+                lastTickerWallMs = now
+
+                // Sleep timer countdown
+                val curTimer = _uiState.value.sleepTimerRemainingMs
+                if (curTimer > 0L && elapsedWall > 0L) {
+                    val nextTimer = (curTimer - elapsedWall).coerceAtLeast(0L)
+                    if (nextTimer == 0L) {
+                        _uiState.update { it.copy(sleepTimerRemainingMs = 0L, isPlaying = false) }
+                        player.pause()
+                        lyricsView?.syncPlayback(player.currentPosition.coerceAtLeast(0L), false)
+                        showToast("定时关闭时间到，已停止播放")
+                    } else {
+                        _uiState.update { it.copy(sleepTimerRemainingMs = nextTimer) }
+                    }
+                }
+
+                // Listening stats accumulation
+                val activeTrack = _uiState.value.queue.currentTrack
+                if (player.isPlaying && activeTrack != null && !_uiState.value.incognitoMode && elapsedWall > 0L) {
+                    listeningStatsStore.recordListenTick(activeTrack, elapsedWall)
+                    if (now - lastStatsPersistMs >= 8_000L) {
+                        lastStatsPersistMs = now
+                        listeningStatsStore.persist()
+                        _uiState.update { it.copy(listeningStats = listeningStatsStore.loadSnapshot()) }
+                    }
+                }
+
                 if (!isDraggingSeek) {
                     val pos = player.currentPosition.coerceAtLeast(0L)
                     val dur = player.duration.takeIf { it > 0L && it != C.TIME_UNSET } ?: _uiState.value.durationMs
@@ -2319,7 +2968,6 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                     if (player.isPlaying && dur > 0L && (dur - pos) in 1L..35_000L) {
                         prefetchNextTrackIfNeeded()
                     }
-                    val now = System.currentTimeMillis()
                     if (player.isPlaying && now - lastProgressPersistMs >= 5_000L) {
                         persistPlaybackProgressNow()
                     }
@@ -2633,6 +3281,13 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         ncmQrPollJob?.cancel()
         updateCheckJob?.cancel()
         updateDownloadJob?.cancel()
+        adjacentArtJob?.cancel()
+        ncmDetailJob?.cancel()
+        commentsJob?.cancel()
+        wikiJob?.cancel()
+        downloadJobs.values.forEach { it.cancel() }
+        downloadJobs.clear()
+        listeningStatsStore.persist()
         lyricsView?.playbackPositionReader = null
         lyricsView?.onSeek = null
         lyricsView?.onLyricLongPress = null

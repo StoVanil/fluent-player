@@ -371,8 +371,11 @@ open class NativeLyricsView @JvmOverloads constructor(
     var onLyricLineLongPress: ((lineBeginMs: Long, text: String, translation: String) -> Boolean)? = null
     /** When true, clicking a lyric line requires a double-tap to seek; a single tap triggers [onSingleTap]. */
     var requireDoubleTapToSeek: Boolean = false
+    /** When false, hides the rectangular row press/selection box when tapping a lyric line. */
+    var showRowPressHighlight: Boolean = false
     var onSingleTap: (() -> Unit)? = null
     var onUserScroll: (() -> Unit)? = null
+    var onUserScrollStateChanged: ((isScrolling: Boolean) -> Unit)? = null
 
     private var pendingSingleTapLineId = NO_ID
     private var pendingSingleTapAtMs = 0L
@@ -439,6 +442,9 @@ open class NativeLyricsView @JvmOverloads constructor(
                     finishMoves()
                     isVerticalScrollBarEnabled = true
                     onUserScroll?.invoke()
+                    onUserScrollStateChanged?.invoke(true)
+                } else if (newState == SCROLL_STATE_IDLE) {
+                    onUserScrollStateChanged?.invoke(false)
                 }
                 updateIdle()
             }
@@ -1485,9 +1491,9 @@ open class NativeLyricsView @JvmOverloads constructor(
         val topEdge = visibleTop
         val bottomEdge = visibleBottom.coerceAtLeast(topEdge)
         val usableHeight = (bottomEdge - topEdge).coerceAtLeast(0f)
-        val topFadeHeight = maxOf(usableHeight * 0.10f, dp(32f).toFloat()).coerceAtMost(usableHeight * 0.25f)
+        val topFadeHeight = maxOf(usableHeight * 0.14f, dp(44f).toFloat()).coerceAtMost(usableHeight * 0.24f)
         val nextTopFadeEnd = (topEdge + topFadeHeight).coerceAtMost(bottomEdge)
-        val bottomFadeHeight = maxOf(usableHeight * 0.14f, dp(44f).toFloat()).coerceAtMost(usableHeight * 0.28f)
+        val bottomFadeHeight = maxOf(usableHeight * 0.16f, dp(52f).toFloat()).coerceAtMost(usableHeight * 0.26f)
         val nextBottomFadeStart = (bottomEdge - bottomFadeHeight).coerceAtLeast(nextTopFadeEnd)
         val baseTopPadding = topInsetPx?.coerceIn(0, height) ?: when {
             timed -> (focusCenter ?: nextTopFadeEnd).coerceIn(topEdge, bottomEdge).roundToInt()
@@ -1521,11 +1527,15 @@ open class NativeLyricsView @JvmOverloads constructor(
             frameWork?.let { it.viewportShaderBuilds++ }
             verticalFade.shader = LinearGradient(
                 0f, topEdge, 0f, nextTopFadeEnd.coerceAtLeast(topEdge + 1f),
-                intArrayOf(Color.TRANSPARENT, Color.BLACK), floatArrayOf(0f, 1f), Shader.TileMode.CLAMP,
+                intArrayOf(0x00000000, 0x26000000, 0x7A000000, 0xD9000000.toInt(), 0xFF000000.toInt()),
+                floatArrayOf(0f, 0.22f, 0.50f, 0.78f, 1f),
+                Shader.TileMode.CLAMP,
             )
             bottomFade.shader = LinearGradient(
                 0f, nextBottomFadeStart, 0f, bottomEdge.coerceAtLeast(nextBottomFadeStart + 1f),
-                intArrayOf(Color.BLACK, Color.TRANSPARENT), floatArrayOf(0f, 1f), Shader.TileMode.CLAMP,
+                intArrayOf(0xFF000000.toInt(), 0xD9000000.toInt(), 0x7A000000, 0x26000000, 0x00000000),
+                floatArrayOf(0f, 0.22f, 0.50f, 0.78f, 1f),
+                Shader.TileMode.CLAMP,
             )
             horizontalFade.shader = LinearGradient(0f, 0f, width.toFloat(), 0f,
                 intArrayOf(Color.TRANSPARENT, Color.BLACK, Color.BLACK, Color.TRANSPARENT),
@@ -1975,6 +1985,7 @@ open class NativeLyricsView @JvmOverloads constructor(
                 view.translationY = 0f
             }
             if (view is LyricInkView) {
+                view.showRowPressHighlight = showRowPressHighlight && !requireDoubleTapToSeek
                 val timed = document?.timing ?: "None"
                 val line = bindLyric(view, row.line, timed)
                 val serial = generation

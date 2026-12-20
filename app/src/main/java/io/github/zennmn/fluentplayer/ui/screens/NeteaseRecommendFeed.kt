@@ -46,6 +46,7 @@ import io.github.zennmn.fluentplayer.core.ncm.NcmPlaylist
 import io.github.zennmn.fluentplayer.core.ncm.NcmSong
 import io.github.zennmn.fluentplayer.ui.components.FluentCard
 import io.github.zennmn.fluentplayer.ui.components.FluentIcon
+import io.github.zennmn.fluentplayer.ui.components.FluentStandardButton
 import io.github.zennmn.fluentplayer.ui.components.FluentSubtleIconButton
 import io.github.zennmn.fluentplayer.ui.components.FluentText
 import io.github.zennmn.fluentplayer.ui.theme.FluentIcons
@@ -74,6 +75,9 @@ fun NeteaseRecommendFeed(
     onPlaySong: (NcmSong) -> Unit,
     onPlaySongList: (List<NcmSong>, Int) -> Unit,
     onStartHeartbeat: () -> Unit,
+    onStartPersonalFm: () -> Unit = {},
+    onOpenStats: () -> Unit = {},
+    onOpenDownloads: () -> Unit = {},
     onToggleFavorite: (NcmSong) -> Unit,
     onOpenLogin: () -> Unit,
     modifier: Modifier = Modifier,
@@ -163,6 +167,34 @@ fun NeteaseRecommendFeed(
                             viewModel = viewModel,
                             onClick = onStartHeartbeat,
                         )
+                    }
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = hPad),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    FluentStandardButton(
+                        onClick = onStartPersonalFm,
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 7.dp),
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        FluentText("私人 FM", style = FluentTheme.typography.caption, color = colors.accent)
+                    }
+                    FluentStandardButton(
+                        onClick = onOpenStats,
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 7.dp),
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        FluentText("听歌统计", style = FluentTheme.typography.caption, color = colors.textPrimary)
+                    }
+                    FluentStandardButton(
+                        onClick = onOpenDownloads,
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 7.dp),
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        FluentText("下载 (${state.downloadedSongs.size})", style = FluentTheme.typography.caption, color = colors.textPrimary)
                     }
                 }
             }

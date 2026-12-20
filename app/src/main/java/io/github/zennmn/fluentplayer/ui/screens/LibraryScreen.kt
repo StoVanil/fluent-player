@@ -67,6 +67,8 @@ import io.github.zennmn.fluentplayer.ui.components.FluentTextField
 import io.github.zennmn.fluentplayer.ui.components.LocalMotionCurvePreset
 import io.github.zennmn.fluentplayer.ui.components.fluentCardReveal
 import io.github.zennmn.fluentplayer.ui.components.fluentCrossfadeTransition
+import io.github.zennmn.fluentplayer.ui.components.rememberGridScrollVelocity
+import io.github.zennmn.fluentplayer.ui.components.rememberListScrollVelocity
 import io.github.zennmn.fluentplayer.ui.theme.FluentIcons
 import io.github.zennmn.fluentplayer.ui.theme.FluentTheme
 import io.github.zennmn.fluentplayer.ui.theme.LocalFluentWindowInfo
@@ -192,7 +194,8 @@ fun LibraryScreen(
             ) { cols ->
                 if (cols >= 2) {
                     val gridState = rememberLazyGridState()
-                    val skipReveal = gridState.firstVisibleItemIndex > 0 || gridState.isScrollInProgress
+                    val velocity = rememberGridScrollVelocity(gridState)
+                    val revealedKeys = remember(cols, cardRevealOrigin) { mutableSetOf<Any>() }
                     LazyVerticalGrid(
                         columns = GridCells.Fixed(cols),
                         state = gridState,
@@ -211,10 +214,18 @@ fun LibraryScreen(
                         gridItemsIndexed(
                             items = filteredItems,
                             key = { _, item -> item.id },
+                            contentType = { _, _ -> if (useCompactGridCard) "track_grid" else "track_row" },
                         ) { index, track ->
                             val animMod = Modifier
                                 .animateItem()
-                                .fluentCardReveal(track.id, index, cols, cardRevealOrigin, skipAnimation = skipReveal)
+                                .fluentCardReveal(
+                                    itemKey = track.id,
+                                    index = index,
+                                    columns = cols,
+                                    origin = cardRevealOrigin,
+                                    revealedKeys = revealedKeys,
+                                    scrollSpeedDpPerSec = velocity.scrollSpeedDpPerSec,
+                                )
                             if (useCompactGridCard) {
                                 FluentTrackGridCard(
                                     track = track,
@@ -238,7 +249,8 @@ fun LibraryScreen(
                     }
                 } else {
                     val listState = rememberLazyListState()
-                    val skipReveal = listState.firstVisibleItemIndex > 0 || listState.isScrollInProgress
+                    val velocity = rememberListScrollVelocity(listState)
+                    val revealedKeys = remember(cardRevealOrigin) { mutableSetOf<Any>() }
                     LazyColumn(
                         state = listState,
                         modifier = Modifier
@@ -255,6 +267,7 @@ fun LibraryScreen(
                         itemsIndexed(
                             items = filteredItems,
                             key = { _, item -> item.id },
+                            contentType = { _, _ -> "track_row" },
                         ) { index, track ->
                             FluentTrackRow(
                                 track = track,
@@ -264,7 +277,14 @@ fun LibraryScreen(
                                 onRemove = { onRemoveTrack(track.id) },
                                 modifier = Modifier
                                     .animateItem()
-                                    .fluentCardReveal(track.id, index, 1, cardRevealOrigin, skipAnimation = skipReveal),
+                                    .fluentCardReveal(
+                                        itemKey = track.id,
+                                        index = index,
+                                        columns = 1,
+                                        origin = cardRevealOrigin,
+                                        revealedKeys = revealedKeys,
+                                        scrollSpeedDpPerSec = velocity.scrollSpeedDpPerSec,
+                                    ),
                             )
                         }
                     }

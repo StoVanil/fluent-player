@@ -12,8 +12,17 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.grid.LazyGridState
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
@@ -368,8 +377,110 @@ fun computeCardRevealIntensity(
 }
 
 /**
+ * Computes the vertical reveal start offset (in dp) as a function of live scroll speed.
+ * - Slow scroll (<= 280 dp/s): gentle 20dp reveal right near the card position.
+ * - Fast scroll (280..2200 dp/s): ramps smoothly downward toward the bottom tab bar (156dp).
+ */
+fun computeVelocityRevealStartOffsetDp(
+    scrollSpeedDpPerSec: Float,
+    baseOffsetDp: Float = 20f,
+    maxBottomOffsetDp: Float = 156f,
+): Float {
+    val speed = scrollSpeedDpPerSec.coerceAtLeast(0f)
+    if (speed <= 280f) return baseOffsetDp
+    val t = ((speed - 280f) / (2200f - 280f)).coerceIn(0f, 1f)
+    val eased = t * t * (3f - 2f * t)
+    return baseOffsetDp + (maxBottomOffsetDp - baseOffsetDp) * eased
+}
+
+@Stable
+class ListScrollVelocityState {
+    var scrollSpeedDpPerSec by mutableFloatStateOf(0f)
+        internal set
+    var isFastScrolling by mutableStateOf(false)
+        internal set
+}
+
+@Composable
+fun rememberListScrollVelocity(listState: LazyListState): ListScrollVelocityState {
+    val state = remember(listState) { ListScrollVelocityState() }
+    val density = LocalDensity.current
+    LaunchedEffect(listState, density) {
+        var prevIndex = listState.firstVisibleItemIndex
+        var prevOffsetPx = listState.firstVisibleItemScrollOffset
+        var prevTimeMs = System.nanoTime() / 1_000_000L
+        snapshotFlow {
+            Triple(
+                listState.firstVisibleItemIndex,
+                listState.firstVisibleItemScrollOffset,
+                listState.isScrollInProgress,
+            )
+        }.collect { (idx, offsetPx, scrolling) ->
+            val nowMs = System.nanoTime() / 1_000_000L
+            val dtSec = ((nowMs - prevTimeMs).coerceAtLeast(16L)) / 1000f
+            val estItemPx = with(density) { 68.dp.toPx() }
+            val deltaPx = kotlin.math.abs(((idx - prevIndex) * estItemPx) + (offsetPx - prevOffsetPx))
+            val instantDpPerSec = (deltaPx / density.density) / dtSec
+            if (!scrolling) {
+                state.scrollSpeedDpPerSec = 0f
+                state.isFastScrolling = false
+            } else {
+                val smoothed = state.scrollSpeedDpPerSec * 0.45f + instantDpPerSec * 0.55f
+                state.scrollSpeedDpPerSec = smoothed
+                state.isFastScrolling = smoothed > 850f
+            }
+            prevIndex = idx
+            prevOffsetPx = offsetPx
+            prevTimeMs = nowMs
+        }
+    }
+    return state
+}
+
+@Composable
+fun rememberGridScrollVelocity(gridState: LazyGridState): ListScrollVelocityState {
+    val state = remember(gridState) { ListScrollVelocityState() }
+    val density = LocalDensity.current
+    LaunchedEffect(gridState, density) {
+        var prevIndex = gridState.firstVisibleItemIndex
+        var prevOffsetPx = gridState.firstVisibleItemScrollOffset
+        var prevTimeMs = System.nanoTime() / 1_000_000L
+        snapshotFlow {
+            Triple(
+                gridState.firstVisibleItemIndex,
+                gridState.firstVisibleItemScrollOffset,
+                gridState.isScrollInProgress,
+            )
+        }.collect { (idx, offsetPx, scrolling) ->
+            val nowMs = System.nanoTime() / 1_000_000L
+            val dtSec = ((nowMs - prevTimeMs).coerceAtLeast(16L)) / 1000f
+            val estRowPx = with(density) { 148.dp.toPx() }
+            val deltaPx = kotlin.math.abs(((idx - prevIndex) * estRowPx * 0.5f) + (offsetPx - prevOffsetPx))
+            val instantDpPerSec = (deltaPx / density.density) / dtSec
+            if (!scrolling) {
+                state.scrollSpeedDpPerSec = 0f
+                state.isFastScrolling = false
+            } else {
+                val smoothed = state.scrollSpeedDpPerSec * 0.45f + instantDpPerSec * 0.55f
+                state.scrollSpeedDpPerSec = smoothed
+                state.isFastScrolling = smoothed > 850f
+            }
+            prevIndex = idx
+            prevOffsetPx = offsetPx
+            prevTimeMs = nowMs
+        }
+    }
+    return state
+}
+
+/**
  * Animates a song or playlist card emerging cleanly into position using the active curve preset.
- * Automatically disables animation overhead past row 5 or while scrolling.
+ *
+ * Key guarantees:
+ * - Each [itemKey] in [revealedKeys] animates AT MOST ONCE so stopping a scroll NEVER replays
+ *   the reveal animation on cards already visible on screen (including the first 6 songs).
+ * - While scrolling fast, the reveal origin shifts smoothly downward toward the bottom tab bar
+ *   and stagger delay tapers to 0ms.
  */
 fun Modifier.fluentCardReveal(
     itemKey: Any,
@@ -377,43 +488,69 @@ fun Modifier.fluentCardReveal(
     columns: Int,
     origin: CardRevealOrigin,
     skipAnimation: Boolean = false,
+    revealedKeys: MutableSet<Any>? = null,
+    scrollSpeedDpPerSec: Float = 0f,
 ): Modifier = composed {
-    val intensity = computeCardRevealIntensity(index, columns, skipAnimation)
-    if (intensity <= 0.01f) {
-        return@composed this
-    }
     val curvePreset = LocalMotionCurvePreset.current
     val motionProfile = curvePreset.profile()
-    val progress = remember(itemKey, columns, origin) { Animatable(0f) }
     val density = LocalDensity.current
-    val shiftYPx = with(density) { (18f * intensity).dp.toPx() }
+
+    val alreadyRevealed = remember(itemKey) {
+        if (revealedKeys != null) !revealedKeys.add(itemKey) else skipAnimation
+    }
+    val startOffsetDp = remember(itemKey) {
+        if (alreadyRevealed) 0f else computeVelocityRevealStartOffsetDp(scrollSpeedDpPerSec)
+    }
+    val initialProgress = if (alreadyRevealed) 1f else 0f
+    val progress = remember(itemKey) { Animatable(initialProgress) }
+
+    val shiftYPx = with(density) { startOffsetDp.dp.toPx() }
+    val speedFactor = ((scrollSpeedDpPerSec - 280f) / 1400f).coerceIn(0f, 1f)
     val shiftXPx = with(density) {
         when {
-            columns <= 1 || origin == CardRevealOrigin.TOP_DOWN -> 0f
-            origin == CardRevealOrigin.TOP_LEFT -> -(16f * intensity).dp.toPx()
-            else -> (16f * intensity).dp.toPx()
+            alreadyRevealed || columns <= 1 || origin == CardRevealOrigin.TOP_DOWN -> 0f
+            origin == CardRevealOrigin.TOP_LEFT -> -(14f * (1f - speedFactor * 0.5f)).dp.toPx()
+            else -> (14f * (1f - speedFactor * 0.5f)).dp.toPx()
         }
     }
-    LaunchedEffect(itemKey, columns, origin, curvePreset) {
-        progress.snapTo(0f)
-        val delayMs = (computeCardRevealDelayMs(index, columns, origin) * intensity).toInt()
-        if (delayMs > 0) delay(delayMs.toLong())
-        progress.animateTo(
-            targetValue = 1f,
-            animationSpec = tween(
-                durationMillis = (motionProfile.cardRevealDurationMs * (0.65f + 0.35f * intensity)).toInt(),
-                easing = motionProfile.enterSpatial,
-            ),
-        )
+
+    LaunchedEffect(itemKey) {
+        if (!alreadyRevealed && progress.value < 1f) {
+            val baseDelay = computeCardRevealDelayMs(index, columns, origin)
+            val delayMs = if (scrollSpeedDpPerSec > 280f) {
+                (baseDelay * (1f - speedFactor)).toInt()
+            } else {
+                baseDelay.coerceAtMost(220)
+            }
+            if (delayMs > 0) delay(delayMs.toLong())
+            val durationMs = (motionProfile.cardRevealDurationMs * (1f - speedFactor * 0.25f))
+                .toInt()
+                .coerceAtLeast(180)
+            progress.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(
+                    durationMillis = durationMs,
+                    easing = motionProfile.enterSpatial,
+                ),
+            )
+        }
     }
+
     this.graphicsLayer {
-        val p = progress.value
-        val inv = 1f - p
-        alpha = (1f - intensity * inv).coerceIn(0f, 1f)
-        translationY = shiftYPx * inv
-        translationX = shiftXPx * inv
-        val scale = 1f - (0.05f * intensity) * inv
-        scaleX = scale
-        scaleY = scale
+        val inv = (1f - progress.value).coerceIn(0f, 1f)
+        if (inv <= 0.001f) {
+            alpha = 1f
+            translationY = 0f
+            translationX = 0f
+            scaleX = 1f
+            scaleY = 1f
+        } else {
+            alpha = (1f - 0.85f * inv).coerceIn(0f, 1f)
+            translationY = shiftYPx * inv
+            translationX = shiftXPx * inv
+            val scale = 1f - 0.04f * inv
+            scaleX = scale
+            scaleY = scale
+        }
     }
 }

@@ -58,6 +58,7 @@ fun LyricsSurface(
     acrylicEdgeColor: Color = Color(0xFF141820),
     hazeState: HazeState? = null,
     onSingleTapLyrics: (() -> Unit)? = null,
+    onUserScrollLyrics: ((isScrolling: Boolean) -> Unit)? = null,
     onCopyLyricLine: ((primaryText: String, translationText: String) -> Unit)? = null,
     onSearchOnlineLyrics: () -> Unit,
     onImportLyrics: () -> Unit,
@@ -115,7 +116,9 @@ fun LyricsSurface(
             },
             update = {
                 lyricsView.requireDoubleTapToSeek = true
+                lyricsView.showRowPressHighlight = false
                 lyricsView.onSingleTap = onSingleTapLyrics
+                lyricsView.onUserScrollStateChanged = onUserScrollLyrics
                 lyricsView.onLyricLineLongPress = if (onCopyLyricLine != null) {
                     { _, primary, translation ->
                         if (primary.isNotBlank()) {
@@ -202,8 +205,8 @@ fun LyricsSurface(
             bottomColor = acrylicEdgeColor,
             enabled = acrylicEnabled,
             hazeState = hazeState,
-            topHeight = 40.dp,
-            bottomHeight = 48.dp,
+            topHeight = 46.dp,
+            bottomHeight = 54.dp,
             modifier = Modifier
                 .fillMaxSize()
                 .padding(top = topObsDp, bottom = botObsDp),
