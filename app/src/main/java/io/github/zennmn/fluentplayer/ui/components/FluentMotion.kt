@@ -28,19 +28,27 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import io.github.zennmn.fluentplayer.ui.theme.FluentIcons
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.exp
@@ -351,6 +359,186 @@ fun normalizeRootRectToLocal(
  */
 fun computeHeroTitleHandoff(collapseProgress: Float): Float =
     ((collapseProgress.coerceIn(0f, 1f) - 0.52f) / 0.48f).coerceIn(0f, 1f)
+
+const val FLUENT_HERO_COLLAPSE_TRAVEL_DP = 176f
+
+/**
+ * Strictly continuous visual metrics for [FluentCollapsingHeroHeader] (zero conditional layout
+ * jumps, zero final-segment flashes, 1:1 scroll-locked height travel).
+ */
+data class HeroHeaderCollapseMetrics(
+    val extraHeightDp: Float,
+    val bannerAlpha: Float,
+    val bannerParallaxDp: Float,
+    val overlayAlpha: Float,
+    val chromeDarkBlend: Float,
+    val topBarBgAlpha: Float,
+    val titleHandoff: Float,
+    val bodyTitleAlpha: Float,
+    val titleFontSp: Float,
+)
+
+fun computeHeroHeaderCollapseMetrics(
+    collapseProgress: Float,
+    heroEnabled: Boolean,
+): HeroHeaderCollapseMetrics {
+    val p = if (heroEnabled) collapseProgress.coerceIn(0f, 1f) else 1f
+    val extraHeightDp = if (heroEnabled) FLUENT_HERO_COLLAPSE_TRAVEL_DP * (1f - p) else 0f
+    val bannerAlpha = (1f - p * 1.18f).coerceIn(0f, 1f)
+    val bannerParallaxDp = p * 44f
+    val overlayAlpha = (1f - p * 1.85f).coerceIn(0f, 1f)
+    val chromeDarkBlend = ((p - 0.35f) / 0.35f).coerceIn(0f, 1f)
+    val topBarBgAlpha = ((p - 0.40f) / 0.45f).coerceIn(0f, 1f)
+    val titleHandoff = if (heroEnabled) computeHeroTitleHandoff(p) else 0f
+    val bodyTitleAlpha = if (heroEnabled) (1f - titleHandoff * 1.15f).coerceIn(0f, 1f) else 1f
+    val titleFontSp = 30f + (22f - 30f) * p
+    return HeroHeaderCollapseMetrics(
+        extraHeightDp = extraHeightDp,
+        bannerAlpha = bannerAlpha,
+        bannerParallaxDp = bannerParallaxDp,
+        overlayAlpha = overlayAlpha,
+        chromeDarkBlend = chromeDarkBlend,
+        topBarBgAlpha = topBarBgAlpha,
+        titleHandoff = titleHandoff,
+        bodyTitleAlpha = bodyTitleAlpha,
+        titleFontSp = titleFontSp,
+    )
+}
+
+/**
+ * Pure 1:1 scroll-consumption step for collapsible hero headers.
+ * Returns `(newOffsetPx, consumedDeltaY)` where `deltaY < 0` collapses and `deltaY > 0` expands.
+ */
+fun computeHeroCollapseDelta(
+    currentOffsetPx: Float,
+    maxCollapsePx: Float,
+    deltaY: Float,
+): Pair<Float, Float> {
+    val safeMax = maxCollapsePx.coerceAtLeast(0f)
+    val safeCurrent = currentOffsetPx.coerceIn(0f, safeMax)
+    val next = (safeCurrent - deltaY).coerceIn(0f, safeMax)
+    val consumedY = safeCurrent - next
+    return next to consumedY
+}
+
+/**
+ * CoordinatorLayout-style nested scroll state for [FluentCollapsingHeroHeader]:
+ * - Consumes upward scroll (`deltaY < 0`) strictly 1:1 before inner lists scroll.
+ * - Re-expands on downward scroll (`deltaY > 0`) once the inner list reaches its top.
+ * - Gently snaps half-collapsed states on fling end so headers never stall halfway.
+ */
+@Stable
+class FluentHeroCollapseState(
+    maxCollapsePx: Float,
+    initialCollapsed: Boolean,
+    private val scope: CoroutineScope,
+) {
+    var maxCollapsePx: Float = maxCollapsePx.coerceAtLeast(1f)
+        internal set
+    var enabled: Boolean = true
+        internal set
+    var offsetPx by mutableFloatStateOf(if (initialCollapsed) this.maxCollapsePx else 0f)
+        private set
+    private var settleJob: Job? = null
+
+    val progress: Float
+        get() = if (maxCollapsePx <= 0f) 1f else (offsetPx / maxCollapsePx).coerceIn(0f, 1f)
+
+    val isCollapsed: Boolean
+        get() = progress >= 0.5f
+
+    fun snapTo(collapsed: Boolean) {
+        settleJob?.cancel()
+        offsetPx = if (collapsed) maxCollapsePx else 0f
+    }
+
+    fun animateTo(collapsed: Boolean, initialVelocityPx: Float = 0f) {
+        settleJob?.cancel()
+        val start = offsetPx
+        val target = if (collapsed) maxCollapsePx else 0f
+        if (kotlin.math.abs(target - start) < 0.5f) {
+            offsetPx = target
+            return
+        }
+        settleJob = scope.launch {
+            Animatable(start).animateTo(
+                targetValue = target,
+                initialVelocity = initialVelocityPx,
+                animationSpec = spring(dampingRatio = 0.92f, stiffness = 420f, visibilityThreshold = 0.5f),
+            ) {
+                offsetPx = value.coerceIn(0f, maxCollapsePx)
+            }
+        }
+    }
+
+    fun consumeBannerDrag(deltaY: Float) {
+        if (!enabled) return
+        settleJob?.cancel()
+        val (next, _) = computeHeroCollapseDelta(offsetPx, maxCollapsePx, deltaY)
+        offsetPx = next
+    }
+
+    fun settleBannerDrag(velocityY: Float) {
+        if (!enabled) return
+        val shouldCollapse = when {
+            velocityY < -250f -> true
+            velocityY > 250f -> false
+            else -> progress >= 0.45f
+        }
+        animateTo(shouldCollapse, initialVelocityPx = -velocityY)
+    }
+
+    val nestedScrollConnection: NestedScrollConnection = object : NestedScrollConnection {
+        override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+            if (!enabled || available.y >= 0f || offsetPx >= maxCollapsePx) return Offset.Zero
+            settleJob?.cancel()
+            val (next, consumedY) = computeHeroCollapseDelta(offsetPx, maxCollapsePx, available.y)
+            offsetPx = next
+            return Offset(0f, consumedY)
+        }
+
+        override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+            if (!enabled || available.y <= 0f || offsetPx <= 0f) return Offset.Zero
+            settleJob?.cancel()
+            val (next, consumedY) = computeHeroCollapseDelta(offsetPx, maxCollapsePx, available.y)
+            offsetPx = next
+            return Offset(0f, consumedY)
+        }
+
+        override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
+            if (enabled && offsetPx > 1f && offsetPx < maxCollapsePx - 1f) {
+                val shouldCollapse = when {
+                    available.y < -250f -> true
+                    available.y > 250f -> false
+                    else -> progress >= 0.45f
+                }
+                animateTo(shouldCollapse, initialVelocityPx = -available.y)
+            }
+            return Velocity.Zero
+        }
+    }
+}
+
+@Composable
+fun rememberFluentHeroCollapseState(
+    maxCollapseDp: Dp = FLUENT_HERO_COLLAPSE_TRAVEL_DP.dp,
+    initialCollapsed: Boolean = false,
+    enabled: Boolean = true,
+): FluentHeroCollapseState {
+    val density = LocalDensity.current
+    val maxPx = with(density) { maxCollapseDp.toPx() }.coerceAtLeast(1f)
+    val scope = rememberCoroutineScope()
+    val state = remember(scope) {
+        FluentHeroCollapseState(
+            maxCollapsePx = maxPx,
+            initialCollapsed = initialCollapsed,
+            scope = scope,
+        )
+    }
+    state.maxCollapsePx = maxPx
+    state.enabled = enabled
+    return state
+}
 
 /**
  * Scroll-driven visual metrics for the X (Twitter) iOS-style profile header used on

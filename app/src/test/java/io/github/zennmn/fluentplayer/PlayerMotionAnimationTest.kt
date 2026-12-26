@@ -3,9 +3,12 @@ package io.github.zennmn.fluentplayer
 import androidx.compose.animation.core.SpringSpec
 import androidx.compose.animation.core.TweenSpec
 import androidx.compose.ui.geometry.Offset
+import io.github.zennmn.fluentplayer.ui.components.FLUENT_HERO_COLLAPSE_TRAVEL_DP
 import io.github.zennmn.fluentplayer.ui.components.MeiloXMotionConstants
 import io.github.zennmn.fluentplayer.ui.components.MorphRect
 import io.github.zennmn.fluentplayer.ui.components.MotionCurvePreset
+import io.github.zennmn.fluentplayer.ui.components.computeHeroCollapseDelta
+import io.github.zennmn.fluentplayer.ui.components.computeHeroHeaderCollapseMetrics
 import io.github.zennmn.fluentplayer.ui.components.computeHeroTitleHandoff
 import io.github.zennmn.fluentplayer.ui.components.computeXProfileHeaderMetrics
 import io.github.zennmn.fluentplayer.ui.components.fluentDrillTransition
@@ -15,6 +18,8 @@ import io.github.zennmn.fluentplayer.ui.components.meiloXArtworkVisualFrame
 import io.github.zennmn.fluentplayer.ui.components.meiloXBackgroundAlpha
 import io.github.zennmn.fluentplayer.ui.components.meiloXClosingDragFrame
 import io.github.zennmn.fluentplayer.ui.components.meiloXContainerRect
+import io.github.zennmn.fluentplayer.ui.components.meiloXContainerSyncedRect
+import io.github.zennmn.fluentplayer.ui.components.meiloXCoverBloomAlpha
 import io.github.zennmn.fluentplayer.ui.components.meiloXCoverPlaybackSpec
 import io.github.zennmn.fluentplayer.ui.components.meiloXFullContentAlpha
 import io.github.zennmn.fluentplayer.ui.components.meiloXLyricMorphSpring
@@ -25,6 +30,7 @@ import io.github.zennmn.fluentplayer.ui.components.meiloXReleaseFrame
 import io.github.zennmn.fluentplayer.ui.components.meiloXSharedInfoOffset
 import io.github.zennmn.fluentplayer.ui.components.meiloXSheetFrame
 import io.github.zennmn.fluentplayer.ui.components.meiloXSheetSpring
+import io.github.zennmn.fluentplayer.ui.components.meiloXShellElevationDp
 import io.github.zennmn.fluentplayer.ui.components.normalizeRootRectToLocal
 import io.github.zennmn.fluentplayer.ui.components.profile
 import org.junit.Assert.assertEquals
@@ -306,5 +312,80 @@ class PlayerMotionAnimationTest {
         assertEquals(1f, meiloXLyricsAlpha(0.90f), 1e-4f)
         assertEquals(14f, meiloXLyricsTranslationY(0.5f, 28f), 1e-4f)
         assertEquals(0f, meiloXLyricsTranslationY(1f, 28f), 1e-4f)
+    }
+
+    @Test
+    fun meiloXCoverBloomAlphaRampsSmoothly() {
+        assertEquals(0f, meiloXCoverBloomAlpha(0f), 1e-4f)
+        assertEquals(0f, meiloXCoverBloomAlpha(0.05f), 1e-4f)
+        val p50 = meiloXCoverBloomAlpha(0.50f)
+        val p75 = meiloXCoverBloomAlpha(0.75f)
+        assertTrue(p50 in 0.45f..0.60f)
+        assertTrue(p75 > p50 && p75 < 1f)
+        assertEquals(1f, meiloXCoverBloomAlpha(0.92f), 1e-4f)
+        assertEquals(1f, meiloXCoverBloomAlpha(1f), 1e-4f)
+    }
+
+    @Test
+    fun meiloXShellElevationAndContainerSyncedRectPreventPopsAndTeleports() {
+        assertEquals(0f, meiloXShellElevationDp(0f, isClosingDrag = false, closingCornerDp = 8f), 1e-4f)
+        assertEquals(14f, meiloXShellElevationDp(0.5f, isClosingDrag = false, closingCornerDp = 4f), 1e-4f)
+        assertEquals(0f, meiloXShellElevationDp(1f, isClosingDrag = false, closingCornerDp = 0f), 1e-4f)
+        assertEquals(7f, meiloXShellElevationDp(0.9f, isClosingDrag = true, closingCornerDp = 12f), 1e-4f)
+
+        val startCover = MorphRect(left = 30f, top = 1820f, width = 84f, height = 84f, cornerDp = 4f)
+        val endCover = MorphRect(left = 100f, top = 300f, width = 600f, height = 600f, cornerDp = 12f)
+        val atIdle = meiloXContainerSyncedRect(startCover, endCover, startContainerTop = 1800f, endContainerTop = 0f, currentContainerTop = 1800f, progress = 0f)
+        assertEquals(1820f, atIdle.top, 1e-4f)
+
+        // During pull-down release (`morph = 1f`, shell top shifted down to 320px), cover stays glued to shell
+        val atRelease = meiloXContainerSyncedRect(startCover, endCover, startContainerTop = 1800f, endContainerTop = 0f, currentContainerTop = 320f, progress = 1f)
+        assertEquals(620f, atRelease.top, 1e-4f)
+        assertEquals(600f, atRelease.width, 1e-4f)
+    }
+
+    @Test
+    fun heroCollapseDeltaConsumesStrictlyOneToOne() {
+        val (up1, consumedUp1) = computeHeroCollapseDelta(currentOffsetPx = 0f, maxCollapsePx = 300f, deltaY = -120f)
+        assertEquals(120f, up1, 1e-4f)
+        assertEquals(-120f, consumedUp1, 1e-4f)
+
+        val (up2, consumedUp2) = computeHeroCollapseDelta(currentOffsetPx = 250f, maxCollapsePx = 300f, deltaY = -120f)
+        assertEquals(300f, up2, 1e-4f)
+        assertEquals(-50f, consumedUp2, 1e-4f)
+
+        val (down1, consumedDown1) = computeHeroCollapseDelta(currentOffsetPx = 80f, maxCollapsePx = 300f, deltaY = 120f)
+        assertEquals(0f, down1, 1e-4f)
+        assertEquals(80f, consumedDown1, 1e-4f)
+    }
+
+    @Test
+    fun heroHeaderCollapseMetricsAreStrictlyLinearWithNoFinalDiscontinuity() {
+        val m0 = computeHeroHeaderCollapseMetrics(0f, heroEnabled = true)
+        val m50 = computeHeroHeaderCollapseMetrics(0.5f, heroEnabled = true)
+        val m85 = computeHeroHeaderCollapseMetrics(0.85f, heroEnabled = true)
+        val m95 = computeHeroHeaderCollapseMetrics(0.95f, heroEnabled = true)
+        val m100 = computeHeroHeaderCollapseMetrics(1f, heroEnabled = true)
+
+        assertEquals(FLUENT_HERO_COLLAPSE_TRAVEL_DP, m0.extraHeightDp, 1e-4f)
+        assertEquals(FLUENT_HERO_COLLAPSE_TRAVEL_DP * 0.5f, m50.extraHeightDp, 1e-4f)
+        assertEquals(FLUENT_HERO_COLLAPSE_TRAVEL_DP * 0.15f, m85.extraHeightDp, 1e-4f)
+        assertEquals(FLUENT_HERO_COLLAPSE_TRAVEL_DP * 0.05f, m95.extraHeightDp, 1e-4f)
+        assertEquals(0f, m100.extraHeightDp, 1e-4f)
+
+        // Smooth fade/blend progression with zero sudden jump
+        assertEquals(1f, m0.overlayAlpha, 1e-4f)
+        assertTrue(m50.overlayAlpha in 0.01f..0.15f)
+        assertEquals(0f, m100.overlayAlpha, 1e-4f)
+        assertEquals(0f, m0.chromeDarkBlend, 1e-4f)
+        assertTrue(m50.chromeDarkBlend in 0.3f..0.6f)
+        assertEquals(1f, m100.chromeDarkBlend, 1e-4f)
+        assertEquals(0f, m0.topBarBgAlpha, 1e-4f)
+        assertTrue(m50.topBarBgAlpha in 0.1f..0.4f)
+        assertEquals(1f, m100.topBarBgAlpha, 1e-4f)
+
+        val disabled = computeHeroHeaderCollapseMetrics(0f, heroEnabled = false)
+        assertEquals(0f, disabled.extraHeightDp, 1e-4f)
+        assertEquals(1f, disabled.bodyTitleAlpha, 1e-4f)
     }
 }

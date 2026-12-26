@@ -3,6 +3,7 @@ package io.github.zennmn.fluentplayer.ui.screens
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -51,11 +52,15 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import dev.chrisbanes.haze.rememberHazeState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -63,6 +68,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -81,7 +87,9 @@ import io.github.zennmn.fluentplayer.core.update.UpdateStatus
 import io.github.zennmn.fluentplayer.service.AudioOutputPipeline
 import io.github.zennmn.fluentplayer.ui.components.BlurPipeline
 import io.github.zennmn.fluentplayer.ui.components.CardRevealOrigin
+import io.github.zennmn.fluentplayer.ui.components.FLUENT_HERO_COLLAPSE_TRAVEL_DP
 import io.github.zennmn.fluentplayer.ui.components.FluentAboutPageContent
+import io.github.zennmn.fluentplayer.ui.components.conditionalHazeSource
 import io.github.zennmn.fluentplayer.ui.components.FluentAccentButton
 import io.github.zennmn.fluentplayer.ui.components.FluentBadge
 import io.github.zennmn.fluentplayer.ui.components.FluentCard
@@ -111,6 +119,7 @@ import io.github.zennmn.fluentplayer.ui.components.PlayerControlsStyle
 import io.github.zennmn.fluentplayer.ui.components.PlayerLayoutStyle
 import io.github.zennmn.fluentplayer.ui.components.fluentDrillTransition
 import io.github.zennmn.fluentplayer.ui.components.profile
+import io.github.zennmn.fluentplayer.ui.components.rememberFluentHeroCollapseState
 import io.github.zennmn.fluentplayer.ui.theme.FluentAccentPresets
 import io.github.zennmn.fluentplayer.ui.theme.FluentIcons
 import io.github.zennmn.fluentplayer.ui.theme.FluentTheme
@@ -251,19 +260,24 @@ fun SettingsScreen(
         return
     }
 
-    // Phone portrait: global WinUI 3 / FluentAvalonia shell with collapsible Figure 4 <-> Figure 5 hero header
-    var manualCollapsed by remember(selectedCategory, state.heroDefaultCollapsed) { mutableStateOf(state.heroDefaultCollapsed) }
+    // Phone portrait: NestedScroll-driven non-overlapping Column (zero jitter, zero 1-row jump, 1:1 finger lock)
+    val settingsHazeState = rememberHazeState()
+    val heroCollapseState = rememberFluentHeroCollapseState(
+        initialCollapsed = state.heroDefaultCollapsed,
+        enabled = state.heroTitleBarEnabled,
+    )
+    LaunchedEffect(selectedCategory, state.heroDefaultCollapsed, state.heroTitleBarEnabled) {
+        heroCollapseState.snapTo(if (!state.heroTitleBarEnabled) true else state.heroDefaultCollapsed)
+    }
+    val activeCollapseProgress = heroCollapseState.progress
     val rootListState = androidx.compose.foundation.lazy.rememberLazyListState()
     val detailScrollState = rememberScrollState()
-    val scrollCollapse = if (selectedCategory != null) {
-        (detailScrollState.value / 180f).coerceIn(0f, 1f)
-    } else {
-        if (rootListState.firstVisibleItemIndex > 0) 1f
-        else (rootListState.firstVisibleItemScrollOffset / 180f).coerceIn(0f, 1f)
-    }
-    val activeCollapseProgress = if (manualCollapsed) 1f else scrollCollapse
 
-    Column(modifier = modifier.fillMaxSize()) {
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .nestedScroll(heroCollapseState.nestedScrollConnection),
+    ) {
         FluentCollapsingHeroHeader(
             title = selectedCategory?.title ?: "应用设置",
             parentTitle = "设置",
@@ -279,8 +293,12 @@ fun SettingsScreen(
                 if (onOpenDrawer != null) onOpenDrawer()
                 else onSelectCategory(null)
             },
-            onToggleCollapse = { manualCollapsed = !manualCollapsed },
-            isManuallyCollapsed = manualCollapsed,
+            onToggleCollapse = { heroCollapseState.animateTo(!heroCollapseState.isCollapsed) },
+            isManuallyCollapsed = heroCollapseState.isCollapsed,
+            onBannerDragDelta = { heroCollapseState.consumeBannerDrag(it) },
+            onBannerDragStopped = { heroCollapseState.settleBannerDrag(it) },
+            hazeState = settingsHazeState,
+            acrylicEnabled = false,
             bannerBrandSubtitle = selectedCategory?.subtitle ?: "WinUI 3 / FluentAvalonia 风格 · 全局设置",
             trailingActions = {
                 if (selectedCategory != null && onOpenDrawer != null) {
@@ -305,6 +323,7 @@ fun SettingsScreen(
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f)
+                .conditionalHazeSource(settingsHazeState)
                 .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))
                 .padding(horizontal = hPad),
         ) { activeCat ->

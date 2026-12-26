@@ -114,6 +114,51 @@ fun meiloXFullContentAlpha(progress: Float): Float {
 }
 
 /**
+ * Smoothstep edge aura (bloom) ramp for the flying album cover during MiniPlayer -> NowPlaying expansion.
+ * Starts cleanly at `0f` (`<= 0.05f`), reaches ~50% midway, and finishes smoothly at `0.92f` so the
+ * aura blooms continuously throughout the lift instead of surging at the very end.
+ */
+fun meiloXCoverBloomAlpha(progress: Float): Float {
+    val t = ((progress - 0.05f) / 0.87f).coerceIn(0f, 1f)
+    return t * t * (3f - 2f * t)
+}
+
+/**
+ * Smooth shell elevation curve: `0.dp` at both idle (`p = 0f`) and full screen (`p = 1f`),
+ * peaking gently at `14.dp` mid-flight so frame 0 matches the idle MiniPlayer with zero pop.
+ */
+fun meiloXShellElevationDp(
+    progress: Float,
+    isClosingDrag: Boolean,
+    closingCornerDp: Float,
+): Float = if (isClosingDrag) {
+    14f * (closingCornerDp / MeiloXMotionConstants.PlayerClosingMaxCornerDp).coerceIn(0f, 1f)
+} else {
+    val p = progress.coerceIn(0f, 1f)
+    14f * 4f * p * (1f - p)
+}
+
+/**
+ * Container-relative vertical interpolation for flying cover & title overlays:
+ * pins vertical coordinates to `currentContainerTop` so dual-channel pull-down releases
+ * never teleport vertically when `morph` hands ownership back to the full player.
+ */
+fun meiloXContainerSyncedRect(
+    startRect: MorphRect,
+    endRect: MorphRect,
+    startContainerTop: Float,
+    endContainerTop: Float,
+    currentContainerTop: Float,
+    progress: Float,
+): MorphRect {
+    val base = lerpMorphRect(startRect, endRect, progress)
+    val startLocalTop = startRect.top - startContainerTop
+    val endLocalTop = endRect.top - endContainerTop
+    val syncedTop = currentContainerTop + startLocalTop + (endLocalTop - startLocalTop) * progress
+    return base.copy(top = syncedTop)
+}
+
+/**
  * Hybrid container-transform spring:
  * - In `FLUENT_2`, `CURVE_DEMO_POWER`, and `MEILOX_APPLE`: MeiloX native no-bounce (`1.0 / 300f`).
  * - In `CURVE_DEMO_SPRING`: relaxed damping (`0.78 / 300f`) so brisk spring rebound stays perceptible.

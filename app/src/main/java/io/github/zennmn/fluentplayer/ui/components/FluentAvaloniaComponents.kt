@@ -19,7 +19,10 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -41,6 +44,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredHeight
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
@@ -71,11 +75,14 @@ import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp as lerpColor
 import androidx.compose.ui.graphics.vector.ImageVector
+import dev.chrisbanes.haze.HazeState
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
@@ -153,6 +160,7 @@ fun FluentWinUiTopBar(
     childTitle: String? = null,
     showBackButton: Boolean = false,
     overDarkBanner: Boolean = false,
+    chromeDarkBlend: Float? = null,
     backgroundColor: Color = Color.Transparent,
     showBottomDivider: Boolean = false,
     onToggleCollapse: (() -> Unit)? = null,
@@ -162,8 +170,11 @@ fun FluentWinUiTopBar(
     trailingActions: @Composable RowScope.() -> Unit = {},
 ) {
     val colors = FluentTheme.colors
-    val fgPrimary = if (overDarkBanner) Color(0xFFF5F7FA) else colors.textPrimary
-    val fgSecondary = if (overDarkBanner) Color(0xCCF5F7FA) else colors.textSecondary
+    val darkBlend = (chromeDarkBlend ?: if (overDarkBanner) 0f else 1f).coerceIn(0f, 1f)
+    val fgPrimary = lerpColor(Color(0xFFF5F7FA), colors.textPrimary, darkBlend)
+    val fgSecondary = lerpColor(Color(0xCCF5F7FA), colors.textSecondary, darkBlend)
+    val iconBadgeBg = lerpColor(Color.White.copy(alpha = 0.18f), colors.accentContainer, darkBlend)
+    val iconBadgeTint = lerpColor(Color.White, colors.accent, darkBlend)
     val btnHoverBg = Color.Transparent
 
     Column(
@@ -202,13 +213,13 @@ fun FluentWinUiTopBar(
                 modifier = Modifier
                     .size(21.dp)
                     .clip(RoundedCornerShape(5.dp))
-                    .background(if (overDarkBanner) Color.White.copy(alpha = 0.18f) else colors.accentContainer),
+                    .background(iconBadgeBg),
                 contentAlignment = Alignment.Center,
             ) {
                 FluentIcon(
                     imageVector = parentIcon,
                     contentDescription = null,
-                    tint = if (overDarkBanner) Color.White else colors.accent,
+                    tint = iconBadgeTint,
                     modifier = Modifier.size(13.dp),
                 )
             }
@@ -254,7 +265,7 @@ fun FluentWinUiTopBar(
                         )
                     }
                 }
-                if (stickyTitle != null && handoff > 0.01f) {
+                if (stickyTitle != null) {
                     FluentText(
                         text = stickyTitle,
                         style = FluentTheme.typography.bodyStrong.copy(fontSize = 15.5.sp, fontWeight = FontWeight.SemiBold),
@@ -426,8 +437,8 @@ fun FluentRibbonHeroArtwork(
 
 /**
  * Global ClassIsland / FluentAvalonia collapsible hero header:
- * - Expanded (`collapseProgress == 0f`, Figure 4): tall artwork banner + smooth bottom blend to `micaBase` + large title.
- * - Collapsed (`collapseProgress == 1f`, Figure 5): compact WinUI 3 top bar + clean title directly over `micaBase`.
+ * - Strictly continuous 1:1 scroll-locked collapse with zero conditional layout unmounts (no final-segment flash).
+ * - Solid `micaBase` backing behind hero banner + frosted/solid shield behind `bottomBarContent` so cards never bleed through.
  */
 @Composable
 fun FluentCollapsingHeroHeader(
@@ -446,6 +457,10 @@ fun FluentCollapsingHeroHeader(
     showBackButton: Boolean = false,
     onToggleCollapse: (() -> Unit)? = null,
     isManuallyCollapsed: Boolean = false,
+    onBannerDragDelta: ((Float) -> Unit)? = null,
+    onBannerDragStopped: ((Float) -> Unit)? = null,
+    hazeState: HazeState? = null,
+    acrylicEnabled: Boolean = false,
     titleBadges: @Composable RowScope.() -> Unit = {},
     trailingActions: @Composable RowScope.() -> Unit = {},
     bannerBrandSubtitle: String? = null,
@@ -453,136 +468,214 @@ fun FluentCollapsingHeroHeader(
     bottomBarContent: (@Composable ColumnScope.() -> Unit)? = null,
 ) {
     val colors = FluentTheme.colors
+    val metrics = computeHeroHeaderCollapseMetrics(collapseProgress = collapseProgress, heroEnabled = heroEnabled)
     val effectiveProgress = if (heroEnabled) collapseProgress.coerceIn(0f, 1f) else 1f
-    val bannerHeight = lerp(208.dp, 0.dp, effectiveProgress)
-    val bannerAlpha = (1f - effectiveProgress * 1.15f).coerceIn(0f, 1f)
-    val showDarkTopChrome = heroEnabled && effectiveProgress < 0.55f
-    val titleHandoff = if (heroEnabled) computeHeroTitleHandoff(effectiveProgress) else 0f
-    val topBarBg = if (effectiveProgress > 0.55f) {
-        colors.flyoutSurface.copy(alpha = ((effectiveProgress - 0.55f) / 0.45f).coerceIn(0f, 0.94f))
-    } else Color.Transparent
-    val titleFontSize = lerp(30.sp, 22.sp, effectiveProgress)
-    val titleTopGap = if (heroEnabled) lerp(if (heroOverlayContent != null) 144.dp else 132.dp, 0.dp, effectiveProgress) else 4.dp
+    val bannerAlpha = metrics.bannerAlpha
+    val showDarkTopChrome = heroEnabled && metrics.chromeDarkBlend < 0.5f
+    val topBarBg = if (heroEnabled) colors.micaBase.copy(alpha = metrics.topBarBgAlpha) else Color.Transparent
+    val bannerDragMod = if (heroEnabled && onBannerDragDelta != null) {
+        Modifier.draggable(
+            orientation = Orientation.Vertical,
+            state = rememberDraggableState { delta -> onBannerDragDelta(delta) },
+            onDragStopped = { velocity -> onBannerDragStopped?.invoke(velocity) },
+        )
+    } else Modifier
 
     Column(modifier = modifier.fillMaxWidth()) {
-        Box(modifier = Modifier.fillMaxWidth()) {
-            // Optional elevated hero banner layer (Figure 4) with true alpha DstIn bottom fade into real Mica background
-            if (heroEnabled && bannerHeight > 1.dp) {
+        if (heroEnabled) {
+            Box(modifier = Modifier.fillMaxWidth().then(bannerDragMod)) {
+                // Solid Mica backing + clipped fading/parallax banner layer (never bleeds behind bottomBarContent)
                 Box(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .height(bannerHeight + 48.dp)
-                        .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
-                        .drawWithContent {
-                            drawContent()
-                            drawRect(
-                                brush = Brush.verticalGradient(
-                                    colorStops = arrayOf(
-                                        0f to Color.Black,
-                                        0.42f to Color.Black,
-                                        0.68f to Color.Black.copy(alpha = 0.58f),
-                                        0.86f to Color.Black.copy(alpha = 0.16f),
-                                        1f to Color.Transparent,
-                                    ),
-                                ),
-                                blendMode = BlendMode.DstIn,
-                            )
-                        },
+                        .matchParentSize()
+                        .background(colors.micaBase)
+                        .clipToBounds(),
                 ) {
-                    val showImage = bannerBitmap != null &&
-                        (bannerMode == HeroBannerMode.CURRENT_ARTWORK || bannerMode == HeroBannerMode.CUSTOM_IMAGE)
-                    when {
-                        showImage -> {
-                            Image(
-                                bitmap = bannerBitmap.asImageBitmap(),
-                                contentDescription = null,
-                                contentScale = ContentScale.Crop,
-                                alpha = bannerAlpha,
-                                modifier = Modifier.fillMaxSize(),
-                            )
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .background(
-                                        Brush.verticalGradient(
+                    if (bannerAlpha > 0.005f) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .graphicsLayer {
+                                    compositingStrategy = CompositingStrategy.Offscreen
+                                    translationY = -metrics.bannerParallaxDp.dp.toPx()
+                                    alpha = bannerAlpha
+                                }
+                                .drawWithContent {
+                                    drawContent()
+                                    drawRect(
+                                        brush = Brush.verticalGradient(
                                             colorStops = arrayOf(
-                                                0f to Color.Black.copy(alpha = 0.48f * bannerAlpha),
-                                                0.52f to Color.Black.copy(alpha = 0.24f * bannerAlpha),
+                                                0f to Color.Black,
+                                                0.48f to Color.Black,
+                                                0.76f to Color.Black.copy(alpha = 0.54f),
+                                                0.94f to Color.Black.copy(alpha = 0.14f),
                                                 1f to Color.Transparent,
                                             ),
                                         ),
-                                    ),
-                            )
-                        }
-                        bannerMode == HeroBannerMode.GRADIENT_ONLY -> {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .background(
-                                        Brush.linearGradient(
-                                            listOf(
-                                                colors.accent.copy(alpha = 0.92f * bannerAlpha),
-                                                colors.accentLight.copy(alpha = 0.62f * bannerAlpha),
-                                                colors.accent.copy(alpha = 0.28f * bannerAlpha),
+                                        blendMode = BlendMode.DstIn,
+                                    )
+                                },
+                        ) {
+                            val showImage = bannerBitmap != null &&
+                                (bannerMode == HeroBannerMode.CURRENT_ARTWORK || bannerMode == HeroBannerMode.CUSTOM_IMAGE)
+                            when {
+                                showImage -> {
+                                    Image(
+                                        bitmap = bannerBitmap.asImageBitmap(),
+                                        contentDescription = null,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize(),
+                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .background(
+                                                Brush.verticalGradient(
+                                                    colorStops = arrayOf(
+                                                        0f to Color.Black.copy(alpha = 0.48f),
+                                                        0.52f to Color.Black.copy(alpha = 0.24f),
+                                                        1f to Color.Transparent,
+                                                    ),
+                                                ),
                                             ),
+                                    )
+                                }
+                                bannerMode == HeroBannerMode.GRADIENT_ONLY -> {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .background(
+                                                Brush.linearGradient(
+                                                    listOf(
+                                                        colors.accent.copy(alpha = 0.92f),
+                                                        colors.accentLight.copy(alpha = 0.62f),
+                                                        colors.accent.copy(alpha = 0.28f),
+                                                    ),
+                                                ),
+                                            ),
+                                    )
+                                }
+                                else -> {
+                                    FluentRibbonHeroArtwork(
+                                        accentColor = colors.accent,
+                                        accentLight = colors.accentLight,
+                                        quotes = ribbonQuotes,
+                                        modifier = Modifier.fillMaxSize(),
+                                    )
+                                }
+                            }
+
+                            if (heroOverlayContent == null && bannerBrandSubtitle != null && !showImage && bannerMode == HeroBannerMode.DEFAULT_RIBBON && metrics.overlayAlpha > 0.005f) {
+                                Column(
+                                    modifier = Modifier
+                                        .align(Alignment.TopStart)
+                                        .statusBarsPadding()
+                                        .graphicsLayer { alpha = metrics.overlayAlpha }
+                                        .padding(start = 18.dp, top = 56.dp, end = 18.dp),
+                                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                                ) {
+                                    FluentText(
+                                        text = "FluentLyric · 无限可能",
+                                        style = FluentTheme.typography.title.copy(
+                                            fontSize = 18.sp,
+                                            fontWeight = FontWeight.SemiBold,
                                         ),
-                                    ),
-                            )
-                        }
-                        else -> {
-                            FluentRibbonHeroArtwork(
-                                accentColor = colors.accent,
-                                accentLight = colors.accentLight,
-                                quotes = ribbonQuotes,
-                                modifier = Modifier.fillMaxSize(),
-                            )
+                                        color = Color.White.copy(alpha = 0.94f),
+                                        maxLines = 1,
+                                    )
+                                    FluentText(
+                                        text = bannerBrandSubtitle,
+                                        style = FluentTheme.typography.caption.copy(fontSize = 11.5.sp),
+                                        color = Color.White.copy(alpha = 0.72f),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
                         }
                     }
+                }
 
-                    // Optional default brand caption when no custom overlay is provided
-                    if (heroOverlayContent == null && bannerBrandSubtitle != null && !showImage && bannerMode == HeroBannerMode.DEFAULT_RIBBON && effectiveProgress < 0.4f) {
-                        Column(
+                // Foreground WinUI 3 top bar + strictly linear collapsible slot (ZERO conditional unmounts)
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    FluentWinUiTopBar(
+                        parentTitle = parentTitle,
+                        childTitle = childTitle,
+                        parentIcon = parentIcon,
+                        versionText = versionText,
+                        onNavigationClick = onNavigationClick,
+                        showBackButton = showBackButton,
+                        overDarkBanner = showDarkTopChrome,
+                        chromeDarkBlend = metrics.chromeDarkBlend,
+                        backgroundColor = topBarBg,
+                        showBottomDivider = false,
+                        onToggleCollapse = onToggleCollapse,
+                        isCollapsed = isManuallyCollapsed || effectiveProgress >= 0.9f,
+                        stickyTitle = title,
+                        stickyTitleHandoffProgress = metrics.titleHandoff,
+                        trailingActions = trailingActions,
+                    )
+
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(metrics.extraHeightDp.dp)
+                            .clipToBounds(),
+                    ) {
+                        if (heroOverlayContent != null && metrics.overlayAlpha > 0.005f) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopStart)
+                                    .fillMaxWidth()
+                                    .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))
+                                    .graphicsLayer {
+                                        alpha = metrics.overlayAlpha
+                                        translationY = -14.dp.toPx() * (1f - metrics.overlayAlpha)
+                                    }
+                                    .padding(horizontal = 16.dp, vertical = 4.dp),
+                                content = heroOverlayContent,
+                            )
+                        }
+
+                        // Fixed 28.sp GPU-scaled display title inside requiredHeight(46.dp) — zero reflow, zero squash
+                        Row(
                             modifier = Modifier
-                                .align(Alignment.TopStart)
-                                .statusBarsPadding()
-                                .padding(start = 18.dp, top = 56.dp, end = 18.dp),
-                            verticalArrangement = Arrangement.spacedBy(3.dp),
+                                .align(Alignment.BottomStart)
+                                .fillMaxWidth()
+                                .requiredHeight(46.dp)
+                                .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))
+                                .graphicsLayer {
+                                    val s = 1f - 0.20f * effectiveProgress
+                                    scaleX = s
+                                    scaleY = s
+                                    transformOrigin = TransformOrigin(0f, 1f)
+                                    alpha = metrics.bodyTitleAlpha
+                                    translationY = -6.dp.toPx() * metrics.titleHandoff
+                                }
+                                .padding(horizontal = 16.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             FluentText(
-                                text = "FluentLyric · 无限可能",
-                                style = FluentTheme.typography.title.copy(
-                                    fontSize = 18.sp,
+                                text = title,
+                                style = FluentTheme.typography.display.copy(
+                                    fontSize = 28.sp,
+                                    lineHeight = 34.sp,
                                     fontWeight = FontWeight.SemiBold,
                                 ),
-                                color = Color.White.copy(alpha = 0.94f * bannerAlpha),
-                                maxLines = 1,
-                            )
-                            FluentText(
-                                text = bannerBrandSubtitle,
-                                style = FluentTheme.typography.caption.copy(fontSize = 11.5.sp),
-                                color = Color.White.copy(alpha = 0.72f * bannerAlpha),
+                                color = colors.textPrimary,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false),
                             )
+                            titleBadges()
                         }
                     }
                 }
             }
-
-            // Custom interactive overlay rendered outside DstIn mask so text & buttons stay 100% crisp
-            if (heroEnabled && heroOverlayContent != null && effectiveProgress < 0.65f) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(bannerHeight)
-                        .statusBarsPadding()
-                        .padding(top = 48.dp, bottom = 14.dp, start = 16.dp, end = 16.dp),
-                    content = heroOverlayContent,
-                )
-            }
-
-            // Foreground WinUI 3 top bar + page title
-            Column(modifier = Modifier.fillMaxWidth()) {
+        } else {
+            // Compact non-hero mode (e.g., LibraryScreen): unified frosted/Mica chrome
+            val compactHeaderContent: @Composable ColumnScope.() -> Unit = {
                 FluentWinUiTopBar(
                     parentTitle = parentTitle,
                     childTitle = childTitle,
@@ -590,59 +683,101 @@ fun FluentCollapsingHeroHeader(
                     versionText = versionText,
                     onNavigationClick = onNavigationClick,
                     showBackButton = showBackButton,
-                    overDarkBanner = showDarkTopChrome,
-                    backgroundColor = topBarBg,
-                    showBottomDivider = effectiveProgress >= 0.98f && bottomBarContent == null,
-                    onToggleCollapse = if (heroEnabled) onToggleCollapse else null,
-                    isCollapsed = isManuallyCollapsed || effectiveProgress >= 0.9f,
-                    stickyTitle = if (heroEnabled) title else null,
-                    stickyTitleHandoffProgress = titleHandoff,
+                    overDarkBanner = false,
+                    chromeDarkBlend = 1f,
+                    backgroundColor = Color.Transparent,
+                    showBottomDivider = false,
+                    onToggleCollapse = null,
+                    isCollapsed = true,
                     trailingActions = trailingActions,
                 )
-
-                Spacer(Modifier.height(titleTopGap))
-
-                val bodyTitleAlpha = if (heroEnabled) (1f - titleHandoff * 1.25f).coerceIn(0f, 1f) else 1f
-                if (bodyTitleAlpha > 0.01f) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))
-                            .graphicsLayer {
-                                alpha = bodyTitleAlpha
-                                translationY = -12.dp.toPx() * titleHandoff
-                            }
-                            .padding(horizontal = 16.dp, vertical = lerp(4.dp, 0.dp, titleHandoff)),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        FluentText(
-                            text = title,
-                            style = FluentTheme.typography.display.copy(
-                                fontSize = titleFontSize,
-                                lineHeight = titleFontSize * 1.24f,
-                                fontWeight = FontWeight.SemiBold,
-                            ),
-                            color = colors.textPrimary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false),
-                        )
-                        titleBadges()
-                    }
+                Spacer(Modifier.height(4.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))
+                        .padding(horizontal = 16.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    FluentText(
+                        text = title,
+                        style = FluentTheme.typography.display.copy(
+                            fontSize = 22.sp,
+                            lineHeight = 22.sp * 1.24f,
+                            fontWeight = FontWeight.SemiBold,
+                        ),
+                        color = colors.textPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    titleBadges()
                 }
+            }
+            if (acrylicEnabled && hazeState != null) {
+                FluentAcrylicSurface(
+                    acrylicEnabled = true,
+                    hazeState = hazeState,
+                    blurRadius = 24.dp,
+                    tintColor = colors.micaBase.copy(alpha = 0.90f),
+                    showTopHighlight = false,
+                    showBottomDivider = false,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(modifier = Modifier.fillMaxWidth(), content = compactHeaderContent)
+                }
+            } else {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(colors.micaBase),
+                    content = compactHeaderContent,
+                )
             }
         }
 
+        // Shielded bottom sub-tab / search bar surface so scrolled cards never bleed behind controls (Fig 1 fix)
         if (bottomBarContent != null) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))
-                    .padding(horizontal = 16.dp)
-                    .padding(top = 4.dp, bottom = 8.dp),
-                content = bottomBarContent,
-            )
+            if (acrylicEnabled && hazeState != null) {
+                FluentAcrylicSurface(
+                    acrylicEnabled = true,
+                    hazeState = hazeState,
+                    blurRadius = 24.dp,
+                    tintColor = colors.micaBase.copy(alpha = 0.90f),
+                    showTopHighlight = false,
+                    showBottomDivider = true,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))
+                            .padding(horizontal = 16.dp)
+                            .padding(top = 4.dp, bottom = 8.dp),
+                        content = bottomBarContent,
+                    )
+                }
+            } else {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(colors.micaBase),
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))
+                            .padding(horizontal = 16.dp)
+                            .padding(top = 4.dp, bottom = 8.dp),
+                        content = bottomBarContent,
+                    )
+                    FluentDivider(color = colors.divider)
+                }
+            }
+        } else if (heroEnabled) {
+            FluentDivider(color = colors.divider.copy(alpha = metrics.topBarBgAlpha))
+        } else {
             FluentDivider(color = colors.divider)
         }
     }

@@ -120,6 +120,7 @@ import io.github.zennmn.fluentplayer.core.RepeatMode
 import io.github.zennmn.fluentplayer.formatTime
 import io.github.zennmn.fluentplayer.ui.components.AnimatedPlayPauseIcon
 import io.github.zennmn.fluentplayer.ui.components.BlurPipeline
+import io.github.zennmn.fluentplayer.ui.components.CoverArtworkBloom
 import io.github.zennmn.fluentplayer.ui.components.CoverSwipeCarousel
 import io.github.zennmn.fluentplayer.ui.components.FadingMarqueeText
 import io.github.zennmn.fluentplayer.ui.components.FluentAccentButton
@@ -153,14 +154,18 @@ import io.github.zennmn.fluentplayer.ui.components.fluentTabSlideTransition
 import io.github.zennmn.fluentplayer.ui.components.lerpMorphRect
 import io.github.zennmn.fluentplayer.ui.components.meiloXArtworkVisualFrame
 import io.github.zennmn.fluentplayer.ui.components.meiloXClosingDragFrame
+import io.github.zennmn.fluentplayer.ui.components.meiloXContainerSyncedRect
+import io.github.zennmn.fluentplayer.ui.components.meiloXCoverBloomAlpha
 import io.github.zennmn.fluentplayer.ui.components.meiloXCoverPlaybackSpec
 import io.github.zennmn.fluentplayer.ui.components.meiloXLyricMorphSpring
 import io.github.zennmn.fluentplayer.ui.components.meiloXLyricsAlpha
 import io.github.zennmn.fluentplayer.ui.components.meiloXLyricsTranslationY
+import io.github.zennmn.fluentplayer.ui.components.meiloXMiniContentAlpha
 import io.github.zennmn.fluentplayer.ui.components.meiloXReleaseFrame
 import io.github.zennmn.fluentplayer.ui.components.meiloXSharedInfoOffset
 import io.github.zennmn.fluentplayer.ui.components.meiloXSheetFrame
 import io.github.zennmn.fluentplayer.ui.components.meiloXSheetSpring
+import io.github.zennmn.fluentplayer.ui.components.meiloXShellElevationDp
 import io.github.zennmn.fluentplayer.ui.components.normalizeRootRectToLocal
 import io.github.zennmn.fluentplayer.ui.components.profile
 import io.github.zennmn.fluentplayer.ui.components.rememberAnimatedSliderFraction
@@ -211,6 +216,9 @@ fun NowPlayingDrawer(
     miniContainerCornerDp: Float = 8f,
     miniSurfaceColor: Color = Color(0xFF1F242D),
     miniBorderColor: Color = Color.White.copy(alpha = 0.14f),
+    miniArtworkBorderColor: Color = Color.White.copy(alpha = 0.16f),
+    miniHazeState: HazeState? = null,
+    miniBlurTarget: BlurTarget? = null,
     miniTitleColor: Color = Color.White,
     miniSubtitleColor: Color = Color.White.copy(alpha = 0.72f),
     externalDragOffsetPx: Float = 0f,
@@ -475,7 +483,7 @@ fun NowPlayingDrawer(
             }
         }
 
-        if (!isRendered && !isExternalDragging) return@BoxWithConstraints
+        if (!isRendered && !visible && !isExternalDragging) return@BoxWithConstraints
 
         val activeSourceContainer = frozenSourceContainer ?: resolveCurrentMiniContainer()
         val activeSourceArtwork = frozenSourceArtwork ?: miniArtworkRect
@@ -580,7 +588,7 @@ fun NowPlayingDrawer(
         var activeTitleLocalMorph by remember { mutableStateOf<MorphRect?>(null) }
         var activeTitleSp by remember { mutableFloatStateOf(22f) }
         var activeArtistSp by remember { mutableFloatStateOf(14f) }
-        val hideMorphArtwork = activeSourceArtwork != null && !isClosingDrag && sheetFrame.progress in 0.005f..0.985f
+        val hideMorphArtwork = activeSourceArtwork != null && !isClosingDrag && sheetFrame.progress < 0.985f
         val updateCoverRect: (Rect, Float) -> Unit = { rect, corner ->
             // Ignore scaled bounds while the container shell is morphing to prevent size poisoning.
             if (rect.width > 1f && rect.height > 1f && sheetFrame.progress >= 0.995f && !isClosingDrag && !isReleasingFromDrag) {
@@ -620,74 +628,89 @@ fun NowPlayingDrawer(
                     height = with(density) { sheetFrame.container.height.toDp() },
                 )
                 .shadow(
-                    elevation = if (sheetFrame.progress < 0.995f || isClosingDrag) (16f * (1f - sheetFrame.progress * 0.4f)).dp else 0.dp,
+                    elevation = meiloXShellElevationDp(
+                        progress = sheetFrame.progress,
+                        isClosingDrag = isClosingDrag,
+                        closingCornerDp = sheetFrame.container.cornerDp,
+                    ).dp,
                     shape = shellShape,
                     ambientColor = Color.Black.copy(alpha = 0.35f),
                     spotColor = Color.Black.copy(alpha = 0.35f),
                 )
                 .clip(shellShape),
         ) {
-            // Shell Layer 1: Mini surface base & inline controls fading out by p = 0.80f
+            // Shell Layer 1: Exact FluentMiniPlayerBar visual parity (Acrylic + 2.5dp top progress bar + Column layout)
             if (sheetFrame.progress < 0.999f && !isClosingDrag) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(miniSurfaceColor)
-                        .border(1.dp, miniBorderColor.copy(alpha = (1f - sheetFrame.backgroundAlpha).coerceIn(0f, 1f)), shellShape),
-                )
-                if (sheetFrame.miniContentAlpha > 0.01f) {
-                    val miniProgress = if (state.durationMs > 0L) {
-                        (state.positionMs.toFloat() / state.durationMs.toFloat()).coerceIn(0f, 1f)
-                    } else 0f
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .graphicsLayer { alpha = sheetFrame.miniContentAlpha },
-                    ) {
-                        Box(
+                FluentAcrylicSurface(
+                    acrylicEnabled = state.acrylicEnabled,
+                    hazeState = miniHazeState,
+                    blurTarget = miniBlurTarget,
+                    blurRadius = 28.dp,
+                    shape = shellShape,
+                    borderColor = miniBorderColor.copy(alpha = (1f - sheetFrame.backgroundAlpha).coerceIn(0f, 1f)),
+                    borderWidth = 1.dp,
+                    ambientColor = state.artworkSeedColor ?: FluentTheme.colors.accent,
+                    showTopHighlight = true,
+                    modifier = Modifier.fillMaxSize(),
+                ) {
+                    if (sheetFrame.miniContentAlpha > 0.01f) {
+                        val miniProgress = if (state.durationMs > 0L) {
+                            (state.positionMs.toFloat() / state.durationMs.toFloat()).coerceIn(0f, 1f)
+                        } else 0f
+                        Column(
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .height(2.5.dp)
-                                .background(miniTitleColor.copy(alpha = 0.08f)),
+                                .fillMaxSize()
+                                .graphicsLayer { alpha = sheetFrame.miniContentAlpha },
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .fillMaxWidth(miniProgress)
+                                    .fillMaxWidth()
                                     .height(2.5.dp)
-                                    .background(FluentTheme.colors.accent),
-                            )
-                        }
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 10.dp, vertical = 9.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            // Artwork slot left blank so the single flying artwork layer owns it strictly
-                            Spacer(Modifier.size(42.dp))
-                            Spacer(Modifier.width(10.dp))
-                            Spacer(Modifier.weight(1f))
-                            FluentIcon(
-                                imageVector = FluentIcons.Queue,
-                                contentDescription = null,
-                                tint = miniSubtitleColor,
-                                modifier = Modifier
-                                    .padding(horizontal = 8.dp)
-                                    .size(17.dp),
-                            )
-                            Box(
-                                modifier = Modifier
-                                    .size(36.dp)
-                                    .clip(RoundedCornerShape(FluentTheme.shapes.controlRadius))
-                                    .background(FluentTheme.colors.accent),
-                                contentAlignment = Alignment.Center,
+                                    .background(miniTitleColor.copy(alpha = 0.08f)),
                             ) {
-                                FluentIcon(
-                                    imageVector = if (state.isPlaying) FluentIcons.Pause else FluentIcons.Play,
-                                    contentDescription = null,
-                                    tint = FluentTheme.colors.onAccent,
-                                    modifier = Modifier.size(17.dp),
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth(miniProgress)
+                                        .height(2.5.dp)
+                                        .background(FluentTheme.colors.accent),
                                 )
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 10.dp, vertical = 9.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                // Artwork & title slots left blank so the single flying layer owns them strictly
+                                Spacer(Modifier.size(42.dp))
+                                Spacer(Modifier.width(10.dp))
+                                Spacer(Modifier.weight(1f))
+                                Box(
+                                    modifier = Modifier.size(34.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    FluentIcon(
+                                        imageVector = FluentIcons.Queue,
+                                        contentDescription = null,
+                                        tint = miniSubtitleColor,
+                                        modifier = Modifier.size(17.dp),
+                                    )
+                                }
+                                Spacer(Modifier.width(2.dp))
+                                Box(
+                                    modifier = Modifier
+                                        .size(36.dp)
+                                        .clip(RoundedCornerShape(FluentTheme.shapes.controlRadius))
+                                        .background(FluentTheme.colors.accent),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    FluentIcon(
+                                        imageVector = if (state.isPlaying) FluentIcons.Pause else FluentIcons.Play,
+                                        contentDescription = null,
+                                        tint = FluentTheme.colors.onAccent,
+                                        modifier = Modifier.size(17.dp),
+                                    )
+                                }
                             }
                         }
                     }
@@ -1469,7 +1492,7 @@ fun NowPlayingDrawer(
             }
         }
 
-        // Continuous pixel-exact shared-element Cover + Title flying between MiniPlayer & NowPlaying
+        // Continuous pixel-exact shared-element Cover + Bloom + Title flying between MiniPlayer & NowPlaying
         val flyingArtworkRect = activeSourceArtwork
         if (hideMorphArtwork && flyingArtworkRect != null) {
             val fallbackSizePx = with(density) { minOf(containerW * 0.68f, containerH * 0.34f).toPx() }
@@ -1482,7 +1505,7 @@ fun NowPlayingDrawer(
                 bottom = flyingArtworkRect.bottom,
                 containerOriginX = drawerOriginInRoot.x,
                 containerOriginY = drawerOriginInRoot.y,
-                cornerDp = 6f,
+                cornerDp = FluentTheme.shapes.controlRadius.value,
             )
             val endCover = activeCoverLocalMorph ?: MorphRect(
                 left = fallbackLeft,
@@ -1491,34 +1514,71 @@ fun NowPlayingDrawer(
                 height = fallbackSizePx,
                 cornerDp = 12f,
             )
-            val flyingCover = lerpMorphRect(startCover, endCover, expandProgress)
+            val flyingCover = meiloXContainerSyncedRect(
+                startRect = startCover,
+                endRect = endCover,
+                startContainerTop = activeSourceContainer.top,
+                endContainerTop = hostBounds.top,
+                currentContainerTop = sheetFrame.container.top,
+                progress = expandProgress,
+            )
             val cornerDp = flyingCover.cornerDp.dp
-            if (artwork != null) {
+            val flyingCoverW = with(density) { flyingCover.width.toDp() }
+            val flyingCoverH = with(density) { flyingCover.height.toDp() }
+            val flyingBorderColor = lerp(miniArtworkBorderColor, Color.White.copy(alpha = 0.22f), expandProgress.coerceIn(0f, 1f))
+            val targetHasCoverBloom = !isSplit && (
+                (state.playerLayoutStyle == PlayerLayoutStyle.CLASSIC_FLUENT && activeTab == 0) ||
+                    state.playerLayoutStyle == PlayerLayoutStyle.MINIMAL_COVER
+                )
+            val bloomAlpha = if (targetHasCoverBloom) meiloXCoverBloomAlpha(expandProgress) else 0f
+
+            // Unclipped outer wrapper so CoverArtworkBloom radiates smoothly outside the cover edges
+            Box(
+                modifier = Modifier
+                    .offset { IntOffset(flyingCover.left.roundToInt(), flyingCover.top.roundToInt()) }
+                    .size(width = flyingCoverW, height = flyingCoverH),
+                contentAlignment = Alignment.Center,
+            ) {
+                CoverArtworkBloom(
+                    bitmap = artwork,
+                    seedColor = seed,
+                    coverSize = minOf(flyingCoverW, flyingCoverH),
+                    bloomAlpha = bloomAlpha,
+                    haloPadding = 84.dp * expandProgress.coerceIn(0f, 1f),
+                )
                 Box(
                     modifier = Modifier
-                        .offset { IntOffset(flyingCover.left.roundToInt(), flyingCover.top.roundToInt()) }
-                        .size(
-                            width = with(density) { flyingCover.width.toDp() },
-                            height = with(density) { flyingCover.height.toDp() },
-                        )
+                        .fillMaxSize()
                         .shadow(
-                            elevation = (14f * expandProgress).dp,
+                            elevation = (10f * expandProgress * (1f - bloomAlpha * 0.5f)).dp,
                             shape = RoundedCornerShape(cornerDp),
-                            ambientColor = seed.copy(alpha = 0.42f),
-                            spotColor = seed.copy(alpha = 0.42f),
+                            ambientColor = seed.copy(alpha = 0.36f),
+                            spotColor = seed.copy(alpha = 0.36f),
                         )
-                        .clip(RoundedCornerShape(cornerDp)),
+                        .clip(RoundedCornerShape(cornerDp))
+                        .then(if (artwork == null) Modifier.background(Color.White.copy(alpha = 0.12f)) else Modifier)
+                        .border(1.dp, flyingBorderColor, RoundedCornerShape(cornerDp)),
+                    contentAlignment = Alignment.Center,
                 ) {
-                    Image(
-                        bitmap = artwork.asImageBitmap(),
-                        contentDescription = null,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize(),
-                    )
+                    if (artwork != null) {
+                        Image(
+                            bitmap = artwork.asImageBitmap(),
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    } else {
+                        FluentIcon(
+                            imageVector = FluentIcons.MusicNote,
+                            contentDescription = null,
+                            tint = Color.White.copy(alpha = 0.85f),
+                            modifier = Modifier.size(minOf(flyingCoverW, flyingCoverH) * 0.38f),
+                        )
+                    }
                 }
             }
 
-            // Flying Title + Artist synced directly with Cover expansion
+            // Flying Title + Artist synced directly with Cover expansion (exact MiniPlayer subtitle parity at p = 0)
             val targetTitle = activeTitleLocalMorph
             val flyingTitleRect = activeSourceTitle
             if (flyingTitleRect != null && targetTitle != null && currentTrack != null) {
@@ -1531,16 +1591,24 @@ fun NowPlayingDrawer(
                     containerOriginY = drawerOriginInRoot.y,
                     cornerDp = 0f,
                 )
-                val flyingTitle = lerpMorphRect(startTitle, targetTitle, expandProgress)
+                val flyingTitle = meiloXContainerSyncedRect(
+                    startRect = startTitle,
+                    endRect = targetTitle,
+                    startContainerTop = activeSourceContainer.top,
+                    endContainerTop = hostBounds.top,
+                    currentContainerTop = sheetFrame.container.top,
+                    progress = expandProgress,
+                )
                 val tSp = (14f + (activeTitleSp - 14f) * expandProgress).sp
                 val aSp = (12f + (activeArtistSp - 12f) * expandProgress).sp
                 val tColor = lerp(miniTitleColor, Color.White, expandProgress.coerceIn(0f, 1f))
                 val aColor = lerp(miniSubtitleColor, Color.White.copy(alpha = 0.78f), expandProgress.coerceIn(0f, 1f))
+                val sourceSuffixAlpha = meiloXMiniContentAlpha(expandProgress)
                 Column(
                     modifier = Modifier
                         .offset { IntOffset(flyingTitle.left.roundToInt(), flyingTitle.top.roundToInt()) }
                         .width(with(density) { flyingTitle.width.toDp() }),
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                    verticalArrangement = Arrangement.spacedBy((1f + expandProgress).dp),
                 ) {
                     FluentText(
                         text = currentTrack.displayTitle,
@@ -1549,13 +1617,25 @@ fun NowPlayingDrawer(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    FluentText(
-                        text = currentTrack.displayArtist,
-                        style = FluentTheme.typography.caption.copy(fontSize = aSp),
-                        color = aColor,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        FluentText(
+                            text = currentTrack.displayArtist,
+                            style = FluentTheme.typography.caption.copy(fontSize = aSp),
+                            color = aColor,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                        if (sourceSuffixAlpha > 0.02f && state.lyricSourceLabel.isNotBlank()) {
+                            FluentText(
+                                text = " · ${state.lyricSourceLabel}",
+                                style = FluentTheme.typography.caption.copy(fontSize = aSp),
+                                color = aColor.copy(alpha = aColor.alpha * sourceSuffixAlpha),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
                 }
             }
         }

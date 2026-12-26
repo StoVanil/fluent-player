@@ -384,6 +384,61 @@ fun CoverSwipeCarousel(
     }
 }
 
+/**
+ * Reusable cover edge aura (radial `seedColor` glow + Android 12+ RenderEffect blurred artwork halo).
+ * Shared between [CoverCardItem] and the NowPlayingDrawer flying cover so aura blooms smoothly
+ * during MiniPlayer <-> NowPlaying expansion with zero pop-in on handoff.
+ */
+@Composable
+internal fun CoverArtworkBloom(
+    bitmap: Bitmap?,
+    seedColor: Color,
+    coverSize: Dp,
+    bloomAlpha: Float,
+    haloPadding: Dp = 84.dp,
+    modifier: Modifier = Modifier,
+) {
+    val blurPipeline = LocalBlurPipeline.current
+    if (bloomAlpha > 0.01f && blurPipeline != BlurPipeline.OFF) {
+        Box(
+            modifier = modifier
+                .requiredSize(coverSize + haloPadding)
+                .graphicsLayer { alpha = bloomAlpha },
+            contentAlignment = Alignment.Center,
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .drawBehind {
+                        drawCircle(
+                            brush = Brush.radialGradient(
+                                colors = listOf(
+                                    seedColor.copy(alpha = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) 0.42f else 0.50f),
+                                    seedColor.copy(alpha = 0.16f),
+                                    Color.Transparent,
+                                ),
+                                center = Offset(size.width * 0.5f, size.height * 0.52f),
+                                radius = size.maxDimension * 0.50f,
+                            ),
+                        )
+                    },
+            )
+            if (bitmap != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && blurPipeline == BlurPipeline.RENDER_EFFECT) {
+                Image(
+                    bitmap = bitmap.asImageBitmap(),
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    alpha = 0.52f,
+                    modifier = Modifier
+                        .requiredSize(coverSize * 1.06f)
+                        .graphicsLayer { translationY = 10f }
+                        .blur(28.dp, edgeTreatment = BlurredEdgeTreatment.Unbounded),
+                )
+            }
+        }
+    }
+}
+
 @Composable
 private fun CoverCardItem(
     bitmap: Bitmap?,
@@ -397,49 +452,16 @@ private fun CoverCardItem(
     modifier: Modifier = Modifier,
 ) {
     val shape = RoundedCornerShape(cornerRadius)
-    val blurPipeline = LocalBlurPipeline.current
     Box(
         modifier = modifier.size(coverSize),
         contentAlignment = Alignment.Center,
     ) {
-        if (bloomAlpha > 0.01f && blurPipeline != BlurPipeline.OFF) {
-            Box(
-                modifier = Modifier
-                    .requiredSize(coverSize + 84.dp)
-                    .graphicsLayer { alpha = bloomAlpha },
-                contentAlignment = Alignment.Center,
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .drawBehind {
-                            drawCircle(
-                                brush = Brush.radialGradient(
-                                    colors = listOf(
-                                        seedColor.copy(alpha = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) 0.42f else 0.50f),
-                                        seedColor.copy(alpha = 0.16f),
-                                        Color.Transparent,
-                                    ),
-                                    center = Offset(size.width * 0.5f, size.height * 0.52f),
-                                    radius = size.maxDimension * 0.50f,
-                                ),
-                            )
-                        },
-                )
-                if (bitmap != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && blurPipeline == BlurPipeline.RENDER_EFFECT) {
-                    Image(
-                        bitmap = bitmap.asImageBitmap(),
-                        contentDescription = null,
-                        contentScale = ContentScale.Crop,
-                        alpha = 0.52f,
-                        modifier = Modifier
-                            .requiredSize(coverSize * 1.06f)
-                            .graphicsLayer { translationY = 10f }
-                            .blur(28.dp, edgeTreatment = BlurredEdgeTreatment.Unbounded),
-                    )
-                }
-            }
-        }
+        CoverArtworkBloom(
+            bitmap = bitmap,
+            seedColor = seedColor,
+            coverSize = coverSize,
+            bloomAlpha = bloomAlpha,
+        )
 
         val innerBlurMod = if (imageBlurDp > 0.2.dp && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             Modifier.blur(imageBlurDp, edgeTreatment = BlurredEdgeTreatment.Rectangle)

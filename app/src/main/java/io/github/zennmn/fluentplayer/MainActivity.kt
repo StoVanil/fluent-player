@@ -574,18 +574,18 @@ private fun FluentPlayerApp(
                                         viewModel = viewModel,
                                         hazeState = mainHazeState,
                                         blurTarget = mainBlurTarget,
-                                        hideArtwork = playerExpandProgress > 0.005f,
+                                        hideArtwork = isPlayerExpanded || playerExpandProgress > 0.001f,
                                         onContainerBoundsChanged = { rect, corner ->
-                                            if (playerExpandProgress <= 0.001f) {
+                                            if (!isPlayerExpanded && playerExpandProgress <= 0.001f) {
                                                 miniContainerRect = rect
                                                 miniContainerCornerDp = corner
                                             }
                                         },
                                         onArtworkBoundsChanged = {
-                                            if (playerExpandProgress <= 0.001f) miniArtworkRect = it
+                                            if (!isPlayerExpanded && playerExpandProgress <= 0.001f) miniArtworkRect = it
                                         },
                                         onTitleBoundsChanged = {
-                                            if (playerExpandProgress <= 0.001f) miniTitleRect = it
+                                            if (!isPlayerExpanded && playerExpandProgress <= 0.001f) miniTitleRect = it
                                         },
                                         onExpand = { isPlayerExpanded = true },
                                         onOpenQueue = { showQueueSheet = true },
@@ -678,18 +678,18 @@ private fun FluentPlayerApp(
                                             state = state,
                                             hazeState = mainHazeState,
                                             blurTarget = mainBlurTarget,
-                                            hideArtwork = playerExpandProgress > 0.005f,
+                                            hideArtwork = isPlayerExpanded || playerExpandProgress > 0.001f,
                                             onContainerBoundsChanged = { rect, corner ->
-                                                if (playerExpandProgress <= 0.001f) {
+                                                if (!isPlayerExpanded && playerExpandProgress <= 0.001f) {
                                                     miniContainerRect = rect
                                                     miniContainerCornerDp = corner
                                                 }
                                             },
                                             onArtworkBoundsChanged = {
-                                                if (playerExpandProgress <= 0.001f) miniArtworkRect = it
+                                                if (!isPlayerExpanded && playerExpandProgress <= 0.001f) miniArtworkRect = it
                                             },
                                             onTitleBoundsChanged = {
-                                                if (playerExpandProgress <= 0.001f) miniTitleRect = it
+                                                if (!isPlayerExpanded && playerExpandProgress <= 0.001f) miniTitleRect = it
                                             },
                                             onExpand = { isPlayerExpanded = true },
                                             onTogglePlayPause = { viewModel.togglePlayPause() },
@@ -791,7 +791,7 @@ private fun FluentPlayerApp(
                                     val density = LocalDensity.current
                                     val openThresholdPx = with(density) { 110.dp.toPx() }
                                     val openVelThresholdPx = with(density) { 750.dp.toPx() }
-                                    val miniHiddenByShell = playerExpandProgress > 0.005f || isMiniDragging
+                                    val miniHiddenByShell = isPlayerExpanded || playerExpandProgress > 0.001f || isMiniDragging
                                     FluentMiniPlayerBar(
                                         state = state,
                                         hazeState = mainHazeState,
@@ -1117,6 +1117,9 @@ private fun FluentPlayerApp(
                         miniContainerCornerDp = miniContainerCornerDp,
                         miniSurfaceColor = FluentTheme.colors.cardFill,
                         miniBorderColor = FluentTheme.colors.cardStroke,
+                        miniArtworkBorderColor = FluentTheme.colors.controlStroke,
+                        miniHazeState = mainHazeState,
+                        miniBlurTarget = mainBlurTarget,
                         miniTitleColor = FluentTheme.colors.textPrimary,
                         miniSubtitleColor = FluentTheme.colors.textSecondary,
                         externalDragOffsetPx = miniDragOffsetPx,

@@ -140,11 +140,11 @@ fun LibraryScreen(
     }
     val useCompactGridCard = effectiveColumns >= 2 && !windowInfo.isWide
     val hPad = if (windowInfo.isWide) 20.dp else 16.dp
-    val headerTopPad = with(density) { headerHeightPx.toDp() } + 8.dp
     val listBottomPad = bottomInsetPadding.calculateBottomPadding() + 14.dp
+    val useCompactMobileHeader = !windowInfo.isWide && onOpenDrawer != null
 
-    Box(modifier = modifier.fillMaxSize()) {
-        // Scrollable content underneath floating Acrylic header & bottom chrome
+    val renderLibraryBody: @Composable (androidx.compose.ui.unit.Dp) -> Unit = { headerTopPad ->
+        // Scrollable content underneath header
         if (viewMode == 1 && selectedFolderPath == null && folders.isNotEmpty()) {
             LazyColumn(
                 modifier = Modifier
@@ -392,111 +392,123 @@ fun LibraryScreen(
                 }
             }
         }
+    }
 
-        // Library page uses compact WinUI 3 top bar (no large hero banner)
-        if (!windowInfo.isWide && onOpenDrawer != null) {
-            FluentCollapsingHeroHeader(
-                title = if (viewMode == 1 && selectedFolderPath != null) {
-                    folders.firstOrNull { it.path == selectedFolderPath }?.name ?: "文件夹"
-                } else if (viewMode == 1) "文件夹" else "曲库",
-                parentTitle = "曲库",
-                childTitle = if (viewMode == 1 && selectedFolderPath != null) {
-                    folders.firstOrNull { it.path == selectedFolderPath }?.name ?: "文件夹"
-                } else if (viewMode == 1) "文件夹" else "全部曲目",
-                parentIcon = FluentIcons.Library,
-                versionText = "v${BuildConfig.VERSION_NAME}",
-                heroEnabled = false,
-                bannerMode = heroBannerMode,
-                bannerBitmap = null,
-                collapseProgress = 1f,
-                showBackButton = viewMode == 1 && selectedFolderPath != null,
-                onNavigationClick = {
-                    if (viewMode == 1 && selectedFolderPath != null) selectedFolderPath = null
-                    else onOpenDrawer()
-                },
-                onToggleCollapse = null,
-                isManuallyCollapsed = true,
-                bannerBrandSubtitle = "本地高解析音频 · 自动乱码修复与歌词匹配",
-                titleBadges = {
-                    FluentBadge(
-                        text = "${tracks.size} 首",
-                        containerColor = colors.accentContainer,
-                        contentColor = colors.accent,
-                    )
-                    if (incognitoMode) {
+        // Library page uses compact WinUI 3 top bar in a non-overlapping Column (zero bleed-through, zero jump)
+        if (useCompactMobileHeader) {
+            Column(modifier = modifier.fillMaxSize()) {
+                FluentCollapsingHeroHeader(
+                    title = if (viewMode == 1 && selectedFolderPath != null) {
+                        folders.firstOrNull { it.path == selectedFolderPath }?.name ?: "文件夹"
+                    } else if (viewMode == 1) "文件夹" else "曲库",
+                    parentTitle = "曲库",
+                    childTitle = if (viewMode == 1 && selectedFolderPath != null) {
+                        folders.firstOrNull { it.path == selectedFolderPath }?.name ?: "文件夹"
+                    } else if (viewMode == 1) "文件夹" else "全部曲目",
+                    parentIcon = FluentIcons.Library,
+                    versionText = "v${BuildConfig.VERSION_NAME}",
+                    heroEnabled = false,
+                    bannerMode = heroBannerMode,
+                    bannerBitmap = null,
+                    collapseProgress = 1f,
+                    showBackButton = viewMode == 1 && selectedFolderPath != null,
+                    onNavigationClick = {
+                        if (viewMode == 1 && selectedFolderPath != null) selectedFolderPath = null
+                        else onOpenDrawer()
+                    },
+                    onToggleCollapse = null,
+                    isManuallyCollapsed = true,
+                    hazeState = listHazeState,
+                    acrylicEnabled = false,
+                    bannerBrandSubtitle = "本地高解析音频 · 自动乱码修复与歌词匹配",
+                    titleBadges = {
                         FluentBadge(
-                            text = "无痕",
-                            containerColor = colors.accent,
-                            contentColor = colors.onAccent,
+                            text = "${tracks.size} 首",
+                            containerColor = colors.accentContainer,
+                            contentColor = colors.accent,
                         )
-                    }
-                },
-                trailingActions = {
-                    FluentSubtleIconButton(
-                        onClick = onToggleDoubleColumn,
-                        imageVector = if (doubleColumn) FluentIcons.ViewGrid else FluentIcons.ViewList,
-                        contentDescription = if (doubleColumn) "切换单列" else "切换双列",
-                        tint = if (doubleColumn) colors.accent else colors.textSecondary,
-                        containerColor = Color.Transparent,
-                        size = 34.dp,
-                        iconSize = 17.dp,
-                    )
-                },
-                bottomBarContent = {
-                    FluentTextField(
-                        value = searchQuery,
-                        onValueChange = { searchQuery = it },
-                        placeholder = "搜索曲名、歌手或专辑...",
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        FluentStandardButton(
-                            onClick = { viewMode = 0; selectedFolderPath = null },
-                            backgroundColor = if (viewMode == 0) colors.accentContainer else colors.controlFill,
-                            borderColor = if (viewMode == 0) colors.accent else colors.controlStroke,
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 5.dp),
-                        ) {
-                            FluentText("全部", style = FluentTheme.typography.caption, color = if (viewMode == 0) colors.accent else colors.textPrimary)
+                        if (incognitoMode) {
+                            FluentBadge(
+                                text = "无痕",
+                                containerColor = colors.accent,
+                                contentColor = colors.onAccent,
+                            )
                         }
-                        FluentStandardButton(
-                            onClick = { viewMode = 1; selectedFolderPath = null },
-                            backgroundColor = if (viewMode == 1) colors.accentContainer else colors.controlFill,
-                            borderColor = if (viewMode == 1) colors.accent else colors.controlStroke,
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 5.dp),
+                    },
+                    trailingActions = {
+                        FluentSubtleIconButton(
+                            onClick = onToggleDoubleColumn,
+                            imageVector = if (doubleColumn) FluentIcons.ViewGrid else FluentIcons.ViewList,
+                            contentDescription = if (doubleColumn) "切换单列" else "切换双列",
+                            tint = if (doubleColumn) colors.accent else colors.textSecondary,
+                            containerColor = Color.Transparent,
+                            size = 34.dp,
+                            iconSize = 17.dp,
+                        )
+                    },
+                    bottomBarContent = {
+                        FluentTextField(
+                            value = searchQuery,
+                            onValueChange = { searchQuery = it },
+                            placeholder = "搜索曲名、歌手或专辑...",
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            FluentText("文件夹", style = FluentTheme.typography.caption, color = if (viewMode == 1) colors.accent else colors.textPrimary)
+                            FluentStandardButton(
+                                onClick = { viewMode = 0; selectedFolderPath = null },
+                                backgroundColor = if (viewMode == 0) colors.accentContainer else colors.controlFill,
+                                borderColor = if (viewMode == 0) colors.accent else colors.controlStroke,
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 5.dp),
+                            ) {
+                                FluentText("全部", style = FluentTheme.typography.caption, color = if (viewMode == 0) colors.accent else colors.textPrimary)
+                            }
+                            FluentStandardButton(
+                                onClick = { viewMode = 1; selectedFolderPath = null },
+                                backgroundColor = if (viewMode == 1) colors.accentContainer else colors.controlFill,
+                                borderColor = if (viewMode == 1) colors.accent else colors.controlStroke,
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 5.dp),
+                            ) {
+                                FluentText("文件夹", style = FluentTheme.typography.caption, color = if (viewMode == 1) colors.accent else colors.textPrimary)
+                            }
+                            Spacer(Modifier.weight(1f))
+                            FluentStandardButton(
+                                onClick = onScanLocalLibrary,
+                                contentPadding = PaddingValues(horizontal = 9.dp, vertical = 5.dp),
+                            ) {
+                                FluentText("扫描", style = FluentTheme.typography.caption, color = colors.textPrimary)
+                            }
+                            FluentStandardButton(
+                                onClick = onLoadDemo,
+                                contentPadding = PaddingValues(horizontal = 9.dp, vertical = 5.dp),
+                            ) {
+                                FluentText("示例", style = FluentTheme.typography.caption, color = colors.textPrimary)
+                            }
+                            FluentAccentButton(
+                                onClick = onImportAudio,
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 5.dp),
+                            ) {
+                                FluentText("导入", style = FluentTheme.typography.caption, color = colors.onAccent)
+                            }
                         }
-                        Spacer(Modifier.weight(1f))
-                        FluentStandardButton(
-                            onClick = onScanLocalLibrary,
-                            contentPadding = PaddingValues(horizontal = 9.dp, vertical = 5.dp),
-                        ) {
-                            FluentText("扫描", style = FluentTheme.typography.caption, color = colors.textPrimary)
-                        }
-                        FluentStandardButton(
-                            onClick = onLoadDemo,
-                            contentPadding = PaddingValues(horizontal = 9.dp, vertical = 5.dp),
-                        ) {
-                            FluentText("示例", style = FluentTheme.typography.caption, color = colors.textPrimary)
-                        }
-                        FluentAccentButton(
-                            onClick = onImportAudio,
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 5.dp),
-                        ) {
-                            FluentText("导入", style = FluentTheme.typography.caption, color = colors.onAccent)
-                        }
-                    }
-                },
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .onSizeChanged { headerHeightPx = it.height },
-            )
+                    },
+                )
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
+                ) {
+                    renderLibraryBody(8.dp)
+                }
+            }
         } else {
+        val headerTopPad = with(density) { headerHeightPx.toDp() } + 8.dp
+        Box(modifier = modifier.fillMaxSize()) {
+        renderLibraryBody(headerTopPad)
         // Floating native Acrylic top header (wide/tablet & fallback)
         FluentAcrylicSurface(
             acrylicEnabled = acrylicEnabled,
