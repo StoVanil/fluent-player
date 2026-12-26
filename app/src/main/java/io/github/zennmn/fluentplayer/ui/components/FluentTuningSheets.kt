@@ -18,6 +18,7 @@ import io.github.zennmn.fluentplayer.PlayerUiState
 import io.github.zennmn.fluentplayer.PlayerViewModel
 import io.github.zennmn.fluentplayer.ui.screens.ViperDspContent
 import io.github.zennmn.fluentplayer.ui.theme.FluentTheme
+import io.github.zennmn.lyrickt.LyricBlendMode
 import java.util.Locale
 
 @Composable
@@ -87,6 +88,24 @@ fun FluentLyricTuningSheet(
                 range = -3_000f..3_000f,
                 onChange = { viewModel.setLyricOffsetMs((it / 50f).toLong() * 50L) },
             )
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                FluentText(
+                    text = "歌词混色（参考 MeiloX）",
+                    style = FluentTheme.typography.bodyStrong,
+                    color = colors.textPrimary,
+                )
+                val modes = LyricBlendMode.entries
+                FluentPivotTabs(
+                    tabs = listOf("关闭", "叠加", "滤色", "封面色"),
+                    selectedIndex = modes.indexOf(state.lyricBlendMode).coerceAtLeast(0),
+                    onSelect = { viewModel.setLyricBlendMode(modes[it]) },
+                )
+                FluentText(
+                    text = state.lyricBlendMode.desc,
+                    style = FluentTheme.typography.badge,
+                    color = colors.textSecondary,
+                )
+            }
             Spacer(Modifier.height(4.dp))
         }
     }

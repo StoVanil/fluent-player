@@ -2,6 +2,7 @@ package io.github.zennmn.lyrickt
 
 import android.animation.ValueAnimator
 import android.content.Context
+import android.graphics.BlendMode
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.LinearGradient
@@ -349,6 +350,9 @@ open class NativeLyricsView @JvmOverloads constructor(
     private var distanceBlurOffsetPx = 0
     private var lyricFontWeight = 0
     private var typefaceRevision = 0
+    private var blendColors: LyricBlendColors = computeLyricBlendColors(LyricBlendMode.OFF, Color.WHITE, 0.25f)
+    private var blendBackdropLuminance = 0.25f
+    private var blendLayerPaint: Paint? = null
     private var focusCenter: Float? = null
     private var topInsetPx: Int? = null
     private var typography = LyricTypography()
@@ -1616,23 +1620,61 @@ open class NativeLyricsView @JvmOverloads constructor(
         }
     }
 
+    /**
+     * Applies MeiloX / Apple Music style optical lyric color blending against the dynamic artwork backdrop.
+     */
+    fun setColorBlend(mode: LyricBlendMode, seedColorArgb: Int, backdropLuminance: Float = 0.25f) {
+        val next = computeLyricBlendColors(mode, seedColorArgb, backdropLuminance)
+        val lumChanged = abs(blendBackdropLuminance - backdropLuminance) > 0.02f
+        if (blendColors == next && !lumChanged) return
+        blendColors = next
+        blendBackdropLuminance = backdropLuminance
+        rebuildBlendLayerPaint()
+        for (i in 0 until childCount) {
+            when (val child = getChildAt(i)) {
+                is LyricInkView -> child.setBlendColors(next)
+                is LyricInterludeView -> child.setInkColor(next.activeRgb)
+            }
+        }
+        invalidate()
+    }
+
+    private fun rebuildBlendLayerPaint() {
+        if (!blendColors.useOpticalLayerBlend || lightweightMode) {
+            blendLayerPaint = null
+            return
+        }
+        val useAdditive = blendColors.mode == LyricBlendMode.MEILOX_PLUS && blendBackdropLuminance <= 0.58f
+        blendLayerPaint = Paint().apply {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                blendMode = if (useAdditive) BlendMode.PLUS else BlendMode.SCREEN
+            } else {
+                xfermode = PorterDuffXfermode(if (useAdditive) PorterDuff.Mode.ADD else PorterDuff.Mode.SCREEN)
+            }
+        }
+    }
+
     private fun dispatchDrawBody(canvas: Canvas, top: Float, bottom: Float) {
-        if (verticalFade.shader == null || !fadeOverlapsVisibleContent()) {
+        val needFade = verticalFade.shader != null && fadeOverlapsVisibleContent()
+        val opticalPaint = blendLayerPaint
+        if (!needFade && opticalPaint == null) {
             drawRowsAndDots(canvas)
             return
         }
         frameWork?.let { it.fadeLayers++ }
-        val layer = canvas.saveLayer(0f, top, width.toFloat(), bottom, null)
+        val layer = canvas.saveLayer(0f, top, width.toFloat(), bottom, opticalPaint)
         drawRowsAndDots(canvas)
-        if (horizontalFadeWidth > 0f) {
-            canvas.drawRect(0f, top, horizontalFadeWidth, bottom, horizontalFade)
-            canvas.drawRect(width - horizontalFadeWidth, top, width.toFloat(), bottom, horizontalFade)
-        } else {
-            if (topFadeEnd > top) {
-                canvas.drawRect(0f, top, width.toFloat(), topFadeEnd, verticalFade)
-            }
-            if (bottomFadeStart < bottom) {
-                canvas.drawRect(0f, bottomFadeStart, width.toFloat(), bottom, bottomFade)
+        if (needFade) {
+            if (horizontalFadeWidth > 0f) {
+                canvas.drawRect(0f, top, horizontalFadeWidth, bottom, horizontalFade)
+                canvas.drawRect(width - horizontalFadeWidth, top, width.toFloat(), bottom, horizontalFade)
+            } else {
+                if (topFadeEnd > top) {
+                    canvas.drawRect(0f, top, width.toFloat(), topFadeEnd, verticalFade)
+                }
+                if (bottomFadeStart < bottom) {
+                    canvas.drawRect(0f, bottomFadeStart, width.toFloat(), bottom, bottomFade)
+                }
             }
         }
         canvas.restoreToCount(layer)
@@ -1991,11 +2033,15 @@ open class NativeLyricsView @JvmOverloads constructor(
                 is LyricInkView -> {
                     view.preparedBreaks = preparedBreaks.orEmpty()
                     view.protectedPhrases = protectedPhrases
+                    view.setBlendColors(blendColors)
                     view.setTypography(typography)
                     view.refreshTypeface(typefaceRevision)
                     updateSpacing(view, position, document?.timing ?: "None")
                 }
-                is LyricInterludeView -> view.setTypography(typography)
+                is LyricInterludeView -> {
+                    view.setInkColor(blendColors.activeRgb)
+                    view.setTypography(typography)
+                }
             }
         }
 

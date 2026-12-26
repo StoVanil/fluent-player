@@ -32,7 +32,6 @@ import androidx.compose.ui.draw.BlurredEdgeTreatment
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -51,8 +50,8 @@ import kotlinx.coroutines.launch
 import kotlin.math.abs
 
 /**
- * Interactive 3-panel album cover carousel with live prev/next preview during horizontal drag
- * and soft edge-bleeding ambient bloom behind the rounded cover.
+ * Interactive 3-panel album cover carousel with live prev/next preview during horizontal drag,
+ * atomic commit handoff (zero flash / old-cover bounce-back), and soft edge-bleeding ambient bloom.
  */
 @Composable
 fun CoverSwipeCarousel(
@@ -83,64 +82,117 @@ fun CoverSwipeCarousel(
     val heartScale = remember { Animatable(0f) }
     val heartAlpha = remember { Animatable(0f) }
     var burstFavColor by remember { mutableStateOf(true) }
+    var isCommitting by remember { mutableStateOf(false) }
+    var commitPinnedBitmap by remember { mutableStateOf<Bitmap?>(null) }
+    var commitSourceKey by remember { mutableStateOf<String?>(null) }
 
+    val latestTrackKey = rememberUpdatedState(trackKey)
     val latestNext = rememberUpdatedState(onSwipeNext)
     val latestPrev = rememberUpdatedState(onSwipePrevious)
     val latestCanSkip = rememberUpdatedState(canSkip)
+    val latestPrevBitmap = rememberUpdatedState(prevBitmap)
+    val latestNextBitmap = rememberUpdatedState(nextBitmap)
     val latestTap = rememberUpdatedState(onTap)
     val latestDoubleTap = rememberUpdatedState(onDoubleTap)
     val latestIsFav = rememberUpdatedState(isFavorited)
+    val latestSpacingPx = rememberUpdatedState(spacingPx)
+    val latestThresholdPx = rememberUpdatedState(thresholdPx)
+    val latestMotionProfile = rememberUpdatedState(motionProfile)
 
+    // Reset offset ONLY once Compose has recomposed with the new trackKey so the promoted
+    // artwork already occupies the center slot (eliminates old-cover snap-back flash).
     LaunchedEffect(trackKey) {
         offsetX.snapTo(0f)
+        isCommitting = false
+        commitSourceKey = null
+        if (currentBitmap != null) {
+            commitPinnedBitmap = null
+        }
     }
+
+    LaunchedEffect(currentBitmap) {
+        if (currentBitmap != null && !isCommitting) {
+            commitPinnedBitmap = null
+        }
+    }
+
+    val effectiveCurrentBitmap = currentBitmap ?: commitPinnedBitmap
 
     Box(
         modifier = modifier
             .size(coverSize)
-            .pointerInput(trackKey) {
+            .pointerInput(Unit) {
                 detectHorizontalDragGestures(
                     onDragStart = { /* noop */ },
                     onHorizontalDrag = { change, dragAmount ->
+                        if (isCommitting) return@detectHorizontalDragGestures
                         change.consume()
                         val factor = if (latestCanSkip.value) 1f else 0.28f
-                        val next = (offsetX.value + dragAmount * factor).coerceIn(-spacingPx, spacingPx)
+                        val limit = latestSpacingPx.value
+                        val next = (offsetX.value + dragAmount * factor).coerceIn(-limit, limit)
                         scope.launch { offsetX.snapTo(next) }
                     },
                     onDragEnd = {
+                        if (isCommitting) return@detectHorizontalDragGestures
                         val current = offsetX.value
+                        val threshold = latestThresholdPx.value
+                        val spacing = latestSpacingPx.value
+                        val mp = latestMotionProfile.value
                         scope.launch {
                             when {
-                                latestCanSkip.value && current < -thresholdPx -> {
+                                latestCanSkip.value && current < -threshold -> {
+                                    isCommitting = true
+                                    val srcKey = latestTrackKey.value
+                                    commitSourceKey = srcKey
+                                    commitPinnedBitmap = latestNextBitmap.value
                                     offsetX.animateTo(
-                                        targetValue = -spacingPx,
-                                        animationSpec = tween(180, easing = motionProfile.exit),
+                                        targetValue = -spacing,
+                                        animationSpec = tween(190, easing = mp.exit),
                                     )
                                     latestNext.value()
-                                    offsetX.snapTo(0f)
+                                    // Safety fallback if trackKey never changed (e.g., single-item queue)
+                                    delay(180L)
+                                    if (isCommitting && commitSourceKey == srcKey && latestTrackKey.value == srcKey) {
+                                        commitPinnedBitmap = null
+                                        commitSourceKey = null
+                                        offsetX.animateTo(0f, tween(mp.standardDurationMs, easing = mp.standard))
+                                        isCommitting = false
+                                    }
                                 }
-                                latestCanSkip.value && current > thresholdPx -> {
+                                latestCanSkip.value && current > threshold -> {
+                                    isCommitting = true
+                                    val srcKey = latestTrackKey.value
+                                    commitSourceKey = srcKey
+                                    commitPinnedBitmap = latestPrevBitmap.value
                                     offsetX.animateTo(
-                                        targetValue = spacingPx,
-                                        animationSpec = tween(180, easing = motionProfile.exit),
+                                        targetValue = spacing,
+                                        animationSpec = tween(190, easing = mp.exit),
                                     )
                                     latestPrev.value()
-                                    offsetX.snapTo(0f)
+                                    delay(180L)
+                                    if (isCommitting && commitSourceKey == srcKey && latestTrackKey.value == srcKey) {
+                                        commitPinnedBitmap = null
+                                        commitSourceKey = null
+                                        offsetX.animateTo(0f, tween(mp.standardDurationMs, easing = mp.standard))
+                                        isCommitting = false
+                                    }
                                 }
                                 else -> {
                                     offsetX.animateTo(
                                         targetValue = 0f,
-                                        animationSpec = tween(motionProfile.enterDurationMs, easing = motionProfile.backBounce),
+                                        animationSpec = tween(mp.enterDurationMs, easing = mp.backBounce),
                                     )
                                 }
                             }
                         }
                     },
                     onDragCancel = {
+                        if (isCommitting) return@detectHorizontalDragGestures
+                        val mp = latestMotionProfile.value
                         scope.launch {
                             offsetX.animateTo(
                                 targetValue = 0f,
-                                animationSpec = tween(motionProfile.standardDurationMs, easing = motionProfile.standard),
+                                animationSpec = tween(mp.standardDurationMs, easing = mp.standard),
                             )
                         }
                     },
@@ -148,7 +200,7 @@ fun CoverSwipeCarousel(
             }
             .then(
                 if (onDoubleTap != null) {
-                    Modifier.pointerInput(trackKey) {
+                    Modifier.pointerInput(Unit) {
                         detectTapGestures(
                             onTap = { latestTap.value?.invoke() },
                             onDoubleTap = {
@@ -182,7 +234,7 @@ fun CoverSwipeCarousel(
         val dx = offsetX.value
         val dragFraction = (abs(dx) / spacingPx).coerceIn(0f, 1f)
 
-        // Previous cover peeking from left
+        // Previous cover peeking from left (matches artScale exactly when progress = 1f)
         if (canSkip && dx > 2f) {
             val prevProgress = (dx / spacingPx).coerceIn(0f, 1f)
             CoverCardItem(
@@ -194,14 +246,14 @@ fun CoverSwipeCarousel(
                 bloomAlpha = (0.35f + 0.65f * prevProgress).coerceIn(0.35f, 1f),
                 modifier = Modifier.graphicsLayer {
                     translationX = dx - spacingPx
-                    val s = 0.88f + 0.12f * prevProgress
+                    val s = artScale * (0.88f + 0.12f * prevProgress)
                     scaleX = s
                     scaleY = s
                 },
             )
         }
 
-        // Next cover peeking from right
+        // Next cover peeking from right (matches artScale exactly when progress = 1f)
         if (canSkip && dx < -2f) {
             val nextProgress = (-dx / spacingPx).coerceIn(0f, 1f)
             CoverCardItem(
@@ -213,7 +265,7 @@ fun CoverSwipeCarousel(
                 bloomAlpha = (0.35f + 0.65f * nextProgress).coerceIn(0.35f, 1f),
                 modifier = Modifier.graphicsLayer {
                     translationX = dx + spacingPx
-                    val s = 0.88f + 0.12f * nextProgress
+                    val s = artScale * (0.88f + 0.12f * nextProgress)
                     scaleX = s
                     scaleY = s
                 },
@@ -222,7 +274,7 @@ fun CoverSwipeCarousel(
 
         // Current active cover with continuous ambient edge bloom (never disappears during swipe)
         CoverCardItem(
-            bitmap = currentBitmap,
+            bitmap = effectiveCurrentBitmap,
             seedColor = seedColor,
             coverSize = coverSize,
             cornerRadius = cornerRadius,
@@ -320,7 +372,7 @@ private fun CoverCardItem(
             if (bitmap != null) {
                 Image(
                     bitmap = bitmap.asImageBitmap(),
-                    contentDescription = "专辑封面（左右滑动切歌，点击切换歌词）",
+                    contentDescription = "专辑封面（左右滑动切歌，双击收藏，点击切换歌词）",
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize(),
                 )

@@ -24,6 +24,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -32,6 +33,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import dev.chrisbanes.haze.HazeState
 import io.github.zennmn.fluentplayer.PlayerViewModel
 import io.github.zennmn.fluentplayer.ui.theme.FluentTheme
+import io.github.zennmn.lyrickt.LyricBlendMode
 import io.github.zennmn.lyrickt.LyricTypography
 import io.github.zennmn.lyrickt.NativeLyricsView
 
@@ -56,6 +58,9 @@ fun LyricsSurface(
     lyricOffsetMs: Long = 0L,
     acrylicEnabled: Boolean = true,
     acrylicEdgeColor: Color = Color(0xFF141820),
+    lyricBlendMode: LyricBlendMode = LyricBlendMode.MEILOX_PLUS,
+    blendSeedColor: Color = Color.White,
+    backdropLuminance: Float = 0.25f,
     hazeState: HazeState? = null,
     onSingleTapLyrics: (() -> Unit)? = null,
     onUserScrollLyrics: ((isScrolling: Boolean) -> Unit)? = null,
@@ -82,6 +87,9 @@ fun LyricsSurface(
     var lastFocusPx by remember { mutableFloatStateOf(-1f) }
     var lastTypography by remember { mutableStateOf(typography) }
     var lastPhrases by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var lastBlendMode by remember { mutableStateOf<LyricBlendMode?>(null) }
+    var lastBlendSeedArgb by remember { mutableIntStateOf(0) }
+    var lastBlendLum by remember { mutableFloatStateOf(-1f) }
 
     DisposableEffect(lyricsView) {
         viewModel.bindLyricsView(lyricsView)
@@ -197,6 +205,15 @@ fun LyricsSurface(
                 if (lastLight != lightweightMode) {
                     lastLight = lightweightMode
                     lyricsView.setLightweightMode(lightweightMode)
+                }
+                val seedArgb = blendSeedColor.toArgb()
+                if (lastBlendMode != lyricBlendMode || lastBlendSeedArgb != seedArgb ||
+                    kotlin.math.abs(lastBlendLum - backdropLuminance) > 0.02f || lastLight != lightweightMode
+                ) {
+                    lastBlendMode = lyricBlendMode
+                    lastBlendSeedArgb = seedArgb
+                    lastBlendLum = backdropLuminance
+                    lyricsView.setColorBlend(lyricBlendMode, seedArgb, backdropLuminance)
                 }
             },
         )

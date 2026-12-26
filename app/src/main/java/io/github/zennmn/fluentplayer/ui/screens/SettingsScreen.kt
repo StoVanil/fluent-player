@@ -103,6 +103,7 @@ import io.github.zennmn.fluentplayer.ui.theme.FluentAccentPresets
 import io.github.zennmn.fluentplayer.ui.theme.FluentIcons
 import io.github.zennmn.fluentplayer.ui.theme.FluentTheme
 import io.github.zennmn.fluentplayer.ui.theme.LocalFluentWindowInfo
+import io.github.zennmn.lyrickt.LyricBlendMode
 import java.util.Locale
 
 enum class SettingsCategory(
@@ -837,6 +838,19 @@ private fun LyricsCategorySection(
                         tabs = weights.map { it.second },
                         selectedIndex = wIdx,
                         onSelect = { viewModel.setLyricFontWeight(weights[it].first) },
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    FluentText("歌词混色（参考 MeiloX）", style = FluentTheme.typography.caption, color = colors.textSecondary)
+                    val blendModes = LyricBlendMode.entries
+                    FluentPivotTabs(
+                        tabs = listOf("关闭", "叠加", "滤色", "封面色"),
+                        selectedIndex = blendModes.indexOf(state.lyricBlendMode).coerceAtLeast(0),
+                        onSelect = { viewModel.setLyricBlendMode(blendModes[it]) },
+                    )
+                    FluentText(
+                        text = state.lyricBlendMode.desc,
+                        style = FluentTheme.typography.badge,
+                        color = colors.textSecondary,
                     )
                 }
             }

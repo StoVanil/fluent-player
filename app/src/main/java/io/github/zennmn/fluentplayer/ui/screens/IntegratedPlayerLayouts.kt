@@ -87,6 +87,7 @@ fun IntegratedPortraitPlayerBody(
     hazeState: HazeState,
     darkBase: Color,
     seedColor: Color,
+    effectiveBackdropLuminance: Float = 0.25f,
     whitePalette: ImmersiveWhitePalette,
     accentColor: Color,
     pureMode: Boolean = false,
@@ -179,6 +180,9 @@ fun IntegratedPortraitPlayerBody(
                     lyricOffsetMs = state.lyricOffsetMs,
                     acrylicEnabled = state.acrylicEnabled,
                     acrylicEdgeColor = darkBase,
+                    lyricBlendMode = state.lyricBlendMode,
+                    blendSeedColor = seedColor,
+                    backdropLuminance = effectiveBackdropLuminance,
                     hazeState = hazeState,
                     onSingleTapLyrics = {
                         if (pureMode) onSingleTapInPure()

@@ -69,6 +69,7 @@ import io.github.zennmn.fluentplayer.core.ncm.NcmClient
 import io.github.zennmn.fluentplayer.core.ncm.NcmPlaylist
 import io.github.zennmn.fluentplayer.core.ncm.NcmSong
 import io.github.zennmn.fluentplayer.core.ncm.NcmYrcParser
+import io.github.zennmn.lyrickt.LyricBlendMode
 import io.github.zennmn.lyrickt.LyricSong
 import io.github.zennmn.lyrickt.NativeLyricsView
 import java.net.HttpURLConnection
@@ -160,6 +161,7 @@ data class PlayerUiState(
     val lyricBlurOffsetPx: Int = 0,
     val lyricOffsetMs: Long = 0L,
     val lyricPronunciationAsPrimary: Boolean = false,
+    val lyricBlendMode: LyricBlendMode = LyricBlendMode.MEILOX_PLUS,
     // Folia ported lyric settings
     val autoFetchOnlineLyrics: Boolean = true,
     val enablePseudoWord: Boolean = true,
@@ -296,6 +298,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             lyricBlurOffsetPx = prefs.getInt("lyric_blur_offset_px", 0).coerceIn(-3, 6),
             lyricOffsetMs = prefs.getLong("lyric_offset_ms", 0L).coerceIn(-3_000L, 3_000L),
             lyricPronunciationAsPrimary = prefs.getBoolean("lyric_pronunciation_as_primary", false),
+            lyricBlendMode = LyricBlendMode.fromId(prefs.getString("lyric_blend_mode", LyricBlendMode.MEILOX_PLUS.id)),
             songListDoubleColumn = prefs.getBoolean("song_list_double_col", false),
             playlistDoubleColumn = prefs.getBoolean("playlist_double_col", true),
             cardRevealOrigin = CardRevealOrigin.entries.firstOrNull {
@@ -915,7 +918,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     fun skipNext() {
         val nextIdx = _uiState.value.queue.nextIndex(autoAdvance = false)
-        if (nextIdx >= 0) playIndex(nextIdx, autoPlay = true)
+        if (nextIdx >= 0) playIndex(nextIdx, autoPlay = true, switchDirection = TrackSwitchDirection.NEXT)
     }
 
     fun skipPrevious() {
@@ -924,7 +927,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             return
         }
         val prevIdx = _uiState.value.queue.previousIndex()
-        if (prevIdx >= 0) playIndex(prevIdx, autoPlay = true)
+        if (prevIdx >= 0) playIndex(prevIdx, autoPlay = true, switchDirection = TrackSwitchDirection.PREVIOUS)
     }
 
     fun cycleRepeatMode() {
@@ -1205,6 +1208,11 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         _uiState.update { it.copy(lyricPronunciationAsPrimary = enabled) }
     }
 
+    fun setLyricBlendMode(mode: LyricBlendMode) {
+        prefs.edit().putString("lyric_blend_mode", mode.id).apply()
+        _uiState.update { it.copy(lyricBlendMode = mode) }
+    }
+
     fun resetLyricAppearance() {
         prefs.edit()
             .remove("lyric_font_size_offset_sp")
@@ -1214,6 +1222,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             .remove("lyric_blur_offset_px")
             .remove("lyric_offset_ms")
             .remove("lyric_pronunciation_as_primary")
+            .remove("lyric_blend_mode")
             .apply()
         _uiState.update {
             it.copy(
@@ -1224,6 +1233,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 lyricBlurOffsetPx = 0,
                 lyricOffsetMs = 0L,
                 lyricPronunciationAsPrimary = false,
+                lyricBlendMode = LyricBlendMode.MEILOX_PLUS,
             )
         }
         showToast("已恢复默认歌词排版参数")
@@ -1590,12 +1600,32 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         _uiState.update { it.copy(toastMessage = message) }
     }
 
-    private fun playIndex(index: Int, autoPlay: Boolean, fromAutoAdvance: Boolean = false) {
-        _uiState.update { it.copy(queue = it.queue.copy(currentIndex = index)) }
-        playCurrentTrack(autoPlay = autoPlay, fromAutoAdvance = fromAutoAdvance)
+    private enum class TrackSwitchDirection { NONE, NEXT, PREVIOUS }
+
+    private fun lookupCachedArtworkSync(track: TrackItem): Bitmap? {
+        val url = track.artworkUrl?.takeIf { it.isNotBlank() } ?: return null
+        return artworkCache.get(url) ?: ArtworkImageLoader.getCached(url, lowRes = false)
     }
 
-    private fun playCurrentTrack(autoPlay: Boolean, fromAutoAdvance: Boolean = false) {
+    private fun playIndex(
+        index: Int,
+        autoPlay: Boolean,
+        fromAutoAdvance: Boolean = false,
+        switchDirection: TrackSwitchDirection = TrackSwitchDirection.NONE,
+    ) {
+        _uiState.update { it.copy(queue = it.queue.copy(currentIndex = index)) }
+        playCurrentTrack(
+            autoPlay = autoPlay,
+            fromAutoAdvance = fromAutoAdvance,
+            switchDirection = switchDirection,
+        )
+    }
+
+    private fun playCurrentTrack(
+        autoPlay: Boolean,
+        fromAutoAdvance: Boolean = false,
+        switchDirection: TrackSwitchDirection = TrackSwitchDirection.NONE,
+    ) {
         val track = _uiState.value.queue.currentTrack ?: return
         val switchingTrack = loadedTrackId != track.id
         loadedTrackId = track.id
@@ -1608,12 +1638,32 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         lyricJob?.cancel()
         if (switchingTrack) {
             lyricsView?.setSong(null)
-            _uiState.update {
-                it.copy(
-                    artworkBitmap = if (it.artworkBitmap != null && track.ncmSongId == null) null else it.artworkBitmap,
+            _uiState.update { old ->
+                val promotedCurrent = when (switchDirection) {
+                    TrackSwitchDirection.NEXT -> old.nextArtworkBitmap ?: lookupCachedArtworkSync(track)
+                    TrackSwitchDirection.PREVIOUS -> old.prevArtworkBitmap ?: lookupCachedArtworkSync(track)
+                    TrackSwitchDirection.NONE -> lookupCachedArtworkSync(track)
+                }
+                val promotedPrev = when (switchDirection) {
+                    TrackSwitchDirection.NEXT -> old.artworkBitmap
+                    TrackSwitchDirection.PREVIOUS -> null
+                    TrackSwitchDirection.NONE -> old.prevArtworkBitmap
+                }
+                val promotedNext = when (switchDirection) {
+                    TrackSwitchDirection.NEXT -> null
+                    TrackSwitchDirection.PREVIOUS -> old.artworkBitmap
+                    TrackSwitchDirection.NONE -> old.nextArtworkBitmap
+                }
+                val promotedSeed = promotedCurrent?.let { runCatching { extractSeedColor(it) }.getOrNull() }
+                    ?: if (track.ncmSongId == null) null else old.artworkSeedColor
+                old.copy(
+                    artworkBitmap = promotedCurrent,
+                    prevArtworkBitmap = promotedPrev,
+                    nextArtworkBitmap = promotedNext,
+                    artworkSeedColor = promotedSeed,
                     preparedLyric = null,
                     protectedPhrases = emptySet(),
-                    lyricVersion = it.lyricVersion + 1,
+                    lyricVersion = old.lyricVersion + 1,
                     lyricSourceLabel = "正在加载歌词...",
                 )
             }
@@ -1889,7 +1939,11 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 }
             } else null to null
             if (loadedTrackId != track.id) return@launch
-            _uiState.update { it.copy(artworkBitmap = bmp, artworkSeedColor = seed) }
+            _uiState.update { old ->
+                val resolvedBmp = bmp ?: old.artworkBitmap
+                val resolvedSeed = seed ?: if (resolvedBmp === old.artworkBitmap) old.artworkSeedColor else null
+                old.copy(artworkBitmap = resolvedBmp, artworkSeedColor = resolvedSeed)
+            }
             if (bmp != null) {
                 val compressed = withContext(Dispatchers.Default) {
                     PlaybackSessionHost.compressArtworkForNotification(bmp)
@@ -2412,6 +2466,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     private fun preloadAdjacentArtworks() {
         val q = _uiState.value.queue
+        val snapshotTrackId = loadedTrackId
         if (q.items.size <= 1) {
             _uiState.update { it.copy(prevArtworkBitmap = null, nextArtworkBitmap = null) }
             return
@@ -2422,7 +2477,14 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         adjacentArtJob = viewModelScope.launch(Dispatchers.IO) {
             val prevBmp = loadTrackPreviewBitmap(prevTrack)
             val nextBmp = loadTrackPreviewBitmap(nextTrack)
-            _uiState.update { it.copy(prevArtworkBitmap = prevBmp, nextArtworkBitmap = nextBmp) }
+            if (loadedTrackId != snapshotTrackId) return@launch
+            _uiState.update { old ->
+                if (loadedTrackId != snapshotTrackId) old
+                else old.copy(
+                    prevArtworkBitmap = prevBmp ?: old.prevArtworkBitmap,
+                    nextArtworkBitmap = nextBmp ?: old.nextArtworkBitmap,
+                )
+            }
         }
     }
 

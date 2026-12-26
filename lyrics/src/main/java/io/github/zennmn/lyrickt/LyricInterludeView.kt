@@ -31,6 +31,15 @@ internal class LyricInterludeView(context: Context) : View(context) {
     private var pivotX = 0f
     private var typography = LyricTypography()
 
+    /** Applies the active lyric color blend tint to the interlude breathing dots. */
+    fun setInkColor(colorRgb: Int) {
+        val next = argbWithAlpha(colorRgb, 255)
+        if (ink.color != next) {
+            ink.color = next
+            invalidate()
+        }
+    }
+
     private val lyricFontPx: Float get() = typography.timedMainTextPx(resources.displayMetrics)
 
     /** Applies host-measured typography without restarting the interlude animation. */
