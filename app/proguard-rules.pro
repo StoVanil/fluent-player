@@ -40,6 +40,7 @@
 -keep class io.github.zennmn.fluentplayer.FluentPlayerApplication { *; }
 
 # Optional third-party warnings
+-dontwarn kotlinx.parcelize.**
 -dontwarn eightbitlab.com.blurview.**
 -dontwarn org.bouncycastle.**
 -dontwarn com.google.errorprone.annotations.**
