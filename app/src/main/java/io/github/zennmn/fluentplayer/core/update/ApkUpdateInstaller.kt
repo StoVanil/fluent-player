@@ -29,6 +29,18 @@ fun doSignatureDigestsMatch(
     return normInstalled.intersect(normArchive).isNotEmpty()
 }
 
+fun shouldBlockForSignatureMismatch(
+    installedPackageName: String,
+    archivePackageName: String?,
+    installedDigests: Set<String>,
+    archiveDigests: Set<String>,
+): Boolean {
+    if (!archivePackageName.isNullOrBlank() && archivePackageName != installedPackageName) {
+        return false
+    }
+    return !doSignatureDigestsMatch(installedDigests, archiveDigests)
+}
+
 object ApkUpdateInstaller {
 
     fun sha256Hex(bytes: ByteArray): String =
@@ -78,6 +90,17 @@ object ApkUpdateInstaller {
         extractCertDigests(pkgInfo)
     }.getOrDefault(emptySet())
 
+    @Suppress("DEPRECATION")
+    fun readArchivePackageName(context: Context, apkPath: String): String? = runCatching {
+        val pm = context.packageManager
+        val pkgInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            pm.getPackageArchiveInfo(apkPath, PackageManager.PackageInfoFlags.of(0L))
+        } else {
+            pm.getPackageArchiveInfo(apkPath, 0)
+        }
+        pkgInfo?.packageName
+    }.getOrNull()
+
     fun launchApkInstall(context: Context, apkPath: String): InstallLaunchResult {
         val file = File(apkPath)
         if (!file.exists() || !file.isFile) {
@@ -86,7 +109,15 @@ object ApkUpdateInstaller {
 
         val installedDigests = readInstalledSigningDigests(context)
         val archiveDigests = readArchiveSigningDigests(context, file.absolutePath)
-        if (!doSignatureDigestsMatch(installedDigests, archiveDigests)) {
+        val archivePackageName = readArchivePackageName(context, file.absolutePath)
+        if (
+            shouldBlockForSignatureMismatch(
+                installedPackageName = context.packageName,
+                archivePackageName = archivePackageName,
+                installedDigests = installedDigests,
+                archiveDigests = archiveDigests,
+            )
+        ) {
             return InstallLaunchResult.SIGNATURE_MISMATCH
         }
 
