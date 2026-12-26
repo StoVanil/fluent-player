@@ -19,7 +19,6 @@ import javax.crypto.spec.SecretKeySpec
 object NcmCrypto {
     private val IV = "0102030405060708".toByteArray(StandardCharsets.UTF_8)
     private val PRESET_KEY = "0CoJUm6Qyw8W8jud".toByteArray(StandardCharsets.UTF_8)
-    private val LINUXAPI_KEY = "rFgB&h#%2?^eDg:Q".toByteArray(StandardCharsets.UTF_8)
     private val EAPI_KEY = "e82ckenh8dichen8".toByteArray(StandardCharsets.UTF_8)
     private val ID_XOR_KEY_1 = "3go8&\$8*3*3h0k(2)2".toByteArray(StandardCharsets.UTF_8)
     private const val BASE62 = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
@@ -51,12 +50,6 @@ object NcmCrypto {
         )
     }
 
-    fun linuxapi(jsonText: String): Map<String, String> {
-        return linkedMapOf(
-            "eparams" to aesEcbEncryptHex(jsonText.toByteArray(StandardCharsets.UTF_8), LINUXAPI_KEY),
-        )
-    }
-
     fun eapi(uri: String, jsonText: String): Map<String, String> {
         val message = "nobody${uri}use${jsonText}md5forencrypt"
         val digest = md5HexLower(message.toByteArray(StandardCharsets.UTF_8))
@@ -64,18 +57,6 @@ object NcmCrypto {
         return linkedMapOf(
             "params" to aesEcbEncryptHex(data.toByteArray(StandardCharsets.UTF_8), EAPI_KEY),
         )
-    }
-
-    fun eapiReqDecrypt(encryptedHex: String): Pair<String, String>? {
-        val decrypted = aesEcbDecryptHex(encryptedHex, EAPI_KEY) ?: return null
-        val text = String(decrypted, StandardCharsets.UTF_8)
-        val parts = text.split("-36cd479b6b5-", limit = 3)
-        return if (parts.size >= 2) parts[0] to parts[1] else null
-    }
-
-    fun eapiResDecrypt(encryptedHex: String): String? {
-        val decrypted = aesEcbDecryptHex(encryptedHex, EAPI_KEY) ?: return null
-        return String(decrypted, StandardCharsets.UTF_8)
     }
 
     fun encodeAnonymousUsername(deviceId: String): String {
@@ -89,8 +70,9 @@ object NcmCrypto {
         return Base64.getEncoder().encodeToString(combined.toByteArray(StandardCharsets.UTF_8))
     }
 
-    fun generateDeviceId(): String = buildString(52) {
-        repeat(52) { append(HEX_UPPER[random.nextInt(16)]) }
+    /** Generates a lowercase 32-char hex Android device ID consistent with `os=android`. */
+    fun generateDeviceId(): String = buildString(32) {
+        repeat(32) { append(HEX_LOWER[random.nextInt(16)]) }
     }
 
     fun randomHex(byteCount: Int): String {
@@ -117,13 +99,6 @@ object NcmCrypto {
         cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(key, "AES"))
         return bytesToHexUpper(cipher.doFinal(plaintext))
     }
-
-    private fun aesEcbDecryptHex(ciphertextHex: String, key: ByteArray): ByteArray? = runCatching {
-        val cipherBytes = hexToBytes(ciphertextHex)
-        val cipher = Cipher.getInstance("AES/ECB/PKCS5Padding")
-        cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(key, "AES"))
-        cipher.doFinal(cipherBytes)
-    }.getOrNull()
 
     /**
      * Textbook RSA without padding: c = m^e mod n, left-padded to modulus byte length (128 bytes / 256 hex).
@@ -160,14 +135,6 @@ object NcmCrypto {
             val v = b.toInt() and 0xFF
             append(HEX_LOWER[v ushr 4])
             append(HEX_LOWER[v and 0x0F])
-        }
-    }
-
-    private fun hexToBytes(hex: String): ByteArray {
-        val clean = hex.trim()
-        require(clean.length % 2 == 0) { "Odd hex length" }
-        return ByteArray(clean.length / 2) { i ->
-            clean.substring(i * 2, i * 2 + 2).toInt(16).toByte()
         }
     }
 }

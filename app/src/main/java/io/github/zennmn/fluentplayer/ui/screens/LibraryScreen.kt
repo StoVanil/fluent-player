@@ -52,6 +52,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.chrisbanes.haze.rememberHazeState
 import io.github.zennmn.fluentplayer.ui.components.conditionalHazeSource
+import io.github.zennmn.fluentplayer.core.LocalMediaScanner
 import io.github.zennmn.fluentplayer.core.TrackItem
 import io.github.zennmn.fluentplayer.formatTime
 import io.github.zennmn.fluentplayer.ui.components.CardRevealOrigin
@@ -85,6 +86,7 @@ fun LibraryScreen(
     bottomInsetPadding: PaddingValues,
     onToggleDoubleColumn: () -> Unit,
     onImportAudio: () -> Unit,
+    onScanLocalLibrary: () -> Unit = {},
     onLoadDemo: () -> Unit,
     onSelectTrack: (String) -> Unit,
     onOpenTrackTags: (String) -> Unit,
@@ -96,13 +98,23 @@ fun LibraryScreen(
     val windowInfo = LocalFluentWindowInfo.current
     val density = LocalDensity.current
     var searchQuery by rememberSaveable { mutableStateOf("") }
+    var viewMode by rememberSaveable { mutableIntStateOf(0) } // 0 = 全部, 1 = 文件夹
+    var selectedFolderPath by rememberSaveable { mutableStateOf<String?>(null) }
     var headerHeightPx by remember { mutableIntStateOf(0) }
     val listHazeState = rememberHazeState()
 
-    val filteredItems = remember(tracks, searchQuery) {
+    val folders = remember(tracks) { LocalMediaScanner.groupTracksByFolder(tracks) }
+    val activeTracks = remember(tracks, viewMode, selectedFolderPath, folders) {
+        if (viewMode == 1 && selectedFolderPath != null) {
+            folders.firstOrNull { it.path == selectedFolderPath }?.tracks.orEmpty()
+        } else {
+            tracks
+        }
+    }
+    val filteredItems = remember(activeTracks, searchQuery) {
         val q = searchQuery.trim().lowercase()
-        if (q.isEmpty()) tracks
-        else tracks.filter { track ->
+        if (q.isEmpty()) activeTracks
+        else activeTracks.filter { track ->
             track.displayTitle.lowercase().contains(q) ||
                 track.displayArtist.lowercase().contains(q) ||
                 track.metadata.album.lowercase().contains(q)
@@ -120,7 +132,71 @@ fun LibraryScreen(
 
     Box(modifier = modifier.fillMaxSize()) {
         // Scrollable content underneath floating Acrylic header & bottom chrome
-        if (filteredItems.isEmpty()) {
+        if (viewMode == 1 && selectedFolderPath == null && folders.isNotEmpty()) {
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .conditionalHazeSource(listHazeState),
+                contentPadding = PaddingValues(
+                    start = hPad,
+                    end = hPad,
+                    top = headerTopPad,
+                    bottom = listBottomPad,
+                ),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                itemsIndexed(folders, key = { _, f -> f.path }) { _, folder ->
+                    FluentCard(
+                        modifier = Modifier.fillMaxWidth(),
+                        onClick = { selectedFolderPath = folder.path },
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(colors.accentContainer),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                FluentIcon(
+                                    imageVector = FluentIcons.FolderOpen,
+                                    contentDescription = "文件夹",
+                                    tint = colors.accent,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                FluentText(
+                                    text = folder.name,
+                                    style = FluentTheme.typography.bodyStrong,
+                                    color = colors.textPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                FluentText(
+                                    text = "${folder.tracks.size} 首 · ${folder.path}",
+                                    style = FluentTheme.typography.badge,
+                                    color = colors.textSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            FluentIcon(
+                                imageVector = FluentIcons.ChevronRight,
+                                contentDescription = null,
+                                tint = colors.textTertiary,
+                                modifier = Modifier.size(15.dp),
+                            )
+                        }
+                    }
+                }
+            }
+        } else if (filteredItems.isEmpty()) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -479,7 +555,37 @@ fun LibraryScreen(
                         placeholder = "搜索曲名、歌手或专辑...",
                         modifier = Modifier.fillMaxWidth(),
                     )
-                    Spacer(Modifier.height(10.dp))
+                    Spacer(Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        FluentStandardButton(
+                            onClick = { viewMode = 0; selectedFolderPath = null },
+                            backgroundColor = if (viewMode == 0) colors.accentContainer else colors.controlFill,
+                            borderColor = if (viewMode == 0) colors.accent else colors.controlStroke,
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 5.dp),
+                        ) {
+                            FluentText("全部", style = FluentTheme.typography.caption, color = if (viewMode == 0) colors.accent else colors.textPrimary)
+                        }
+                        FluentStandardButton(
+                            onClick = { viewMode = 1; selectedFolderPath = null },
+                            backgroundColor = if (viewMode == 1) colors.accentContainer else colors.controlFill,
+                            borderColor = if (viewMode == 1) colors.accent else colors.controlStroke,
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 5.dp),
+                        ) {
+                            FluentText("文件夹", style = FluentTheme.typography.caption, color = if (viewMode == 1) colors.accent else colors.textPrimary)
+                        }
+                        Spacer(Modifier.weight(1f))
+                        FluentStandardButton(
+                            onClick = onScanLocalLibrary,
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 5.dp),
+                        ) {
+                            FluentText("扫描曲库", style = FluentTheme.typography.caption, color = colors.textPrimary)
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
                 }
             }
         }

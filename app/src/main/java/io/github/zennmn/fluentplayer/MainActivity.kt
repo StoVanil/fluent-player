@@ -138,6 +138,8 @@ import io.github.zennmn.fluentplayer.ui.theme.LocalFluentWindowInfo
 import io.github.zennmn.fluentplayer.ui.theme.resolveFluentWindowInfo
 
 class MainActivity : ComponentActivity() {
+    private var pendingIncomingIntent by mutableStateOf<Intent?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if (CrashLogStore.hasPendingCrash(this)) {
@@ -168,14 +170,28 @@ class MainActivity : ComponentActivity() {
                 layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
             }
         }
+        pendingIncomingIntent = intent
         setContent {
-            FluentPlayerApp()
+            FluentPlayerApp(
+                incomingIntent = pendingIncomingIntent,
+                onConsumeIncomingIntent = { pendingIncomingIntent = null },
+            )
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        pendingIncomingIntent = intent
     }
 }
 
 @Composable
-private fun FluentPlayerApp(viewModel: PlayerViewModel = viewModel()) {
+private fun FluentPlayerApp(
+    viewModel: PlayerViewModel = viewModel(),
+    incomingIntent: Intent? = null,
+    onConsumeIncomingIntent: () -> Unit = {},
+) {
     val state by viewModel.uiState.collectAsState()
     val context = LocalContext.current
 
@@ -218,6 +234,35 @@ private fun FluentPlayerApp(viewModel: PlayerViewModel = viewModel()) {
         if (uri != null) viewModel.importMigrationBackupFromUri(uri)
     }
 
+    val importScriptLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri != null) viewModel.importScriptSourceFromUri(uri)
+    }
+
+    val audioPermLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        if (granted) {
+            viewModel.scanDeviceLocalLibrary()
+        } else {
+            Toast.makeText(context, "未授予读取音频权限，可改用「导入」按钮选择文件", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    val requestScanLocalLibrary: () -> Unit = {
+        val perm = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            Manifest.permission.READ_MEDIA_AUDIO
+        } else {
+            Manifest.permission.READ_EXTERNAL_STORAGE
+        }
+        if (ContextCompat.checkSelfPermission(context, perm) == PackageManager.PERMISSION_GRANTED) {
+            viewModel.scanDeviceLocalLibrary()
+        } else {
+            audioPermLauncher.launch(perm)
+        }
+    }
+
     val notificationPermLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission(),
     ) { /* optional permission for media notification on Android 13+ */ }
@@ -245,6 +290,21 @@ private fun FluentPlayerApp(viewModel: PlayerViewModel = viewModel()) {
 
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
     var ncmSubTab by rememberSaveable { mutableIntStateOf(0) }
+
+    LaunchedEffect(incomingIntent) {
+        val intent = incomingIntent ?: return@LaunchedEffect
+        val data = intent.data
+        if (intent.action == Intent.ACTION_VIEW && data != null) {
+            val mime = intent.type.orEmpty().lowercase()
+            val scheme = data.scheme.orEmpty().lowercase()
+            if (mime.startsWith("audio/") || scheme == "content" || scheme == "file") {
+                viewModel.handleIncomingAudioUri(data)
+            } else {
+                viewModel.handleDeepLink(data.toString()) { selectedTab = 1 }
+            }
+        }
+        onConsumeIncomingIntent()
+    }
     var settingsCategoryId by rememberSaveable { mutableStateOf<String?>(null) }
     val settingsCategory = settingsCategoryId?.let { id -> SettingsCategory.entries.firstOrNull { it.id == id } }
     val setSettingsCategory: (SettingsCategory?) -> Unit = { cat -> settingsCategoryId = cat?.id }
@@ -440,6 +500,8 @@ private fun FluentPlayerApp(viewModel: PlayerViewModel = viewModel()) {
     onRequestDownload = { song -> downloadTargetSong = song },
                                             onExportBackup = { exportBackupLauncher.launch("FluentLyric-backup.zip") },
                                             onImportBackup = { importBackupLauncher.launch(arrayOf("application/zip", "application/octet-stream", "*/*")) },
+                                            onScanLocalLibrary = requestScanLocalLibrary,
+                                            onImportScriptSource = { importScriptLauncher.launch(arrayOf("application/javascript", "text/javascript", "text/plain", "*/*")) },
                                         )
                                     }
                                 }
@@ -524,6 +586,8 @@ private fun FluentPlayerApp(viewModel: PlayerViewModel = viewModel()) {
     onRequestDownload = { song -> downloadTargetSong = song },
                                             onExportBackup = { exportBackupLauncher.launch("FluentLyric-backup.zip") },
                                             onImportBackup = { importBackupLauncher.launch(arrayOf("application/zip", "application/octet-stream", "*/*")) },
+                                            onScanLocalLibrary = requestScanLocalLibrary,
+                                            onImportScriptSource = { importScriptLauncher.launch(arrayOf("application/javascript", "text/javascript", "text/plain", "*/*")) },
                                         )
                                     }
                                     if (currentTrack != null) {
@@ -591,6 +655,8 @@ private fun FluentPlayerApp(viewModel: PlayerViewModel = viewModel()) {
 onRequestDownload = { song -> downloadTargetSong = song },
                                             onExportBackup = { exportBackupLauncher.launch("FluentLyric-backup.zip") },
                                             onImportBackup = { importBackupLauncher.launch(arrayOf("application/zip", "application/octet-stream", "*/*")) },
+                                            onScanLocalLibrary = requestScanLocalLibrary,
+                                            onImportScriptSource = { importScriptLauncher.launch(arrayOf("application/javascript", "text/javascript", "text/plain", "*/*")) },
                                         modifier = Modifier.fillMaxSize(),
                                     )
                                 }
@@ -1028,6 +1094,8 @@ private fun MainTabContent(
     onRequestDownload: (NcmSong) -> Unit = {},
     onExportBackup: () -> Unit = {},
     onImportBackup: () -> Unit = {},
+    onScanLocalLibrary: () -> Unit = {},
+    onImportScriptSource: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val curvePreset = LocalMotionCurvePreset.current
@@ -1048,6 +1116,7 @@ private fun MainTabContent(
                 bottomInsetPadding = bottomInsetPadding,
                 onToggleDoubleColumn = { viewModel.setSongListDoubleColumn(!state.songListDoubleColumn) },
                 onImportAudio = onImportAudio,
+                onScanLocalLibrary = onScanLocalLibrary,
                 onLoadDemo = { viewModel.loadDemoTrack(autoPlay = false) },
                 onSelectTrack = onSelectTrack,
                 onOpenTrackTags = onOpenTrackTags,
@@ -1081,6 +1150,7 @@ private fun MainTabContent(
                 onOpenListeningStats = onOpenStats,
                 onExportBackup = onExportBackup,
                 onImportBackup = onImportBackup,
+                onImportScriptSource = onImportScriptSource,
             )
         }
     }

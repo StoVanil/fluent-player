@@ -19,31 +19,20 @@ class NcmCryptoTest {
     }
 
     @Test
-    fun eapi_encryptDecryptRoundTrip() {
+    fun eapi_producesUpperHexParams() {
         val uri = "/api/song/detail"
         val json = """{"id":123}"""
         val enc = NcmCrypto.eapi(uri, json)
-        val params = enc["params"]
-        assertNotNull(params)
-        val decrypted = NcmCrypto.eapiReqDecrypt(params!!)
-        assertNotNull(decrypted)
-        assertEquals(uri, decrypted!!.first)
-        assertEquals(json, decrypted.second)
-    }
-
-    @Test
-    fun linuxapi_producesUpperHexEparams() {
-        val enc = NcmCrypto.linuxapi("""{"method":"POST","url":"https://music.163.com/api/test"}""")
-        val eparams = enc["eparams"].orEmpty()
-        assertTrue(eparams.isNotEmpty())
-        assertTrue(eparams.all { it in '0'..'9' || it in 'A'..'F' })
+        val params = enc["params"].orEmpty()
+        assertTrue(params.isNotEmpty())
+        assertTrue(params.all { it in '0'..'9' || it in 'A'..'F' })
     }
 
     @Test
     fun anonymousUsername_andDeviceIdFormat() {
         val deviceId = NcmCrypto.generateDeviceId()
-        assertEquals(52, deviceId.length)
-        assertTrue(deviceId.all { it in '0'..'9' || it in 'A'..'F' })
+        assertEquals(32, deviceId.length)
+        assertTrue(deviceId.all { it in '0'..'9' || it in 'a'..'f' })
         val encoded = NcmCrypto.encodeAnonymousUsername(deviceId)
         assertTrue(encoded.isNotBlank())
     }

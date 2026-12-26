@@ -117,10 +117,55 @@ fun chunkTrackIdsForDetail(
  * 1) Built-in direct mode: executes WEAPI / EAPI encryption directly on device (zero `.so` / server needed).
  * 2) External `ncm-server` mode: delegates to a user-hosted `ncm-api-rs --features server` HTTP endpoint.
  */
+/**
+ * Consistent Android mobile fingerprint for NetEase EAPI/WEAPI requests so device
+ * headers never contradict each other (`os=pc` + `1920x1080` + uppercase PC hex removed).
+ *
+ * WatchMan / `netease/mobsec` evaluation note:
+ * Embedding closed-source WatchMan native SDKs is out of scope for an AGPL-3.0 player.
+ * [riskTokenProvider] reserves a clean hook for future user-supplied signing tokens.
+ */
+data class NcmDeviceFingerprint(
+    val os: String = "android",
+    val osVer: String = "14",
+    val appVer: String = "9.1.75",
+    val versionCode: String = "9001075",
+    val mobileName: String = "Android",
+    val resolution: String = "1080x2400",
+    val channel: String = "netease",
+    val deviceId: String = "",
+) {
+    val userAgent: String
+        get() = "NeteaseMusic/$appVer.$versionCode (Linux; Android $osVer; $mobileName)"
+
+    val cookieSuffix: String
+        get() = "os=$os; appver=$appVer"
+}
+
 class NcmClient(context: Context) {
     private val prefs = context.getSharedPreferences("fluent_ncm_prefs", Context.MODE_PRIVATE)
     private val secureCookies = SecureCookieStore(context, prefs)
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
+    private val displayMetrics = context.resources.displayMetrics
+    private val fingerprint: NcmDeviceFingerprint by lazy {
+        val rawId = deviceId.lowercase()
+        val resW = minOf(displayMetrics.widthPixels, displayMetrics.heightPixels).coerceAtLeast(720)
+        val resH = maxOf(displayMetrics.widthPixels, displayMetrics.heightPixels).coerceAtLeast(1280)
+        NcmDeviceFingerprint(
+            os = "android",
+            osVer = android.os.Build.VERSION.RELEASE.orEmpty().ifBlank { "14" },
+            appVer = "9.1.75",
+            versionCode = "9001075",
+            mobileName = android.os.Build.MODEL.orEmpty().ifBlank { "Android" },
+            resolution = "${resW}x${resH}",
+            channel = "netease",
+            deviceId = rawId,
+        )
+    }
+
+    /** Optional hook for external WatchMan / mobsec anti-risk signing tokens. */
+    @Volatile
+    var riskTokenProvider: (() -> String?)? = null
 
     data class SessionSnapshot(
         val cookie: String,
@@ -173,8 +218,10 @@ class NcmClient(context: Context) {
     var trustLanServer: Boolean = prefs.getBoolean("ncm_trust_lan_server", false)
         private set
 
-    private val deviceId: String = prefs.getString("device_id", null) ?: NcmCrypto.generateDeviceId().also {
-        prefs.edit().putString("device_id", it).apply()
+    private val deviceId: String = (prefs.getString("device_id", null)?.lowercase() ?: NcmCrypto.generateDeviceId()).also {
+        if (prefs.getString("device_id", null) != it) {
+            prefs.edit().putString("device_id", it).apply()
+        }
     }
     private val wnmcid: String = prefs.getString("wnmcid", null) ?: NcmCrypto.generateWnmcid().also {
         prefs.edit().putString("wnmcid", it).apply()
@@ -281,7 +328,7 @@ class NcmClient(context: Context) {
         val cleaned = raw.trim()
         val parsed = parseCookie(cleaned)
         return if (parsed.isEmpty() && !cleaned.contains("=") && cleaned.length > 20) {
-            "MUSIC_U=$cleaned; os=pc; appver=3.1.17.204416"
+            "MUSIC_U=$cleaned; ${fingerprint.cookieSuffix}"
         } else {
             serializeCookie(parsed)
         }
@@ -1344,7 +1391,7 @@ class NcmClient(context: Context) {
         }
         val requestCookie = when {
             selectedCookie != null -> selectedCookie
-            incognitoMode && anonymousToken.isNotBlank() -> "MUSIC_A=$anonymousToken; os=pc; appver=3.1.17.204416"
+            incognitoMode && anonymousToken.isNotBlank() -> "MUSIC_A=$anonymousToken; ${fingerprint.cookieSuffix}"
             else -> null
         }
         val query = merged.entries.joinToString("&") { (k, v) ->
@@ -1393,16 +1440,17 @@ class NcmClient(context: Context) {
             val reqId = "${System.currentTimeMillis()}_${(100..999).random().toString().padStart(4, '0')}"
             val headerMap = LinkedHashMap<String, String>().apply {
                 put("osver", cookieMap["osver"].orEmpty())
-                put("deviceId", cookieMap["deviceId"].orEmpty())
-                put("os", cookieMap["os"].orEmpty())
-                put("appver", cookieMap["appver"].orEmpty())
-                put("versioncode", cookieMap["versioncode"] ?: "140")
-                put("mobilename", cookieMap["mobilename"].orEmpty())
+                put("deviceId", fingerprint.deviceId)
+                put("os", fingerprint.os)
+                put("appver", fingerprint.appVer)
+                put("versioncode", fingerprint.versionCode)
+                put("mobilename", fingerprint.mobileName)
                 put("buildver", cookieMap["buildver"] ?: nowSec)
-                put("resolution", cookieMap["resolution"] ?: "1920x1080")
+                put("resolution", fingerprint.resolution)
                 put("__csrf", csrf)
-                put("channel", cookieMap["channel"].orEmpty())
+                put("channel", fingerprint.channel)
                 put("requestId", reqId)
+                riskTokenProvider?.invoke()?.takeIf { it.isNotBlank() }?.let { put("verifyId", it) }
                 cookieMap["MUSIC_U"]?.let { put("MUSIC_U", it) }
                 cookieMap["MUSIC_A"]?.let { put("MUSIC_A", it) }
             }
@@ -1416,8 +1464,7 @@ class NcmClient(context: Context) {
             }
             formMap = NcmCrypto.eapi(uri, payload.toString())
             targetUrl = "$API_DOMAIN/eapi/${uri.removePrefix("/api/")}"
-            // Must match os=pc to avoid Netease -460 risk control
-            ua = UA_PC
+            ua = fingerprint.userAgent
             requestCookieHeader = headerMap.entries.joinToString("; ") { (k, v) ->
                 "${URLEncoder.encode(k, "UTF-8")}=${URLEncoder.encode(v, "UTF-8")}"
             }
@@ -1489,11 +1536,14 @@ class NcmClient(context: Context) {
         map.putIfAbsent("_ntes_nuid", nuid)
         map.putIfAbsent("WNMCID", wnmcid)
         map.putIfAbsent("WEVNSM", "1.0.0")
-        map.putIfAbsent("osver", "Microsoft-Windows-10-Professional-build-19045-64bit")
-        map.putIfAbsent("deviceId", deviceId)
-        map.putIfAbsent("os", "pc")
-        map.putIfAbsent("channel", "netease")
-        map.putIfAbsent("appver", "3.1.17.204416")
+        map.putIfAbsent("osver", fingerprint.osVer)
+        map.putIfAbsent("deviceId", fingerprint.deviceId)
+        map.putIfAbsent("os", fingerprint.os)
+        map.putIfAbsent("channel", fingerprint.channel)
+        map.putIfAbsent("appver", fingerprint.appVer)
+        map.putIfAbsent("versioncode", fingerprint.versionCode)
+        map.putIfAbsent("mobilename", fingerprint.mobileName)
+        map.putIfAbsent("resolution", fingerprint.resolution)
         if (!uri.contains("login")) {
             map.putIfAbsent("NMTID", NcmCrypto.randomHex(8))
         }

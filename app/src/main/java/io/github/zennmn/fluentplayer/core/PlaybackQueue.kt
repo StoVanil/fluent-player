@@ -21,6 +21,10 @@ data class TrackItem(
     val artworkUrl: String? = null,
     val ncmArtistId: Long = 0L,
     val ncmAlbumId: Long = 0L,
+    val folderPath: String = "",
+    val folderName: String = "",
+    val localFilePath: String? = null,
+    val sourceId: String = "local",
 ) {
     val displayTitle: String
         get() = metadata.title.ifBlank { metadata.fileName.ifBlank { "未知曲目" } }

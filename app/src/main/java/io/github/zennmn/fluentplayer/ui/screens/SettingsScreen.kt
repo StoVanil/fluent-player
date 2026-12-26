@@ -135,6 +135,7 @@ fun SettingsScreen(
     onOpenListeningStats: () -> Unit = {},
     onExportBackup: () -> Unit = {},
     onImportBackup: () -> Unit = {},
+    onImportScriptSource: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val colors = FluentTheme.colors
@@ -226,6 +227,7 @@ fun SettingsScreen(
                         onOpenListeningStats = onOpenListeningStats,
                         onExportBackup = onExportBackup,
                         onImportBackup = onImportBackup,
+                        onImportScriptSource = onImportScriptSource,
                     )
                 }
             }
@@ -329,6 +331,7 @@ fun SettingsScreen(
                             onOpenListeningStats = onOpenListeningStats,
                             onExportBackup = onExportBackup,
                             onImportBackup = onImportBackup,
+                            onImportScriptSource = onImportScriptSource,
                         )
                     }
                 }
@@ -434,6 +437,7 @@ private fun SettingsCategoryDetail(
     onOpenListeningStats: () -> Unit,
     onExportBackup: () -> Unit,
     onImportBackup: () -> Unit,
+    onImportScriptSource: () -> Unit,
 ) {
     when (category) {
         SettingsCategory.APPEARANCE -> AppearanceSection(
@@ -462,6 +466,7 @@ private fun SettingsCategoryDetail(
             onOpenListeningStats = onOpenListeningStats,
             onExportBackup = onExportBackup,
             onImportBackup = onImportBackup,
+            onImportScriptSource = onImportScriptSource,
         )
         SettingsCategory.ABOUT -> AboutSection(
             state = state,
@@ -1371,6 +1376,7 @@ private fun PlaybackStorageSection(
     onOpenListeningStats: () -> Unit,
     onExportBackup: () -> Unit,
     onImportBackup: () -> Unit,
+    onImportScriptSource: () -> Unit,
 ) {
     val colors = FluentTheme.colors
     val usage = state.storageUsage
@@ -1663,6 +1669,85 @@ private fun PlaybackStorageSection(
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
                     ) {
                         FluentText("导入备份 zip", style = FluentTheme.typography.caption, color = colors.textPrimary, maxLines = 1, softWrap = false)
+                    }
+                }
+            }
+        }
+
+        FluentCard(
+            modifier = Modifier.fillMaxWidth(),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        FluentText("脚本音源插件", style = FluentTheme.typography.bodyStrong, color = colors.textPrimary)
+                        FluentText(
+                            text = "兼容 LX 自定义音源与 MusicFree CommonJS（QuickJS 隔离进程 + SHA-256 校验）",
+                            style = FluentTheme.typography.caption,
+                            color = colors.textSecondary,
+                        )
+                    }
+                    FluentStandardButton(
+                        onClick = onImportScriptSource,
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                    ) {
+                        FluentText("导入脚本", style = FluentTheme.typography.caption, color = colors.textPrimary, maxLines = 1, softWrap = false)
+                    }
+                }
+                if (state.scriptSources.isEmpty()) {
+                    FluentText(
+                        text = "尚未导入任何第三方脚本音源；播放失败或试听片段时会自动按顺序回退。",
+                        style = FluentTheme.typography.badge,
+                        color = colors.textTertiary,
+                    )
+                } else {
+                    state.scriptSources.forEachIndexed { idx, src ->
+                        FluentDivider()
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                FluentText(
+                                    text = "${src.name} · ${src.format.label}",
+                                    style = FluentTheme.typography.caption,
+                                    color = colors.textPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                FluentText(
+                                    text = "SHA-256: ${src.sha256.take(12)}… · 域名: ${src.allowedDomains.ifEmpty { listOf("无") }.joinToString(", ")}",
+                                    style = FluentTheme.typography.badge,
+                                    color = colors.textTertiary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            if (idx > 0) {
+                                FluentStandardButton(
+                                    onClick = { viewModel.moveScriptSourceUp(src.id) },
+                                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
+                                ) {
+                                    FluentText("↑", style = FluentTheme.typography.badge, color = colors.textPrimary)
+                                }
+                            }
+                            FluentToggleSwitch(
+                                checked = src.enabled,
+                                onCheckedChange = { viewModel.toggleScriptSource(src.id, it) },
+                            )
+                            FluentStandardButton(
+                                onClick = { viewModel.removeScriptSource(src.id) },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                            ) {
+                                FluentText("删", style = FluentTheme.typography.badge, color = colors.danger)
+                            }
+                        }
                     }
                 }
             }

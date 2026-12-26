@@ -80,7 +80,19 @@ import io.github.zennmn.fluentplayer.core.CachedOnlineLyric
 import io.github.zennmn.fluentplayer.core.CjkSemanticLayout
 import io.github.zennmn.fluentplayer.core.CrashLogStore
 import io.github.zennmn.fluentplayer.core.DataMigrationBackupManager
+import io.github.zennmn.fluentplayer.core.LocalMediaScanner
 import io.github.zennmn.fluentplayer.core.LyricDocumentLoader
+import io.github.zennmn.fluentplayer.core.NeteaseDeepLink
+import io.github.zennmn.fluentplayer.core.parseNeteaseDeepLink
+import io.github.zennmn.fluentplayer.core.source.MusicSourceRegistry
+import io.github.zennmn.fluentplayer.core.source.NeteaseSource
+import io.github.zennmn.fluentplayer.core.source.SandboxedScriptRunner
+import io.github.zennmn.fluentplayer.core.source.ScriptMusicSource
+import io.github.zennmn.fluentplayer.core.source.ScriptSourceFormat
+import io.github.zennmn.fluentplayer.core.source.ScriptSourceRecord
+import io.github.zennmn.fluentplayer.core.source.ScriptSourceSecurity
+import io.github.zennmn.fluentplayer.core.source.ScriptSourceStore
+import io.github.zennmn.fluentplayer.core.source.SourceTrack
 import io.github.zennmn.fluentplayer.core.LyricFileDecoder
 import io.github.zennmn.fluentplayer.core.LyricMatchTarget
 import io.github.zennmn.fluentplayer.core.LyricsFormat
@@ -195,6 +207,7 @@ data class PlayerUiState(
     val ncmServerUrl: String = "",
     val ncmTrustLanServer: Boolean = false,
     val showFirstLaunchMigrationPrompt: Boolean = false,
+    val scriptSources: List<ScriptSourceRecord> = emptyList(),
     val ncmAudioQuality: NcmAudioQuality = NcmAudioQuality.EXHIGH,
     val ncmSearchResults: List<NcmSong> = emptyList(),
     val ncmSearchType: NcmSearchType = NcmSearchType.SONG,
@@ -265,6 +278,11 @@ private data class RawLyricSourceData(
 class PlayerViewModel(application: Application) : AndroidViewModel(application) {
 
     private val ncmClient = NcmClient(application)
+    private val scriptSourceStore = ScriptSourceStore(application)
+    private val sandboxedScriptRunner = SandboxedScriptRunner(application)
+    val sourceRegistry = MusicSourceRegistry(
+        initialSources = listOf(NeteaseSource(ncmClient)),
+    )
     private val localAccountStore = LocalAccountStore(application)
     private val playbackStateStore = PlaybackStateStore(application)
     private val viperDspStore = ViperDspStore(application)
@@ -341,6 +359,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             ncmServerUrl = ncmClient.serverBaseUrl,
             ncmTrustLanServer = ncmClient.trustLanServer,
             showFirstLaunchMigrationPrompt = DataMigrationBackupManager.shouldShowFirstLaunchPrompt(application, ncmClient),
+            scriptSources = scriptSourceStore.loadAll(),
             ncmAudioQuality = NcmAudioQuality.entries.firstOrNull {
                 it.level == prefs.getString("ncm_quality", NcmAudioQuality.EXHIGH.level)
             } ?: NcmAudioQuality.EXHIGH,
@@ -479,6 +498,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     init {
         lyricRepo.priorityOrder = _uiState.value.lyricSourcePriority
+        rebuildSourceRegistry()
         PlaybackSessionHost.updateViperConfig(_uiState.value.viperConfig)
         PlaybackSessionHost.updateSeamlessConfig(_uiState.value.gaplessEnabled, _uiState.value.crossfadeDurationMs)
         PlaybackSessionHost.onTrackEnded = { handleTrackEnded() }
@@ -1857,6 +1877,33 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                     }
                     if (!isActive || loadedTrackId != track.id) return@launch
                     if (songUrl == null || songUrl.url.isBlank()) {
+                        // Automatic fallback to enabled script music sources in user priority order
+                        val enabledScriptIds = _uiState.value.scriptSources.filter { it.enabled }.map { it.id }
+                        if (enabledScriptIds.isNotEmpty()) {
+                            val fallbackRes = sourceRegistry.resolvePlaybackWithFallback(
+                                track = SourceTrack(
+                                    sourceId = NeteaseSource.SOURCE_ID,
+                                    remoteId = songId.toString(),
+                                    title = track.displayTitle,
+                                    artist = track.displayArtist,
+                                    album = track.metadata.album,
+                                    durationMs = track.metadata.durationMs,
+                                    rawSongId = songId,
+                                ),
+                                qualityLevel = quality.level,
+                                expectedDurationMs = track.metadata.durationMs,
+                                preferredOrderIds = enabledScriptIds,
+                            )
+                            fallbackRes.getOrNull()?.let { stream ->
+                                songUrl = io.github.zennmn.fluentplayer.core.ncm.NcmSongUrl(
+                                    url = stream.url,
+                                    type = stream.mimeExt,
+                                    isTrial = false,
+                                )
+                            }
+                        }
+                    }
+                    if (songUrl == null || songUrl.url.isBlank()) {
                         val reason = lastError?.message ?: "未返回播放链接"
                         CrashLogStore.recordError(
                             "NcmStream",
@@ -3165,6 +3212,131 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         showToast("网易云音质已设为：${quality.label}")
     }
 
+    private fun rebuildSourceRegistry() {
+        val scripts = _uiState.value.scriptSources
+            .filter { it.enabled }
+            .sortedBy { it.priority }
+            .map { ScriptMusicSource(it, sandboxedScriptRunner) }
+        sourceRegistry.setSources(listOf(NeteaseSource(ncmClient)) + scripts)
+    }
+
+    fun importScriptSourceFromUri(uri: Uri) {
+        val ctx = getApplication<Application>()
+        viewModelScope.launch {
+            val res = withContext(Dispatchers.IO) {
+                runCatching {
+                    val code = ctx.contentResolver.openInputStream(uri)
+                        ?.bufferedReader(Charsets.UTF_8)
+                        ?.use { it.readText() }
+                        ?: throw IllegalStateException("无法读取脚本文件")
+                    require(code.isNotBlank()) { "脚本内容为空" }
+                    val fileName = uri.lastPathSegment.orEmpty().substringAfterLast('/').ifBlank { "custom_source.js" }
+                    val format = ScriptSourceSecurity.detectFormat(code)
+                    val domains = ScriptSourceSecurity.extractDeclaredDomains(code)
+                    ScriptSourceRecord(
+                        id = "script_${UUID.randomUUID().toString().take(8)}",
+                        name = fileName.substringBeforeLast('.').ifBlank { "脚本音源" },
+                        format = format,
+                        code = code,
+                        sha256 = ScriptSourceSecurity.computeSha256(code),
+                        allowedDomains = domains,
+                        enabled = true,
+                        priority = _uiState.value.scriptSources.size,
+                    )
+                }
+            }
+            res.onSuccess { record ->
+                val next = _uiState.value.scriptSources + record
+                scriptSourceStore.saveAll(next)
+                _uiState.update { it.copy(scriptSources = next) }
+                rebuildSourceRegistry()
+                showToast("已导入脚本音源：${record.name}（${record.format.label}）")
+            }.onFailure { err ->
+                showToast("导入脚本失败：${err.message ?: "文件无效"}")
+            }
+        }
+    }
+
+    fun toggleScriptSource(id: String, enabled: Boolean) {
+        val next = _uiState.value.scriptSources.map { if (it.id == id) it.copy(enabled = enabled) else it }
+        scriptSourceStore.saveAll(next)
+        _uiState.update { it.copy(scriptSources = next) }
+        rebuildSourceRegistry()
+    }
+
+    fun moveScriptSourceUp(id: String) {
+        val list = _uiState.value.scriptSources.toMutableList()
+        val idx = list.indexOfFirst { it.id == id }
+        if (idx <= 0) return
+        val item = list.removeAt(idx)
+        list.add(idx - 1, item)
+        val reindexed = list.mapIndexed { i, r -> r.copy(priority = i) }
+        scriptSourceStore.saveAll(reindexed)
+        _uiState.update { it.copy(scriptSources = reindexed) }
+        rebuildSourceRegistry()
+    }
+
+    fun removeScriptSource(id: String) {
+        val next = _uiState.value.scriptSources.filterNot { it.id == id }.mapIndexed { i, r -> r.copy(priority = i) }
+        scriptSourceStore.saveAll(next)
+        _uiState.update { it.copy(scriptSources = next) }
+        rebuildSourceRegistry()
+        showToast("已移除脚本音源")
+    }
+
+    fun scanDeviceLocalLibrary() {
+        val ctx = getApplication<Application>()
+        viewModelScope.launch {
+            val scanned = withContext(Dispatchers.IO) {
+                LocalMediaScanner.scanMediaStoreAudio(ctx)
+            }
+            _uiState.update { state ->
+                val synced = LocalMediaScanner.syncScannedLibrary(state.localLibrary, scanned)
+                state.copy(localLibrary = synced)
+            }
+            showToast("已扫描到 ${scanned.size} 首本地音乐")
+        }
+    }
+
+    fun handleIncomingAudioUri(uri: Uri) {
+        importAudioUris(listOf(uri))
+    }
+
+    fun handleDeepLink(rawUrl: String?, onNavigateToNetease: () -> Unit = {}) {
+        val parsed = parseNeteaseDeepLink(rawUrl) ?: return
+        onNavigateToNetease()
+        when (parsed) {
+            is NeteaseDeepLink.Song -> {
+                viewModelScope.launch {
+                    val song = withContext(Dispatchers.IO) {
+                        runCatching {
+                            ncmClient.cloudSearch(parsed.id.toString(), limit = 5)
+                                .firstOrNull { it.id == parsed.id }
+                        }.getOrNull()
+                    }
+                    if (song != null) {
+                        playNcmSong(song)
+                    } else {
+                        showToast("已识别网易云单曲 #${parsed.id}")
+                    }
+                }
+            }
+            is NeteaseDeepLink.Playlist -> {
+                openNcmPlaylist(
+                    NcmPlaylist(
+                        id = parsed.id,
+                        name = "歌单 #${parsed.id}",
+                        coverUrl = "",
+                        trackCount = 0,
+                        creatorName = "",
+                    ),
+                )
+            }
+            is NeteaseDeepLink.Album -> openNcmAlbum(parsed.id)
+            is NeteaseDeepLink.Artist -> openNcmArtist(parsed.id)
+        }
+    }
+
     fun setNcmServerConfig(
         useExternal: Boolean,
         serverUrl: String,
@@ -3394,6 +3566,19 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                     )
                 }
                 else -> {
+                    val sidecarFile = withContext(Dispatchers.IO) {
+                        LocalMediaScanner.findSidecarLyricFile(track.localFilePath)
+                    }
+                    if (sidecarFile != null) {
+                        val decoded = withContext(Dispatchers.IO) {
+                            runCatching { LyricFileDecoder.decodeLyricBytes(sidecarFile.readBytes()) }.getOrNull()
+                        }
+                        if (!decoded.isNullOrBlank()) {
+                            val label = "同目录 ${sidecarFile.extension.uppercase()}"
+                            applyRawLyric(RawLyricSourceData(label, decoded, fallbackDurationMs = meta.durationMs))
+                            return@launch
+                        }
+                    }
                     val cached = if (_uiState.value.incognitoMode) null else withContext(Dispatchers.IO) { lyricRepo.readCache(meta) }
                     if (cached != null) {
                         applyCachedOnlineLyric(cached, meta.durationMs)

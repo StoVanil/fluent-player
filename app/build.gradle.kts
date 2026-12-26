@@ -128,6 +128,7 @@ dependencies {
     implementation("androidx.media3:media3-session:1.5.1")
     implementation("dev.chrisbanes.haze:haze-android:1.7.2")
     implementation("com.github.Dimezis:BlurView:version-4.0.0")
+    implementation("io.github.dokar3:quickjs-kt:1.1.3")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.1")
 
     testImplementation("junit:junit:4.13.2")
