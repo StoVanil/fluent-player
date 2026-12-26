@@ -64,11 +64,14 @@ data class NcmArtistDetail(
     val artist: NcmArtist,
     val hotSongs: List<NcmSong>,
     val albums: List<NcmAlbum>,
+    val isFollowed: Boolean = false,
 )
 
 data class NcmAlbumDetail(
     val album: NcmAlbum,
     val songs: List<NcmSong>,
+    val isSubscribed: Boolean = false,
+    val artistAlbums: List<NcmAlbum> = emptyList(),
 )
 
 data class NcmComment(
@@ -80,6 +83,7 @@ data class NcmComment(
     val likedCount: Long = 0L,
     val repliedUser: String = "",
     val repliedContent: String = "",
+    val userId: Long = 0L,
 )
 
 data class NcmCommentsPage(
@@ -113,6 +117,21 @@ data class NcmUserPlayRecordItem(
     val score: Int,
 )
 
+data class NcmUserDetail(
+    val uid: Long,
+    val nickname: String,
+    val avatarUrl: String = "",
+    val backgroundUrl: String = "",
+    val signature: String = "",
+    val level: Int = 0,
+    val listenSongs: Int = 0,
+    val followeds: Int = 0,
+    val follows: Int = 0,
+    val isFollowed: Boolean = false,
+    val playlists: List<NcmPlaylist> = emptyList(),
+    val topSongs: List<NcmSong> = emptyList(),
+)
+
 data class NcmPlaylist(
     val id: Long,
     val name: String,
@@ -120,6 +139,7 @@ data class NcmPlaylist(
     val trackCount: Int = 0,
     val playCount: Long = 0L,
     val creatorName: String = "",
+    val creatorUid: Long = 0L,
     val isDailyRecommend: Boolean = false,
 )
 

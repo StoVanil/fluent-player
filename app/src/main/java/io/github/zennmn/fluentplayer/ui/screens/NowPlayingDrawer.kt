@@ -34,21 +34,26 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.displayCutoutPadding
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -58,6 +63,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.BlurredEdgeTreatment
@@ -65,6 +71,7 @@ import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
@@ -77,6 +84,8 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -116,6 +125,7 @@ import io.github.zennmn.fluentplayer.ui.components.LocalBlurPipeline
 import io.github.zennmn.fluentplayer.ui.components.LocalMotionCurvePreset
 import io.github.zennmn.fluentplayer.ui.components.LyricsSurface
 import io.github.zennmn.fluentplayer.ui.components.MiuixFlowBackground
+import io.github.zennmn.fluentplayer.ui.components.PlayerBackdropRenderer
 import io.github.zennmn.fluentplayer.ui.components.PlayerControlsStyle
 import io.github.zennmn.fluentplayer.ui.components.PlayerLayoutStyle
 import io.github.zennmn.fluentplayer.ui.components.computeImmersiveWhitePalette
@@ -139,6 +149,8 @@ import kotlin.math.roundToInt
  * - Apple Music–style luminance-adaptive white playback controls.
  * - Zero-jump 680ms fade-out / 320ms fade-in for pure mode chrome overlays.
  */
+private val LocalOpenQualitySheet = staticCompositionLocalOf<() -> Unit> { {} }
+
 @Composable
 fun NowPlayingDrawer(
     visible: Boolean,
@@ -152,6 +164,7 @@ fun NowPlayingDrawer(
     onOpenQueue: () -> Unit,
     onOpenOnlineLyrics: () -> Unit,
     onOpenTags: () -> Unit,
+    onOpenQuality: () -> Unit = onOpenTags,
     onImportLyrics: () -> Unit,
     onOpenMore: () -> Unit,
     onOpenViper: () -> Unit = {},
@@ -161,6 +174,9 @@ fun NowPlayingDrawer(
     onOpenSleepTimer: () -> Unit = {},
     onOpenArtist: () -> Unit = {},
     onOpenAlbum: () -> Unit = {},
+    miniArtworkRect: Rect? = null,
+    externalDragOffsetPx: Float = 0f,
+    isExternalDragging: Boolean = false,
 ) {
     if (visible) {
         BackHandler(onBack = onDismiss)
@@ -316,11 +332,17 @@ fun NowPlayingDrawer(
     }
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-        val screenHeightPx = with(density) { maxHeight.toPx() }.coerceAtLeast(1f)
+        val containerW = maxWidth
+        val containerH = maxHeight
+        val screenHeightPx = with(density) { containerH.toPx() }.coerceAtLeast(1f)
         val drawerOffsetY = remember { Animatable(screenHeightPx) }
         var isRendered by remember { mutableStateOf(visible) }
 
-        LaunchedEffect(visible, screenHeightPx) {
+        LaunchedEffect(visible, isExternalDragging, screenHeightPx) {
+            if (isExternalDragging) {
+                isRendered = true
+                return@LaunchedEffect
+            }
             if (visible) {
                 isRendered = true
                 if (drawerOffsetY.value > screenHeightPx) {
@@ -328,7 +350,7 @@ fun NowPlayingDrawer(
                 }
                 drawerOffsetY.animateTo(
                     targetValue = 0f,
-                    animationSpec = tween(durationMillis = motionProfile.drawerEnterDurationMs, easing = motionProfile.enterSpatial),
+                    animationSpec = motionProfile.detentSpring(visibilityThreshold = 0.5f),
                 )
             } else if (isRendered) {
                 drawerOffsetY.animateTo(
@@ -339,11 +361,18 @@ fun NowPlayingDrawer(
             }
         }
 
-        if (!isRendered) return@BoxWithConstraints
+        if (!isRendered && !isExternalDragging) return@BoxWithConstraints
+
+        val effectiveOffsetY = if (isExternalDragging) {
+            (screenHeightPx + externalDragOffsetPx).coerceIn(0f, screenHeightPx)
+        } else {
+            drawerOffsetY.value.coerceAtLeast(0f)
+        }
+        val expandProgress = (1f - effectiveOffsetY / screenHeightPx).coerceIn(0f, 1f)
 
         val dismissThresholdPx = minOf(screenHeightPx * 0.16f, with(density) { 96.dp.toPx() })
         val dismissVelocityPxPerSec = with(density) { 850.dp.toPx() }
-        val backdropAlpha = (1f - (drawerOffsetY.value / screenHeightPx) * 0.85f).coerceIn(0f, 1f)
+        val backdropAlpha = (1f - (effectiveOffsetY / screenHeightPx) * 0.85f).coerceIn(0f, 1f)
 
         val onPullDrag: (Float) -> Unit = { deltaY ->
             scope.launch {
@@ -358,7 +387,8 @@ fun NowPlayingDrawer(
                 scope.launch {
                     drawerOffsetY.animateTo(
                         targetValue = 0f,
-                        animationSpec = tween(durationMillis = motionProfile.enterDurationMs, easing = motionProfile.backBounce),
+                        initialVelocity = velocityY,
+                        animationSpec = motionProfile.detentSpring(visibilityThreshold = 0.5f),
                     )
                 }
             }
@@ -369,7 +399,7 @@ fun NowPlayingDrawer(
         val isSplit = windowInfo.useSplitNowPlaying
         val showChrome = !pureMode || controlsVisibleInPure
 
-        // Continuous zero-jump 680ms fade-out / 320ms fade-in using Fluent 2 curves
+        // Continuous zero-jump 680ms fade-out / 320ms fade-in using active motion curve
         val chromeAlpha by animateFloatAsState(
             targetValue = if (showChrome) 1f else 0f,
             animationSpec = tween(
@@ -380,14 +410,25 @@ fun NowPlayingDrawer(
         )
         val topShiftPx = with(density) { 8.dp.toPx() }
         val bottomShiftPx = with(density) { 12.dp.toPx() }
+        val drawerCornerDp = (22f * (1f - expandProgress)).dp
+        var activeCoverRootRect by remember { mutableStateOf<Rect?>(null) }
+        val hideMorphArtwork = miniArtworkRect != null && expandProgress in 0.02f..0.96f
 
+        CompositionLocalProvider(LocalOpenQualitySheet provides onOpenQuality) {
+        Box(modifier = Modifier.fillMaxSize()) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .offset { IntOffset(0, drawerOffsetY.value.roundToInt().coerceAtLeast(0)) }
-                .graphicsLayer { alpha = backdropAlpha.coerceAtLeast(0.18f) },
+                .offset { IntOffset(0, effectiveOffsetY.roundToInt().coerceAtLeast(0)) }
+                .clip(RoundedCornerShape(topStart = drawerCornerDp, topEnd = drawerCornerDp))
+                .graphicsLayer {
+                    alpha = backdropAlpha.coerceAtLeast(0.18f)
+                    val s = 0.96f + 0.04f * expandProgress
+                    scaleX = s
+                    scaleY = s
+                },
         ) {
-            // Live blur source: Miuix OS3 flow aurora (when enabled) or crossfading blurred artwork
+            // Live blur source driven by the 3 configurable playback background engines
             FluentBlurSourceBox(
                 hazeState = playerHazeState,
                 onBlurTargetChanged = { playerBlurTarget = it },
@@ -395,109 +436,19 @@ fun NowPlayingDrawer(
                     .fillMaxSize()
                     .background(darkBase),
             ) {
-                if (state.miuixFlowBackgroundEnabled) {
-                    val flowSurfaceBase = lerp(
-                        Color(0xFF0A0D18),
-                        seed,
-                        if (state.miuixFlowFollowCover) 0.26f else 0.08f,
-                    )
-                    MiuixFlowBackground(
-                        isDark = true,
-                        surfaceColor = flowSurfaceBase,
-                        isWide = windowInfo.isWide,
-                        followCoverColor = state.miuixFlowFollowCover,
-                        seedColor = seed,
-                        dynamicFlow = !state.lightweightMode,
-                        fullSize = true,
-                        alpha = 1f,
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .drawBehind {
-                                drawRect(
-                                    brush = Brush.verticalGradient(
-                                        colors = if (isAppleImmersive) {
-                                            listOf(
-                                                Color.Black.copy(alpha = 0.14f + whitePalette.contrastScrimAlpha * 0.35f),
-                                                Color.Black.copy(alpha = 0.08f + whitePalette.contrastScrimAlpha * 0.25f),
-                                                Color.Black.copy(alpha = 0.26f + whitePalette.contrastScrimAlpha * 0.45f),
-                                            )
-                                        } else {
-                                            listOf(Color(0x280A0D14), Color(0x140A0D14), Color(0x420A0D14))
-                                        },
-                                    ),
-                                )
-                            },
-                    )
-                } else {
-                    AnimatedContent(
-                        targetState = artwork,
-                        transitionSpec = {
-                            fadeIn(tween(520, easing = FastOutSlowInEasing)) togetherWith
-                                fadeOut(tween(520, easing = FastOutSlowInEasing))
-                        },
-                        modifier = Modifier.fillMaxSize(),
-                        label = "backdropArtworkCrossfade",
-                    ) { activeArt ->
-                        if (activeArt != null) {
-                            val blurPipeline = LocalBlurPipeline.current
-                            val blurMod = if (blurPipeline != BlurPipeline.OFF && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                                Modifier.blur(56.dp, edgeTreatment = BlurredEdgeTreatment.Rectangle)
-                            } else Modifier
-                            val artAlpha = if (blurPipeline == BlurPipeline.OFF) {
-                                if (isAppleImmersive) 0.24f else 0.16f
-                            } else {
-                                if (isAppleImmersive) 0.48f else 0.26f
-                            }
-                            Image(
-                                bitmap = activeArt.asImageBitmap(),
-                                contentDescription = null,
-                                contentScale = ContentScale.Crop,
-                                alpha = artAlpha,
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .then(blurMod),
-                            )
-                        } else {
-                            Spacer(Modifier.fillMaxSize())
-                        }
-                    }
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .drawBehind {
-                                drawRect(
-                                    brush = Brush.radialGradient(
-                                        colors = listOf(accentGlow.copy(alpha = if (isAppleImmersive) 0.50f else 0.42f), Color.Transparent),
-                                        center = Offset(size.width * 0.20f, size.height * 0.16f),
-                                        radius = size.maxDimension * 0.78f,
-                                    ),
-                                )
-                                drawRect(
-                                    brush = Brush.radialGradient(
-                                        colors = listOf(seed.copy(alpha = if (isAppleImmersive) 0.42f else 0.34f), Color.Transparent),
-                                        center = Offset(size.width * 0.86f, size.height * 0.78f),
-                                        radius = size.maxDimension * 0.82f,
-                                    ),
-                                )
-                                drawRect(
-                                    brush = Brush.verticalGradient(
-                                        colors = if (isAppleImmersive) {
-                                            listOf(
-                                                Color.Black.copy(alpha = 0.22f + whitePalette.contrastScrimAlpha * 0.5f),
-                                                Color.Black.copy(alpha = 0.16f + whitePalette.contrastScrimAlpha * 0.4f),
-                                                Color.Black.copy(alpha = 0.34f + whitePalette.contrastScrimAlpha * 0.6f),
-                                            )
-                                        } else {
-                                            listOf(Color(0x78101319), Color(0x5E101319), Color(0x880C0F14))
-                                        },
-                                    ),
-                                )
-                            },
-                    )
-                }
+                PlayerBackdropRenderer(
+                    config = state.playerBackgroundConfig,
+                    artworkBitmap = artwork,
+                    seedColor = seed,
+                    darkBase = darkBase,
+                    accentGlow = accentGlow,
+                    isPlaying = state.isPlaying,
+                    isWide = windowInfo.isWide,
+                    isAppleImmersive = isAppleImmersive,
+                    whitePalette = whitePalette,
+                    lightweightMode = state.lightweightMode,
+                    modifier = Modifier.fillMaxSize(),
+                )
             }
 
             // TouchSink as first interactive child: consumes any unhandled taps/drags so they
@@ -518,12 +469,11 @@ fun NowPlayingDrawer(
                     },
             )
 
-            // Main content area spans edge-to-edge under the status bar; individual top bars apply
-            // statusBarsPadding() so gradients & pure-mode lyrics flow seamlessly behind the status bar.
+            // Main content area spans edge-to-edge under the status bar (horizontal cutout only so top NEVER shows a grey band).
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .displayCutoutPadding(),
+                    .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal)),
             ) {
                 if (isSplit) {
                     // Wide / Landscape body (either full-bleed pure lyrics or split-screen)
@@ -802,6 +752,7 @@ fun NowPlayingDrawer(
                         onOpenQueue = onOpenQueue,
                         onOpenOnlineLyrics = onOpenOnlineLyrics,
                         onOpenTags = onOpenTags,
+                        onOpenQuality = onOpenQuality,
                         onOpenMore = onOpenMore,
                         onOpenViper = onOpenViper,
                         onOpenSleepTimer = onOpenSleepTimer,
@@ -1091,6 +1042,44 @@ fun NowPlayingDrawer(
                 }
             }
         }
+
+        // Continuous shared-element artwork flying between MiniPlayer thumbnail and NowPlaying cover
+        if (hideMorphArtwork && artwork != null && miniArtworkRect != null) {
+            val fallbackSizePx = with(density) { minOf(containerW * 0.68f, containerH * 0.34f).toPx() }
+            val fallbackLeft = (with(density) { containerW.toPx() } - fallbackSizePx) * 0.5f
+            val fallbackTop = with(density) { 128.dp.toPx() }
+            val targetRect = activeCoverRootRect ?: Rect(
+                fallbackLeft,
+                fallbackTop,
+                fallbackLeft + fallbackSizePx,
+                fallbackTop + fallbackSizePx,
+            )
+            val p = expandProgress.coerceIn(0f, 1f)
+            val left = miniArtworkRect.left + (targetRect.left - miniArtworkRect.left) * p
+            val top = miniArtworkRect.top + (targetRect.top - miniArtworkRect.top) * p
+            val width = miniArtworkRect.width + (targetRect.width - miniArtworkRect.width) * p
+            val height = miniArtworkRect.height + (targetRect.height - miniArtworkRect.height) * p
+            val cornerDp = (6f + (14f - 6f) * p).dp
+            Box(
+                modifier = Modifier
+                    .offset { IntOffset(left.roundToInt(), top.roundToInt()) }
+                    .size(
+                        width = with(density) { width.coerceAtLeast(1f).toDp() },
+                        height = with(density) { height.coerceAtLeast(1f).toDp() },
+                    )
+                    .clip(RoundedCornerShape(cornerDp))
+                    .graphicsLayer { alpha = (0.88f + 0.12f * p).coerceIn(0f, 1f) },
+            ) {
+                Image(
+                    bitmap = artwork.asImageBitmap(),
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+        }
+        }
+        }
     }
 }
 
@@ -1283,6 +1272,7 @@ private fun LyricsDockControls(
     blurTarget: BlurTarget? = null,
     onAction: (PlayerActionButton) -> Unit,
 ) {
+    val onOpenQuality = LocalOpenQualitySheet.current
     val duration = state.durationMs.coerceAtLeast(1L)
     val leftHighlighted = (leftAction == PlayerActionButton.PURE_MODE && pureMode) ||
         (leftAction == PlayerActionButton.INCOGNITO && state.incognitoMode) ||
@@ -1336,7 +1326,7 @@ private fun LyricsDockControls(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier
                         .clip(RoundedCornerShape(4.dp))
-                        .clickable { onAction(PlayerActionButton.AUDIO_TAGS) }
+                        .clickable(onClick = onOpenQuality)
                         .padding(horizontal = 8.dp),
                 )
                 FluentText(
@@ -1420,6 +1410,7 @@ private fun AppleImmersiveWhiteControls(
     showSourceLabel: Boolean = false,
     onAction: (PlayerActionButton) -> Unit,
 ) {
+    val onOpenQuality = LocalOpenQualitySheet.current
     val duration = state.durationMs.coerceAtLeast(1L)
     val playBtnSize = if (compact) 52.dp else 64.dp
     val skipBtnSize = if (compact) 42.dp else 48.dp
@@ -1487,7 +1478,7 @@ private fun AppleImmersiveWhiteControls(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier
                         .clip(RoundedCornerShape(4.dp))
-                        .clickable { onAction(PlayerActionButton.AUDIO_TAGS) }
+                        .clickable(onClick = onOpenQuality)
                         .padding(horizontal = 8.dp),
                 )
                 FluentText(
@@ -2291,6 +2282,7 @@ private fun TransportAndQuickActions(
     compact: Boolean,
     onAction: (PlayerActionButton) -> Unit,
 ) {
+    val onOpenQuality = LocalOpenQualitySheet.current
     val duration = state.durationMs.coerceAtLeast(1L)
     Column(
         modifier = Modifier.fillMaxWidth(),
@@ -2327,7 +2319,7 @@ private fun TransportAndQuickActions(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier
                         .clip(RoundedCornerShape(4.dp))
-                        .clickable { onAction(PlayerActionButton.AUDIO_TAGS) }
+                        .clickable(onClick = onOpenQuality)
                         .padding(horizontal = 8.dp),
                 )
                 FluentText(

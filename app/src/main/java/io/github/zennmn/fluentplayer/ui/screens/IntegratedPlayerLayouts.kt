@@ -27,6 +27,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
@@ -104,6 +107,7 @@ fun IntegratedPortraitPlayerBody(
     onOpenQueue: () -> Unit,
     onOpenOnlineLyrics: () -> Unit,
     onOpenTags: () -> Unit,
+    onOpenQuality: () -> Unit = onOpenTags,
     onOpenMore: () -> Unit,
     onOpenViper: () -> Unit,
     onOpenSleepTimer: () -> Unit = {},
@@ -135,12 +139,13 @@ fun IntegratedPortraitPlayerBody(
     var topBarHeightPx by remember { mutableIntStateOf(with(density) { 48.dp.roundToPx() }) }
     var bottomDockHeightPx by remember { mutableIntStateOf(with(density) { 184.dp.roundToPx() }) }
     var songInfoHeightPx by remember { mutableIntStateOf(with(density) { 64.dp.roundToPx() }) }
+    val statusBarTopDp = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val topShadowFeatherDp = 24.dp
     val bottomShadowFeatherDp = 28.dp
     val topBarHeightDp = with(density) { topBarHeightPx.toDp() }
     val bottomDockHeightDp = with(density) { bottomDockHeightPx.toDp() }
     val songInfoHeightDp = with(density) { songInfoHeightPx.toDp() }
-    val topShadowHeightDp = topBarHeightDp + topShadowFeatherDp
+    val topShadowHeightDp = maxOf(topBarHeightDp, statusBarTopDp + 48.dp) + topShadowFeatherDp
     val bottomShadowHeightDp = bottomDockHeightDp + songInfoHeightDp + bottomShadowFeatherDp
     val qualityLabel = remember(currentTrack, state.ncmAudioQuality) {
         val fmt = currentTrack?.metadata?.containerFormat.orEmpty()
@@ -484,7 +489,7 @@ fun IntegratedPortraitPlayerBody(
                         color = Color.White.copy(alpha = whitePalette.secondaryAlpha * 0.85f),
                         modifier = Modifier
                             .clip(RoundedCornerShape(4.dp))
-                            .clickable(onClick = onOpenTags)
+                            .clickable(onClick = onOpenQuality)
                             .padding(horizontal = 6.dp),
                     )
                     FluentText(

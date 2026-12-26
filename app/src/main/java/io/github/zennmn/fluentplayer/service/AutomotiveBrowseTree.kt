@@ -22,7 +22,7 @@ object AutomotiveBrowseTree {
     const val NODE_LOCAL = "folder:local"
     const val NODE_FAVORITES = "folder:favorites"
 
-    fun rootNode(title: String = "Fluent 音乐"): BrowseNode = BrowseNode(
+    fun rootNode(title: String = "FluentLyric"): BrowseNode = BrowseNode(
         mediaId = ROOT_ID,
         title = title,
         isBrowsable = true,

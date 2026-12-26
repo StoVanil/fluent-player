@@ -936,6 +936,7 @@ class NcmClient(context: Context) {
                 trackCount = obj["trackCount"]?.jsonPrimitive?.intOrNull ?: 0,
                 playCount = obj["playCount"]?.jsonPrimitive?.longOrNull ?: 0L,
                 creatorName = obj["creator"]?.jsonObject?.get("nickname")?.jsonPrimitive?.contentOrNull.orEmpty(),
+                creatorUid = obj["creator"]?.jsonObject?.get("userId")?.jsonPrimitive?.longOrNull ?: 0L,
             )
         }
     }
@@ -1238,7 +1239,8 @@ class NcmClient(context: Context) {
             }.getOrNull()
             val detail = NcmExtendedParsers.parseArtistDetail(artistId, artistRes.body, albumsRes?.body)
             val hotSongs = artistRes.body["hotSongs"]?.jsonArray?.let { parseSongsArray(it) }.orEmpty()
-            detail.copy(hotSongs = hotSongs)
+            val followed = artistRes.body["artist"]?.jsonObject?.get("followed")?.jsonPrimitive?.booleanOrNull ?: false
+            detail.copy(hotSongs = hotSongs, isFollowed = followed)
         }
     }
 
@@ -1253,7 +1255,138 @@ class NcmClient(context: Context) {
             val album = NcmExtendedParsers.parseAlbumObject(res.body["album"]?.jsonObject, albumId)
             val songs = res.body["songs"]?.jsonArray?.let { parseSongsArray(it) }.orEmpty()
                 .map { s -> if (s.artworkUrl.isBlank() && album.coverUrl.isNotBlank()) s.copy(artworkUrl = album.coverUrl) else s }
-            NcmAlbumDetail(album = album, songs = songs)
+            val subscribed = res.body["album"]?.jsonObject?.get("isSub")?.jsonPrimitive?.booleanOrNull ?: false
+            val moreAlbums = if (album.artistId > 0L) {
+                runCatchingCancellable {
+                    val albRes = if (useExternalServer && serverBaseUrl.isNotBlank()) {
+                        serverGet("/artist/album", mapOf("id" to album.artistId.toString(), "limit" to "15"))
+                    } else {
+                        directPost(
+                            "/api/artist/albums/${album.artistId}",
+                            buildJsonObject {
+                                put("limit", 15)
+                                put("offset", 0)
+                                put("total", true)
+                            },
+                            CryptoMode.WEAPI,
+                        )
+                    }
+                    (albRes.body["hotAlbums"] as? JsonArray)?.mapNotNull { el ->
+                        val o = el as? JsonObject ?: return@mapNotNull null
+                        val id = o["id"]?.jsonPrimitive?.longOrNull ?: return@mapNotNull null
+                        if (id == albumId) null else NcmExtendedParsers.parseAlbumObject(o, id)
+                    }.orEmpty()
+                }.getOrDefault(emptyList())
+            } else emptyList()
+            NcmAlbumDetail(album = album, songs = songs, isSubscribed = subscribed, artistAlbums = moreAlbums)
+        }
+    }
+
+    suspend fun getUserDetail(uid: Long): Result<NcmUserDetail> = withContext(Dispatchers.IO) {
+        if (uid <= 0L) return@withContext Result.failure(IllegalArgumentException("无效的用户 ID"))
+        ensureAnonymousIfNeeded()
+        runCatchingCancellable {
+            val res = if (useExternalServer && serverBaseUrl.isNotBlank()) {
+                serverGet("/user/detail", mapOf("uid" to uid.toString()))
+            } else {
+                directPost("/api/v1/user/detail/$uid", buildJsonObject {}, CryptoMode.WEAPI)
+            }
+            val profile = res.body["profile"] as? JsonObject
+            val playlists = runCatchingCancellable { getUserPlaylists(uid) }.getOrDefault(emptyList())
+            val recordSongs = runCatchingCancellable {
+                getUserPlayRecord(uid, type = 1).getOrDefault(emptyList()).map { it.song }
+            }.getOrDefault(emptyList())
+            val fallbackSongs = if (recordSongs.isEmpty()) {
+                playlists.firstOrNull()?.let { pl ->
+                    runCatchingCancellable { getPlaylistTracks(pl.id, limit = 30) }.getOrDefault(emptyList())
+                }.orEmpty()
+            } else recordSongs
+            NcmUserDetail(
+                uid = uid,
+                nickname = profile?.get("nickname")?.jsonPrimitive?.contentOrNull.orEmpty().ifBlank { "用户 #$uid" },
+                avatarUrl = normalizeImageUrl(profile?.get("avatarUrl")?.jsonPrimitive?.contentOrNull.orEmpty(), 512),
+                backgroundUrl = normalizeImageUrl(profile?.get("backgroundUrl")?.jsonPrimitive?.contentOrNull.orEmpty(), 960),
+                signature = profile?.get("signature")?.jsonPrimitive?.contentOrNull.orEmpty(),
+                level = res.body["level"]?.jsonPrimitive?.intOrNull ?: 0,
+                listenSongs = res.body["listenSongs"]?.jsonPrimitive?.intOrNull ?: 0,
+                followeds = profile?.get("followeds")?.jsonPrimitive?.intOrNull ?: 0,
+                follows = profile?.get("follows")?.jsonPrimitive?.intOrNull ?: 0,
+                isFollowed = profile?.get("followed")?.jsonPrimitive?.booleanOrNull ?: false,
+                playlists = playlists,
+                topSongs = fallbackSongs,
+            )
+        }
+    }
+
+    suspend fun subscribeArtist(artistId: Long, subscribe: Boolean): Result<Boolean> = withContext(Dispatchers.IO) {
+        if (incognitoMode || !hasLoginCookie()) return@withContext Result.success(subscribe)
+        runCatchingCancellable {
+            val res = if (useExternalServer && serverBaseUrl.isNotBlank()) {
+                serverGet(
+                    "/artist/sub",
+                    mapOf("id" to artistId.toString(), "t" to if (subscribe) "1" else "0"),
+                    isAudioUrlRequest = false,
+                )
+            } else {
+                val action = if (subscribe) "sub" else "unsub"
+                directPost(
+                    uri = "/api/artist/$action",
+                    data = buildJsonObject {
+                        put("artistId", artistId)
+                        put("artistIds", "[$artistId]")
+                    },
+                    mode = CryptoMode.WEAPI,
+                    isAudioUrlRequest = false,
+                )
+            }
+            val code = res.body["code"]?.jsonPrimitive?.intOrNull ?: 200
+            if (code in 200..299) subscribe else error("操作失败 (code=$code)")
+        }
+    }
+
+    suspend fun subscribeAlbum(albumId: Long, subscribe: Boolean): Result<Boolean> = withContext(Dispatchers.IO) {
+        if (incognitoMode || !hasLoginCookie()) return@withContext Result.success(subscribe)
+        runCatchingCancellable {
+            val res = if (useExternalServer && serverBaseUrl.isNotBlank()) {
+                serverGet(
+                    "/album/sub",
+                    mapOf("id" to albumId.toString(), "t" to if (subscribe) "1" else "0"),
+                    isAudioUrlRequest = false,
+                )
+            } else {
+                val action = if (subscribe) "sub" else "unsub"
+                directPost(
+                    uri = "/api/album/$action",
+                    data = buildJsonObject { put("id", albumId) },
+                    mode = CryptoMode.WEAPI,
+                    isAudioUrlRequest = false,
+                )
+            }
+            val code = res.body["code"]?.jsonPrimitive?.intOrNull ?: 200
+            if (code in 200..299) subscribe else error("操作失败 (code=$code)")
+        }
+    }
+
+    suspend fun followUser(uid: Long, follow: Boolean): Result<Boolean> = withContext(Dispatchers.IO) {
+        if (incognitoMode || !hasLoginCookie()) return@withContext Result.success(follow)
+        runCatchingCancellable {
+            val res = if (useExternalServer && serverBaseUrl.isNotBlank()) {
+                serverGet(
+                    "/follow",
+                    mapOf("id" to uid.toString(), "t" to if (follow) "1" else "0"),
+                    isAudioUrlRequest = false,
+                )
+            } else {
+                val action = if (follow) "follow" else "delfollow"
+                directPost(
+                    uri = "/api/user/$action/$uid",
+                    data = buildJsonObject {},
+                    mode = CryptoMode.WEAPI,
+                    isAudioUrlRequest = false,
+                )
+            }
+            val code = res.body["code"]?.jsonPrimitive?.intOrNull ?: 200
+            if (code in 200..299) follow else error("操作失败 (code=$code)")
         }
     }
 
@@ -1629,7 +1762,9 @@ object NcmExtendedParsers {
                 ?: obj["picUrl"]?.jsonPrimitive?.contentOrNull.orEmpty()
             val trackCount = obj["trackCount"]?.jsonPrimitive?.intOrNull ?: 0
             val playCount = obj["playCount"]?.jsonPrimitive?.longOrNull ?: 0L
-            val creator = (obj["creator"] as? JsonObject)?.get("nickname")?.jsonPrimitive?.contentOrNull.orEmpty()
+            val creatorObj = obj["creator"] as? JsonObject
+            val creator = creatorObj?.get("nickname")?.jsonPrimitive?.contentOrNull.orEmpty()
+            val creatorUid = creatorObj?.get("userId")?.jsonPrimitive?.longOrNull ?: 0L
             NcmPlaylist(
                 id = id,
                 name = name,
@@ -1637,6 +1772,7 @@ object NcmExtendedParsers {
                 trackCount = trackCount,
                 playCount = playCount,
                 creatorName = creator,
+                creatorUid = creatorUid,
             )
         }
     }
@@ -1727,6 +1863,7 @@ object NcmExtendedParsers {
             likedCount = obj["likedCount"]?.jsonPrimitive?.longOrNull ?: 0L,
             repliedUser = repliedUser,
             repliedContent = repliedContent,
+            userId = user?.get("userId")?.jsonPrimitive?.longOrNull ?: 0L,
         )
     }
 

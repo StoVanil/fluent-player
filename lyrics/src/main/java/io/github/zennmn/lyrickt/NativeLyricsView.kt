@@ -304,6 +304,13 @@ open class NativeLyricsView @JvmOverloads constructor(
     var wordLeadMs = 0L
     /** Signed shift of lyric events relative to the media clock. Positive values delay lyrics. */
     var lyricOffsetMs = 0L
+        set(value) {
+            if (field == value) return
+            field = value
+            if (document != null) {
+                syncPlayback(playbackSampleMs, playing, discontinuity = true)
+            }
+        }
     private var playbackSampleMs = 0L
 
     private var document: LyricSong? = null

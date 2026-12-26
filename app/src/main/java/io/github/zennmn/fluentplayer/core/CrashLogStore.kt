@@ -58,7 +58,7 @@ fun formatCrashReport(
     val sw = StringWriter()
     PrintWriter(sw).use { pw -> throwable.printStackTrace(pw) }
     val raw = buildString {
-        appendLine("=== Fluent 音乐 崩溃报告 ===")
+        appendLine("=== FluentLyric 崩溃报告 ===")
         appendLine("时间: $timestamp")
         appendLine("版本: $appVersion")
         appendLine("设备: $deviceSummary")
@@ -256,7 +256,7 @@ object CrashLogStore {
         val crash = readLastCrashReport(context).trim()
         val errors = readErrorLogs(context).trim()
         return buildString {
-            appendLine("Fluent 音乐 诊断日志")
+            appendLine("FluentLyric 诊断日志")
             appendLine("版本: $appVersion")
             appendLine("设备: $deviceSummary")
             appendLine("导出时间: ${nowString()}")

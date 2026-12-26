@@ -463,37 +463,84 @@ fun FluentToggleSwitch(
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    showStatusLabel: Boolean = false,
 ) {
     val colors = FluentTheme.colors
-    val switchTokens = remember(colors.accent, colors.onAccent, colors.textSecondary) {
-        object : ToggleSwitchTokens() {
-            @Composable
-            override fun trackColor(switchInfo: ToggleSwitchInfo) =
-                com.microsoft.fluentui.theme.token.StateColor(
-                    rest = if (switchInfo.checked) colors.accent else Color.Transparent,
-                    pressed = if (switchInfo.checked) colors.accent else colors.textSecondary.copy(alpha = 0.2f),
-                    selected = colors.accent,
-                    focused = if (switchInfo.checked) colors.accent else Color.Transparent,
-                    disabled = colors.textTertiary.copy(alpha = 0.2f),
-                )
+    val trackColor by animateColorAsState(
+        targetValue = when {
+            !enabled && checked -> colors.accent.copy(alpha = 0.45f)
+            !enabled -> Color.Transparent
+            checked -> colors.accent
+            else -> if (colors.isDark) Color.White.copy(alpha = 0.04f) else Color(0xFFF3F3F3)
+        },
+        animationSpec = tween(160),
+        label = "winUiSwitchTrack",
+    )
+    val trackBorder by animateColorAsState(
+        targetValue = when {
+            checked && enabled -> colors.accent
+            checked -> colors.accent.copy(alpha = 0.45f)
+            !enabled -> colors.textTertiary.copy(alpha = 0.40f)
+            else -> if (colors.isDark) Color.White.copy(alpha = 0.48f) else Color(0xFF767676)
+        },
+        animationSpec = tween(160),
+        label = "winUiSwitchBorder",
+    )
+    val knobColor by animateColorAsState(
+        targetValue = when {
+            checked -> colors.onAccent
+            !enabled -> colors.textTertiary.copy(alpha = 0.65f)
+            else -> if (colors.isDark) Color(0xFFC8C8C8) else Color(0xFF5A5A5A)
+        },
+        animationSpec = tween(160),
+        label = "winUiSwitchKnob",
+    )
+    val knobOffset by animateDpAsState(
+        targetValue = if (checked) 23.dp else 4.dp,
+        animationSpec = tween(170),
+        label = "winUiSwitchKnobOffset",
+    )
+    val knobSize by animateDpAsState(
+        targetValue = if (checked) 13.dp else 12.dp,
+        animationSpec = tween(170),
+        label = "winUiSwitchKnobSize",
+    )
 
-            @Composable
-            override fun knobColor(switchInfo: ToggleSwitchInfo) =
-                com.microsoft.fluentui.theme.token.StateColor(
-                    rest = if (switchInfo.checked) colors.onAccent else colors.textSecondary,
-                    pressed = if (switchInfo.checked) colors.onAccent else colors.textSecondary,
-                    selected = colors.onAccent,
-                    focused = if (switchInfo.checked) colors.onAccent else colors.textSecondary,
-                    disabled = colors.textTertiary,
-                )
+    Row(
+        modifier = modifier
+            .clip(RoundedCornerShape(6.dp))
+            .clickable(enabled = enabled) { onCheckedChange(!checked) }
+            .padding(vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .width(40.dp)
+                .height(20.dp)
+                .clip(CircleShape)
+                .background(trackColor, CircleShape)
+                .border(1.dp, trackBorder, CircleShape),
+            contentAlignment = Alignment.CenterStart,
+        ) {
+            Box(
+                modifier = Modifier
+                    .offset(x = knobOffset)
+                    .size(knobSize)
+                    .clip(CircleShape)
+                    .background(knobColor),
+            )
+        }
+        if (showStatusLabel) {
+            FluentText(
+                text = if (checked) "开" else "关",
+                style = FluentTheme.typography.body,
+                color = if (enabled) colors.textPrimary else colors.textTertiary,
+                maxLines = 1,
+            )
         }
     }
-    MsToggleSwitch(
-        modifier = modifier,
-        checkedState = checked,
-        onValueChange = onCheckedChange,
-        switchTokens = switchTokens,
-    )
 }
 
 /**
@@ -985,10 +1032,10 @@ fun FluentNavigationPane(
     val colors = FluentTheme.colors
 
     if (!expanded) {
-        val railTokens = remember(colors.acrylicSurface, colors.divider) {
+        val railTokens = remember(colors.flyoutSurface, colors.divider) {
             object : SideRailTokens() {
                 @Composable
-                override fun backgroundBrush(sideRailInfo: SideRailInfo): Brush = SolidColor(colors.acrylicSurface)
+                override fun backgroundBrush(sideRailInfo: SideRailInfo): Brush = SolidColor(colors.flyoutSurface)
 
                 @Composable
                 override fun borderColor(sideRailInfo: SideRailInfo): Color = colors.divider
@@ -1021,7 +1068,7 @@ fun FluentNavigationPane(
         Box(
             modifier = modifier
                 .fillMaxHeight()
-                .background(colors.acrylicSurface)
+                .background(colors.flyoutSurface)
                 .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Start))
                 .statusBarsPadding()
                 .navigationBarsPadding(),
@@ -1041,8 +1088,8 @@ fun FluentNavigationPane(
                         contentAlignment = Alignment.Center,
                     ) {
                         FluentIcon(
-                            imageVector = FluentIcons.MusicNote,
-                            contentDescription = if (allowToggle) "展开侧边栏" else "Fluent 音乐",
+                            imageVector = if (allowToggle) FluentIcons.Navigation else FluentIcons.MusicNote,
+                            contentDescription = if (allowToggle) "展开侧边栏" else "FluentLyric",
                             tint = colors.accent,
                             modifier = Modifier.size(17.dp),
                         )
@@ -1064,7 +1111,7 @@ fun FluentNavigationPane(
     Row(
         modifier = modifier
             .fillMaxHeight()
-            .background(colors.acrylicSurface)
+            .background(colors.flyoutSurface)
             .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Start)),
     ) {
         Column(
@@ -1102,7 +1149,7 @@ fun FluentNavigationPane(
                 }
                 Spacer(Modifier.width(10.dp))
                 FluentText(
-                    text = "Fluent 音乐",
+                    text = "FluentLyric",
                     style = FluentTheme.typography.subtitle,
                     color = colors.textPrimary,
                     maxLines = 1,
@@ -1244,7 +1291,9 @@ private fun FluentPaneItem(
 }
 
 /**
- * Pure Compose Acrylic bottom sheet — responsive max width/height for phone landscape and tablets.
+ * Unified Phone & Pad floating drawer with centered top drag handle pill and
+ * dual-detent vertical gesture (~60% half-expanded ↔ ~92% full-expanded ↔ swipe down to dismiss).
+ * Phone fills full width (0dp horizontal margin); Pad floats centered with transparent backdrop.
  */
 @Composable
 fun FluentBottomSheet(
@@ -1253,23 +1302,110 @@ fun FluentBottomSheet(
     title: String,
     subtitle: String? = null,
     headerAction: (@Composable () -> Unit)? = null,
+    icon: ImageVector? = null,
+    tabs: List<String> = emptyList(),
+    selectedTabIndex: Int = 0,
+    onSelectTab: ((Int) -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val colors = FluentTheme.colors
     val motionProfile = LocalMotionCurvePreset.current.profile()
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
-    val dragOffsetY = remember { Animatable(0f) }
-    val dismissDragThresholdPx = with(density) { 108.dp.toPx() }
-    LaunchedEffect(visible) {
-        if (visible) dragOffsetY.snapTo(0f)
-    }
     if (visible) {
         BackHandler(onBack = onDismiss)
     }
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-        val sheetMaxHeight = (maxHeight * 0.88f).coerceAtMost(620.dp)
+        val isTabletSheet = maxWidth >= 600.dp
+        val halfHeightPx = with(density) { (maxHeight * 0.60f).coerceAtLeast(320.dp).toPx() }
+        val fullHeightPx = with(density) { (maxHeight * 0.92f).toPx() }.coerceAtLeast(halfHeightPx + 1f)
+        val dismissDragThresholdPx = with(density) { 96.dp.toPx() }
+        val expandDragThresholdPx = with(density) { 72.dp.toPx() }
+        val flingUpVelPx = with(density) { -650.dp.toPx() }
+        val flingDownVelPx = with(density) { 750.dp.toPx() }
+        val flingForceDismissPx = with(density) { 1250.dp.toPx() }
+
+        val sheetHeightPx = remember { Animatable(halfHeightPx) }
+        val dragOffsetY = remember { Animatable(0f) }
+
+        LaunchedEffect(visible, halfHeightPx) {
+            if (visible) {
+                dragOffsetY.snapTo(0f)
+                sheetHeightPx.snapTo(halfHeightPx)
+            }
+        }
+
+        val widthMod = if (isTabletSheet) {
+            when {
+                maxWidth >= 900.dp -> Modifier.fillMaxWidth(0.78f).widthIn(max = 860.dp)
+                else -> Modifier.fillMaxWidth(0.90f).widthIn(max = 680.dp)
+            }
+        } else {
+            Modifier.fillMaxWidth()
+        }
+
+        val dragHeaderMod = Modifier.pointerInput(onDismiss, halfHeightPx, fullHeightPx) {
+            val tracker = androidx.compose.ui.input.pointer.util.VelocityTracker()
+            detectVerticalDragGestures(
+                onDragStart = {
+                    tracker.resetTracking()
+                },
+                onVerticalDrag = { change, dragAmount ->
+                    change.consume()
+                    tracker.addPosition(change.uptimeMillis, change.position)
+                    scope.launch {
+                        if (dragAmount < 0f) {
+                            if (dragOffsetY.value > 0f) {
+                                val nextOff = (dragOffsetY.value + dragAmount).coerceAtLeast(0f)
+                                dragOffsetY.snapTo(nextOff)
+                            } else {
+                                val nextH = (sheetHeightPx.value - dragAmount).coerceIn(halfHeightPx, fullHeightPx)
+                                sheetHeightPx.snapTo(nextH)
+                            }
+                        } else {
+                            if (sheetHeightPx.value > halfHeightPx + 1f) {
+                                val nextH = (sheetHeightPx.value - dragAmount).coerceAtLeast(halfHeightPx)
+                                sheetHeightPx.snapTo(nextH)
+                            } else {
+                                dragOffsetY.snapTo((dragOffsetY.value + dragAmount).coerceAtLeast(0f))
+                            }
+                        }
+                    }
+                },
+                onDragEnd = {
+                    val vy = tracker.calculateVelocity().y
+                    scope.launch {
+                        val curH = sheetHeightPx.value
+                        val curOff = dragOffsetY.value
+                        val isCurrentlyExpanded = curH >= (halfHeightPx + fullHeightPx) * 0.5f
+                        when {
+                            curOff > dismissDragThresholdPx ||
+                                (vy > flingForceDismissPx) ||
+                                (!isCurrentlyExpanded && vy > flingDownVelPx && curOff > 12f) -> {
+                                onDismiss()
+                            }
+                            vy < flingUpVelPx || curH > halfHeightPx + expandDragThresholdPx -> {
+                                dragOffsetY.animateTo(0f, motionProfile.detentSpring())
+                                sheetHeightPx.animateTo(fullHeightPx, motionProfile.detentSpring())
+                            }
+                            else -> {
+                                dragOffsetY.animateTo(0f, motionProfile.detentSpring())
+                                sheetHeightPx.animateTo(halfHeightPx, motionProfile.detentSpring())
+                            }
+                        }
+                    }
+                },
+                onDragCancel = {
+                    scope.launch {
+                        dragOffsetY.animateTo(0f, motionProfile.detentSpring())
+                        val target = if (sheetHeightPx.value > (halfHeightPx + fullHeightPx) * 0.5f) fullHeightPx else halfHeightPx
+                        sheetHeightPx.animateTo(target, motionProfile.detentSpring())
+                    }
+                },
+            )
+        }
+
         AnimatedVisibility(
             visible = visible,
             enter = fadeIn(tween(motionProfile.enterDurationMs, easing = motionProfile.enterOpacity)),
@@ -1278,7 +1414,7 @@ fun FluentBottomSheet(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(colors.scrim)
+                    .background(if (isTabletSheet) Color.Transparent else colors.scrim)
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
@@ -1291,116 +1427,49 @@ fun FluentBottomSheet(
             modifier = Modifier.align(Alignment.BottomCenter),
             enter = slideInVertically(
                 initialOffsetY = { it },
-                animationSpec = tween(durationMillis = motionProfile.enterDurationMs, easing = motionProfile.enterSpatial),
+                animationSpec = motionProfile.detentSpring(),
             ) + fadeIn(tween(motionProfile.enterDurationMs, easing = motionProfile.enterOpacity)),
             exit = slideOutVertically(
                 targetOffsetY = { it },
                 animationSpec = tween(durationMillis = motionProfile.exitDurationMs, easing = motionProfile.exit),
             ) + fadeOut(tween(motionProfile.exitDurationMs, easing = motionProfile.exit)),
         ) {
-            val topShape = RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp)
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .widthIn(max = 560.dp)
-                    .heightIn(max = sheetMaxHeight)
+            val currentHeightDp = with(density) { sheetHeightPx.value.coerceIn(halfHeightPx, fullHeightPx).toDp() }
+            FluentPadFloatingDrawerPanel(
+                title = title,
+                icon = icon,
+                tabs = tabs,
+                selectedTabIndex = selectedTabIndex,
+                onSelectTab = onSelectTab,
+                onDismiss = onDismiss,
+                showTopDragHandle = true,
+                dragHeaderModifier = dragHeaderMod,
+                headerTrailing = {
+                    if (headerAction != null) headerAction()
+                },
+                showScrollbarThumb = false,
+                modifier = widthMod
+                    .heightIn(max = currentHeightDp)
                     .offset { IntOffset(0, dragOffsetY.value.roundToInt().coerceAtLeast(0)) }
-                    .clip(topShape)
-                    .background(colors.layerFill, topShape)
-                    .border(1.dp, colors.cardStroke, topShape)
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
                         onClick = {},
                     )
                     .navigationBarsPadding(),
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .pointerInput(onDismiss) {
-                            detectVerticalDragGestures(
-                                onDragEnd = {
-                                    if (dragOffsetY.value > dismissDragThresholdPx) {
-                                        onDismiss()
-                                    } else {
-                                        scope.launch {
-                                            dragOffsetY.animateTo(
-                                                0f,
-                                                tween(motionProfile.enterDurationMs, easing = motionProfile.backBounce),
-                                            )
-                                        }
-                                    }
-                                },
-                                onDragCancel = {
-                                    scope.launch {
-                                        dragOffsetY.animateTo(
-                                            0f,
-                                            tween(motionProfile.standardDurationMs, easing = motionProfile.standard),
-                                        )
-                                    }
-                                },
-                                onVerticalDrag = { _, dragAmount ->
-                                    val next = (dragOffsetY.value + dragAmount).coerceAtLeast(0f)
-                                    scope.launch { dragOffsetY.snapTo(next) }
-                                },
-                            )
-                        },
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 10.dp, bottom = 4.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .width(36.dp)
-                                .height(4.dp)
-                                .clip(CircleShape)
-                                .background(colors.textTertiary.copy(alpha = 0.45f)),
+                content = {
+                    if (!subtitle.isNullOrBlank()) {
+                        FluentText(
+                            text = subtitle,
+                            style = FluentTheme.typography.caption,
+                            color = colors.textSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 18.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            FluentText(
-                                text = title,
-                                style = FluentTheme.typography.title,
-                                color = colors.textPrimary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            if (!subtitle.isNullOrBlank()) {
-                                Spacer(Modifier.height(2.dp))
-                                FluentText(
-                                    text = subtitle,
-                                    style = FluentTheme.typography.caption,
-                                    color = colors.textSecondary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                        }
-                        if (headerAction != null) {
-                            Spacer(Modifier.width(8.dp))
-                            headerAction()
-                        }
-                    }
-                }
-                FluentDivider()
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f, fill = false)
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
-                    content = content,
-                )
-            }
+                    content()
+                },
+            )
         }
     }
 }
@@ -1418,16 +1487,16 @@ fun FluentDialog(
 ) {
     if (!visible) return
     val colors = FluentTheme.colors
-    val dialogTokens = remember(colors.cardFill, colors.cardStroke) {
+    val dialogTokens = remember(colors.flyoutSurface, colors.flyoutBorder) {
         object : DialogTokens() {
             @Composable
             override fun cornerRadius(dialogInfo: DialogInfo): Dp = 8.dp
 
             @Composable
-            override fun backgroundBrush(dialogInfo: DialogInfo): Brush = SolidColor(colors.cardFill)
+            override fun backgroundBrush(dialogInfo: DialogInfo): Brush = SolidColor(colors.flyoutSurface)
 
             @Composable
-            override fun borderBrush(dialogInfo: DialogInfo): Brush = SolidColor(colors.cardStroke)
+            override fun borderBrush(dialogInfo: DialogInfo): Brush = SolidColor(colors.flyoutBorder)
 
             @Composable
             override fun borderStrokeWidth(dialogInfo: DialogInfo): Dp = 1.dp

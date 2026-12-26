@@ -31,6 +31,7 @@ import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -257,7 +258,8 @@ fun FluentAcrylicSurface(
 ) {
     val colors = FluentTheme.colors
     val blurPipeline = LocalBlurPipeline.current
-    val effectivePipeline = if (!acrylicEnabled) BlurPipeline.OFF else blurPipeline
+    val inPreview = LocalInspectionMode.current
+    val effectivePipeline = if (!acrylicEnabled || inPreview) BlurPipeline.OFF else blurPipeline
     val fallbackBg = if (colors.isDark) colors.layerFill else colors.cardFill
     val effectiveTint = tintColor ?: if (effectivePipeline != BlurPipeline.OFF) {
         if (hazeState != null || (effectivePipeline == BlurPipeline.BLUR_VIEW && blurTarget != null)) {

@@ -4,6 +4,8 @@ import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.Easing
+import androidx.compose.animation.core.FiniteAnimationSpec
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -102,8 +104,8 @@ object CurveDemoEasing {
         (1.0 - (u.pow(3.0) - u * sin(u * PI) * amplitude.toDouble())).toFloat()
     }
 
-    val SpringBrisk: Easing = spring(dampingRatio = 0.82f, durationSeconds = 1.1f)
-    val SpringCritical: Easing = spring(dampingRatio = 1.0f, durationSeconds = 0.7f)
+    val SpringBrisk: Easing = spring(dampingRatio = 0.62f, durationSeconds = 0.85f)
+    val SpringCritical: Easing = spring(dampingRatio = 1.0f, durationSeconds = 0.65f)
     val Power55: Easing = powerEaseOut(5.5f)
     val Power52: Easing = powerEaseOut(5.2f)
     val Power50: Easing = powerEaseOut(5.0f)
@@ -127,7 +129,7 @@ enum class MotionCurvePreset(
     CURVE_DEMO_SPRING(
         id = "curvedemo_spring",
         label = "轻快弹簧",
-        description = "CurveDemo 1.3.55 阻尼谐振子（ζ=0.82 · T=1.1s 轻快回弹）",
+        description = "物理阻尼弹簧（ζ=0.62 · 末尾轻快回弹过冲，覆盖切页/抽屉/封面）",
     ),
     CURVE_DEMO_POWER(
         id = "curvedemo_power",
@@ -137,6 +139,7 @@ enum class MotionCurvePreset(
 }
 
 data class MotionCurveProfile(
+    val preset: MotionCurvePreset,
     val enterSpatial: Easing,
     val enterOpacity: Easing,
     val standard: Easing,
@@ -148,10 +151,64 @@ data class MotionCurveProfile(
     val drawerEnterDurationMs: Int,
     val drawerExitDurationMs: Int,
     val cardRevealDurationMs: Int,
-)
+) {
+    /** Physics spring / tween spec for spatial transitions (morphs, reveals, tab slides). */
+    fun <T> spatialSpring(visibilityThreshold: T? = null): FiniteAnimationSpec<T> = when (preset) {
+        MotionCurvePreset.CURVE_DEMO_SPRING -> spring(
+            dampingRatio = 0.62f,
+            stiffness = 360f,
+            visibilityThreshold = visibilityThreshold,
+        )
+        MotionCurvePreset.CURVE_DEMO_POWER -> spring(
+            dampingRatio = 0.80f,
+            stiffness = 480f,
+            visibilityThreshold = visibilityThreshold,
+        )
+        MotionCurvePreset.FLUENT_2 -> tween(durationMillis = enterDurationMs, easing = enterSpatial)
+    }
+
+    /** Livelier spring spec for swipe snap-back and cover settlement. */
+    fun <T> bounceSpring(visibilityThreshold: T? = null): FiniteAnimationSpec<T> = when (preset) {
+        MotionCurvePreset.CURVE_DEMO_SPRING -> spring(
+            dampingRatio = 0.56f,
+            stiffness = 420f,
+            visibilityThreshold = visibilityThreshold,
+        )
+        MotionCurvePreset.CURVE_DEMO_POWER -> spring(
+            dampingRatio = 0.72f,
+            stiffness = 460f,
+            visibilityThreshold = visibilityThreshold,
+        )
+        MotionCurvePreset.FLUENT_2 -> spring(
+            dampingRatio = 0.88f,
+            stiffness = 440f,
+            visibilityThreshold = visibilityThreshold,
+        )
+    }
+
+    /** Smooth detent spring for MiniPlayer expand/collapse and dual-detent sheets. */
+    fun <T> detentSpring(visibilityThreshold: T? = null): FiniteAnimationSpec<T> = when (preset) {
+        MotionCurvePreset.CURVE_DEMO_SPRING -> spring(
+            dampingRatio = 0.68f,
+            stiffness = 340f,
+            visibilityThreshold = visibilityThreshold,
+        )
+        MotionCurvePreset.CURVE_DEMO_POWER -> spring(
+            dampingRatio = 0.86f,
+            stiffness = 400f,
+            visibilityThreshold = visibilityThreshold,
+        )
+        MotionCurvePreset.FLUENT_2 -> spring(
+            dampingRatio = 0.94f,
+            stiffness = 420f,
+            visibilityThreshold = visibilityThreshold,
+        )
+    }
+}
 
 fun MotionCurvePreset.profile(): MotionCurveProfile = when (this) {
     MotionCurvePreset.FLUENT_2 -> MotionCurveProfile(
+        preset = this,
         enterSpatial = FluentEasing.Decelerate,
         enterOpacity = FluentEasing.Decelerate,
         standard = FluentEasing.Standard,
@@ -165,19 +222,21 @@ fun MotionCurvePreset.profile(): MotionCurveProfile = when (this) {
         cardRevealDurationMs = 300,
     )
     MotionCurvePreset.CURVE_DEMO_SPRING -> MotionCurveProfile(
+        preset = this,
         enterSpatial = CurveDemoEasing.SpringBrisk,
         enterOpacity = CurveDemoEasing.SpringCritical,
         standard = CurveDemoEasing.SpringCritical,
         exit = CurveDemoEasing.Power52,
         backBounce = CurveDemoEasing.SpringBrisk,
-        enterDurationMs = 360,
+        enterDurationMs = 420,
         exitDurationMs = 200,
-        standardDurationMs = 280,
-        drawerEnterDurationMs = 420,
+        standardDurationMs = 300,
+        drawerEnterDurationMs = 460,
         drawerExitDurationMs = 260,
-        cardRevealDurationMs = 380,
+        cardRevealDurationMs = 440,
     )
     MotionCurvePreset.CURVE_DEMO_POWER -> MotionCurveProfile(
+        preset = this,
         enterSpatial = CurveDemoEasing.Power55,
         enterOpacity = CurveDemoEasing.Power40,
         standard = CurveDemoEasing.Power50,
@@ -523,32 +582,41 @@ fun Modifier.fluentCardReveal(
                 baseDelay.coerceAtMost(220)
             }
             if (delayMs > 0) delay(delayMs.toLong())
-            val durationMs = (motionProfile.cardRevealDurationMs * (1f - speedFactor * 0.25f))
-                .toInt()
-                .coerceAtLeast(180)
-            progress.animateTo(
-                targetValue = 1f,
-                animationSpec = tween(
-                    durationMillis = durationMs,
-                    easing = motionProfile.enterSpatial,
-                ),
-            )
+            if (curvePreset == MotionCurvePreset.CURVE_DEMO_SPRING) {
+                progress.animateTo(
+                    targetValue = 1f,
+                    animationSpec = motionProfile.spatialSpring(visibilityThreshold = 0.002f),
+                )
+            } else {
+                val durationMs = (motionProfile.cardRevealDurationMs * (1f - speedFactor * 0.25f))
+                    .toInt()
+                    .coerceAtLeast(180)
+                progress.animateTo(
+                    targetValue = 1f,
+                    animationSpec = tween(
+                        durationMillis = durationMs,
+                        easing = motionProfile.enterSpatial,
+                    ),
+                )
+            }
         }
     }
 
     this.graphicsLayer {
-        val inv = (1f - progress.value).coerceIn(0f, 1f)
-        if (inv <= 0.001f) {
+        // Keep raw overshoot so spring curves visibly bounce past resting position before settling
+        val rawInv = 1f - progress.value
+        val clampedAlphaInv = rawInv.coerceIn(0f, 1f)
+        if (kotlin.math.abs(rawInv) <= 0.001f && clampedAlphaInv <= 0.001f) {
             alpha = 1f
             translationY = 0f
             translationX = 0f
             scaleX = 1f
             scaleY = 1f
         } else {
-            alpha = (1f - 0.85f * inv).coerceIn(0f, 1f)
-            translationY = shiftYPx * inv
-            translationX = shiftXPx * inv
-            val scale = 1f - 0.04f * inv
+            alpha = (1f - 0.85f * clampedAlphaInv).coerceIn(0f, 1f)
+            translationY = shiftYPx * rawInv
+            translationX = shiftXPx * rawInv
+            val scale = (1f - 0.045f * rawInv).coerceIn(0.92f, 1.04f)
             scaleX = scale
             scaleY = scale
         }

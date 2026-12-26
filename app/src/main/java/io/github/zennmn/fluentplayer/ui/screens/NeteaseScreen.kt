@@ -6,6 +6,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -70,9 +71,11 @@ import io.github.zennmn.fluentplayer.core.ncm.NcmSong
 import io.github.zennmn.fluentplayer.formatTime
 import io.github.zennmn.fluentplayer.ui.components.CardRevealOrigin
 import io.github.zennmn.fluentplayer.ui.components.FluentAccentButton
+import io.github.zennmn.fluentplayer.BuildConfig
 import io.github.zennmn.fluentplayer.ui.components.FluentAcrylicSurface
 import io.github.zennmn.fluentplayer.ui.components.FluentBadge
 import io.github.zennmn.fluentplayer.ui.components.FluentCard
+import io.github.zennmn.fluentplayer.ui.components.FluentCollapsingHeroHeader
 import io.github.zennmn.fluentplayer.ui.components.FluentIcon
 import io.github.zennmn.fluentplayer.ui.components.FluentPivotTabs
 import io.github.zennmn.fluentplayer.ui.components.FluentStandardButton
@@ -80,6 +83,9 @@ import io.github.zennmn.fluentplayer.ui.components.FluentSubtleIconButton
 import io.github.zennmn.fluentplayer.ui.components.FluentSwipeSongRow
 import io.github.zennmn.fluentplayer.ui.components.FluentText
 import io.github.zennmn.fluentplayer.ui.components.FluentTextField
+import io.github.zennmn.fluentplayer.ui.components.DefaultHeroRibbonQuotes
+import io.github.zennmn.fluentplayer.ui.components.HeroBannerMode
+import io.github.zennmn.fluentplayer.ui.components.HeroListeningStatsOverlay
 import io.github.zennmn.fluentplayer.ui.components.LocalMotionCurvePreset
 import io.github.zennmn.fluentplayer.ui.components.fluentCardReveal
 import io.github.zennmn.fluentplayer.ui.components.fluentCrossfadeTransition
@@ -104,6 +110,8 @@ fun NeteaseScreen(
     onOpenStats: () -> Unit = {},
     onOpenDownloads: () -> Unit = {},
     onRequestDownload: (NcmSong) -> Unit = {},
+    heroBannerBitmap: Bitmap? = null,
+    onOpenDrawer: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val colors = FluentTheme.colors
@@ -112,6 +120,8 @@ fun NeteaseScreen(
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var headerHeightPx by remember { mutableIntStateOf(0) }
     var playlistLocateSignal by remember { mutableIntStateOf(0) }
+    var manuallyCollapsed by rememberSaveable(state.heroDefaultCollapsed) { mutableStateOf(state.heroDefaultCollapsed) }
+    var heroStatsSlideIdx by rememberSaveable { mutableIntStateOf(0) }
     val ncmHazeState = rememberHazeState()
 
     val hPad = if (windowInfo.isWide) 20.dp else 16.dp
@@ -136,62 +146,13 @@ fun NeteaseScreen(
                 .conditionalHazeSource(ncmHazeState),
         ) {
         val curvePreset = LocalMotionCurvePreset.current
-        val selectedArtist = state.ncmSelectedArtist
-        val selectedAlbum = state.ncmSelectedAlbum
-        val detailKey = when {
-            selectedArtist != null -> "artist"
-            selectedAlbum != null -> "album"
-            selectedPlaylist != null -> "playlist"
-            else -> "main"
-        }
+        val detailKey = if (selectedPlaylist != null) "playlist" else "main"
         AnimatedContent(
             targetState = detailKey,
             transitionSpec = { fluentDrillTransition(drillingIn = targetState != "main", preset = curvePreset) },
             label = "ncmPlaylistDrill",
         ) { activeKey ->
-        if (activeKey == "artist" && selectedArtist != null) {
-            ArtistDetailScreen(
-                detail = selectedArtist,
-                favoriteIds = favoriteIds,
-                cardRevealOrigin = state.cardRevealOrigin,
-                topPadding = headerTopPad,
-                bottomPadding = listBottomPad,
-                horizontalPadding = hPad,
-                onBack = { viewModel.closeNcmArtist() },
-                onPlaySongs = { songs, idx ->
-                    viewModel.playNcmSongList(songs, idx)
-                    onSongStarted()
-                },
-                onPlayNext = { viewModel.playNcmSongNext(it) },
-                onToggleFavorite = { viewModel.toggleLocalFavorite(it) },
-                onOpenAlbum = { viewModel.openNcmAlbum(it.id) },
-                onOpenComments = { viewModel.openSongComments(it) },
-                onOpenWiki = { viewModel.openSongWiki(it) },
-                onRequestDownload = onRequestDownload,
-                modifier = Modifier.fillMaxSize(),
-            )
-        } else if (activeKey == "album" && selectedAlbum != null) {
-            AlbumDetailScreen(
-                detail = selectedAlbum,
-                favoriteIds = favoriteIds,
-                cardRevealOrigin = state.cardRevealOrigin,
-                topPadding = headerTopPad,
-                bottomPadding = listBottomPad,
-                horizontalPadding = hPad,
-                onBack = { viewModel.closeNcmAlbum() },
-                onOpenArtist = { viewModel.openNcmArtist(it) },
-                onPlaySongs = { songs, idx ->
-                    viewModel.playNcmSongList(songs, idx)
-                    onSongStarted()
-                },
-                onPlayNext = { viewModel.playNcmSongNext(it) },
-                onToggleFavorite = { viewModel.toggleLocalFavorite(it) },
-                onOpenComments = { viewModel.openSongComments(it) },
-                onOpenWiki = { viewModel.openSongWiki(it) },
-                onRequestDownload = onRequestDownload,
-                modifier = Modifier.fillMaxSize(),
-            )
-        } else if (activeKey == "playlist" && selectedPlaylist != null) {
+        if (activeKey == "playlist" && selectedPlaylist != null) {
             val activePlaylist = selectedPlaylist
             if (state.ncmIsLoadingFeed && state.ncmPlaylistTracks.isEmpty()) {
                 Box(
@@ -556,80 +517,9 @@ fun NeteaseScreen(
         } // end playlist drill AnimatedContent
         } // end hazeSource content wrapper
 
-        // Floating native Acrylic top header (no Logout button — logout lives in Settings)
-        FluentAcrylicSurface(
-            acrylicEnabled = state.acrylicEnabled,
-            hazeState = ncmHazeState,
-            blurRadius = 26.dp,
-            showTopHighlight = false,
-            showBottomDivider = true,
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .fillMaxWidth()
-                .onSizeChanged { headerHeightPx = it.height },
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .statusBarsPadding()
-                    .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.End))
-                    .padding(horizontal = hPad),
-            ) {
-                Spacer(Modifier.height(if (windowInfo.isShortHeight) 8.dp else 12.dp))
-
-                // Title + status badges + Login (if signed out)
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    FluentText(
-                        text = "网易云",
-                        style = if (windowInfo.isShortHeight) FluentTheme.typography.titleLarge else FluentTheme.typography.display,
-                        color = colors.textPrimary,
-                    )
-                    FluentBadge(
-                        text = if (state.ncmUseExternalServer) "ncm-server" else "直连",
-                        containerColor = colors.accentContainer,
-                        contentColor = colors.accent,
-                    )
-                    if (state.incognitoMode) {
-                        FluentBadge(
-                            text = "无痕匿名",
-                            containerColor = colors.accent,
-                            contentColor = colors.onAccent,
-                        )
-                    } else if (state.sharedVipMode) {
-                        FluentBadge(
-                            text = if (state.ncmVipAccount != null) "共享 VIP" else "未绑 VIP",
-                            containerColor = colors.accentContainer,
-                            contentColor = colors.accent,
-                        )
-                    }
-                    Spacer(Modifier.weight(1f))
-                    if (state.ncmAccount != null) {
-                        FluentBadge(
-                            text = if (state.ncmAccount.isVip) "${state.ncmAccount.nickname} · VIP" else state.ncmAccount.nickname,
-                            containerColor = colors.controlFillHover.copy(alpha = if (colors.isDark) 0.14f else 0.9f),
-                            contentColor = colors.textPrimary,
-                            borderColor = colors.controlStroke,
-                        )
-                    } else {
-                        FluentAccentButton(
-                            onClick = onOpenLogin,
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 7.dp),
-                        ) {
-                            FluentText(
-                                text = "登录",
-                                style = FluentTheme.typography.bodyStrong,
-                                color = colors.onAccent,
-                            )
-                        }
-                    }
-                }
-
-                Spacer(Modifier.height(10.dp))
-
+        // Floating WinUI 3 / FluentAvalonia top header (no Logout button — logout lives in Settings)
+        val useMobileHeroHeader = !windowInfo.isWide && onOpenDrawer != null
+        val ncmHeaderBottomContent: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit = {
                 val headerCurvePreset = LocalMotionCurvePreset.current
                 AnimatedContent(
                     targetState = selectedPlaylist,
@@ -818,6 +708,187 @@ fun NeteaseScreen(
                     }
                 }
                 } // end ncmHeaderMode AnimatedContent
+        }
+
+        if (useMobileHeroHeader) {
+            val activeArtist = state.ncmSelectedArtist
+            val activeAlbum = state.ncmSelectedAlbum
+            val heroTitle = when {
+                activeArtist != null -> activeArtist.artist.name
+                activeAlbum != null -> activeAlbum.album.name
+                selectedPlaylist != null -> selectedPlaylist.name
+                else -> "网易云"
+            }
+            val inDetail = activeArtist != null || activeAlbum != null || selectedPlaylist != null
+            val ribbonQuotes = remember(state.queue.currentTrack?.id) {
+                DefaultHeroRibbonQuotes.shuffled().take(3)
+            }
+            val ncmChildTitle = when {
+                activeArtist != null -> activeArtist.artist.name
+                activeAlbum != null -> activeAlbum.album.name
+                selectedPlaylist != null -> selectedPlaylist.name
+                subTab == 1 -> "搜索"
+                subTab == 2 -> "我的歌单"
+                else -> "推荐"
+            }
+            FluentCollapsingHeroHeader(
+                title = heroTitle,
+                parentTitle = "网易云",
+                childTitle = ncmChildTitle,
+                parentIcon = FluentIcons.MusicNote,
+                ribbonQuotes = ribbonQuotes,
+                versionText = "v${BuildConfig.VERSION_NAME}",
+                heroEnabled = state.heroTitleBarEnabled,
+                bannerMode = state.heroBannerMode,
+                bannerBitmap = heroBannerBitmap,
+                collapseProgress = if (manuallyCollapsed || inDetail || subTab == 1) 1f else 0f,
+                showBackButton = inDetail,
+                onNavigationClick = {
+                    when {
+                        activeArtist != null -> viewModel.closeNcmArtist()
+                        activeAlbum != null -> viewModel.closeNcmAlbum()
+                        selectedPlaylist != null -> viewModel.closeNcmPlaylist()
+                        else -> onOpenDrawer()
+                    }
+                },
+                onToggleCollapse = { manuallyCollapsed = !manuallyCollapsed },
+                isManuallyCollapsed = manuallyCollapsed,
+                bannerBrandSubtitle = "云端发现 · 共享 VIP 音源与在线逐字歌词",
+                heroOverlayContent = if (subTab == 0 && !inDetail && state.homeLayoutConfig.showStatsBanner) {
+                    {
+                        val stats = state.listeningStats
+                        val topArtist = stats.topArtists.firstOrNull()
+                        val topSong = stats.topTracks.firstOrNull()
+                        val totalMin = stats.totalDurationMs / 60_000L
+                        val sTitle: String
+                        val sValue: String
+                        val sSub: String
+                        when (heroStatsSlideIdx) {
+                            1 -> {
+                                sTitle = "常听歌手"
+                                sValue = topArtist?.artist ?: "暂无统计记录"
+                                sSub = if (topArtist != null) "累计聆听 ${topArtist.playCount} 次 · ${topArtist.totalDurationMs / 60_000L} 分钟" else "多听几首后自动生成"
+                            }
+                            2 -> {
+                                sTitle = "最爱单曲"
+                                sValue = topSong?.title ?: "暂无统计记录"
+                                sSub = if (topSong != null) "${topSong.artist} · 播放 ${topSong.playCount} 次" else "播放歌曲后自动统计"
+                            }
+                            else -> {
+                                sTitle = "听歌统计"
+                                sValue = "累计 $totalMin 分钟 · ${stats.totalPlayCount} 次"
+                                sSub = "点击查看完整本地与网易云听歌记录"
+                            }
+                        }
+                        HeroListeningStatsOverlay(
+                            slideTitle = sTitle,
+                            slideValue = sValue,
+                            slideSubtitle = sSub,
+                            slideIndex = heroStatsSlideIdx,
+                            onPrev = { heroStatsSlideIdx = (heroStatsSlideIdx + 2) % 3 },
+                            onNext = { heroStatsSlideIdx = (heroStatsSlideIdx + 1) % 3 },
+                            onClick = onOpenStats,
+                        )
+                    }
+                } else null,
+                titleBadges = {
+                    FluentBadge(
+                        text = if (state.ncmUseExternalServer) "ncm-server" else "直连",
+                        containerColor = colors.accentContainer,
+                        contentColor = colors.accent,
+                    )
+                    if (state.incognitoMode) {
+                        FluentBadge(
+                            text = "无痕",
+                            containerColor = colors.accent,
+                            contentColor = colors.onAccent,
+                        )
+                    } else if (state.sharedVipMode) {
+                        FluentBadge(
+                            text = if (state.ncmVipAccount != null) "共享 VIP" else "未绑 VIP",
+                            containerColor = colors.accentContainer,
+                            contentColor = colors.accent,
+                        )
+                    }
+                },
+                trailingActions = {
+                    if (state.ncmAccount == null) {
+                        FluentAccentButton(
+                            onClick = onOpenLogin,
+                            contentPadding = PaddingValues(horizontal = 9.dp, vertical = 4.dp),
+                        ) {
+                            FluentText("登录", style = FluentTheme.typography.caption, color = colors.onAccent)
+                        }
+                    } else {
+                        FluentBadge(
+                            text = state.ncmAccount.nickname.take(6),
+                            containerColor = if (state.heroTitleBarEnabled && !manuallyCollapsed && !inDetail && subTab != 1) Color.White.copy(alpha = 0.22f) else colors.controlFill,
+                            contentColor = if (state.heroTitleBarEnabled && !manuallyCollapsed && !inDetail && subTab != 1) Color.White else colors.textPrimary,
+                            modifier = Modifier.clickable { viewModel.openNcmUser(state.ncmAccount.uid) },
+                        )
+                    }
+                },
+                bottomBarContent = ncmHeaderBottomContent,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .onSizeChanged { headerHeightPx = it.height },
+            )
+        } else {
+            FluentAcrylicSurface(
+                acrylicEnabled = state.acrylicEnabled,
+                hazeState = ncmHazeState,
+                blurRadius = 26.dp,
+                showTopHighlight = false,
+                showBottomDivider = true,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .onSizeChanged { headerHeightPx = it.height },
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .statusBarsPadding()
+                        .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.End))
+                        .padding(horizontal = hPad),
+                ) {
+                    Spacer(Modifier.height(if (windowInfo.isShortHeight) 8.dp else 12.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        FluentText(
+                            text = "网易云",
+                            style = if (windowInfo.isShortHeight) FluentTheme.typography.titleLarge else FluentTheme.typography.display,
+                            color = colors.textPrimary,
+                        )
+                        FluentBadge(
+                            text = if (state.ncmUseExternalServer) "ncm-server" else "直连",
+                            containerColor = colors.accentContainer,
+                            contentColor = colors.accent,
+                        )
+                        Spacer(Modifier.weight(1f))
+                        if (state.ncmAccount != null) {
+                            FluentBadge(
+                                text = if (state.ncmAccount.isVip) "${state.ncmAccount.nickname} · VIP" else state.ncmAccount.nickname,
+                                containerColor = colors.controlFillHover.copy(alpha = if (colors.isDark) 0.14f else 0.9f),
+                                contentColor = colors.textPrimary,
+                                borderColor = colors.controlStroke,
+                                modifier = Modifier.clickable { viewModel.openNcmUser(state.ncmAccount.uid) },
+                            )
+                        } else {
+                            FluentAccentButton(
+                                onClick = onOpenLogin,
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 7.dp),
+                            ) {
+                                FluentText("登录", style = FluentTheme.typography.bodyStrong, color = colors.onAccent)
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    ncmHeaderBottomContent()
+                }
             }
         }
     }

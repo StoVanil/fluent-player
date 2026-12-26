@@ -136,6 +136,11 @@ data class FluentColors(
     val onAccent: Color,
     val danger: Color,
     val scrim: Color,
+    val infoBarWarningBg: Color,
+    val infoBarWarningBorder: Color,
+    val infoBarWarningIcon: Color,
+    val flyoutSurface: Color,
+    val flyoutBorder: Color,
 )
 
 @Immutable
@@ -237,6 +242,11 @@ private fun buildFluentColors(
             onAccent = onAccent,
             danger = Color(0xFFFF99A4),
             scrim = Color(0x99000000),
+            infoBarWarningBg = Color(0xFF433519),
+            infoBarWarningBorder = Color(0x24FFFFFF),
+            infoBarWarningIcon = Color(0xFFFCE100),
+            flyoutSurface = Color(0xFF2C2C2C),
+            flyoutBorder = Color(0x22FFFFFF),
         )
     } else {
         val base = Color(0xFFF3F3F3)
@@ -265,6 +275,11 @@ private fun buildFluentColors(
             onAccent = onAccent,
             danger = Color(0xFFC42B1C),
             scrim = Color(0x66000000),
+            infoBarWarningBg = Color(0xFFFFF4CE),
+            infoBarWarningBorder = Color(0x18000000),
+            infoBarWarningIcon = Color(0xFF9D5D00),
+            flyoutSurface = Color(0xFFFCFCFC),
+            flyoutBorder = Color(0x1A000000),
         )
     }
 }

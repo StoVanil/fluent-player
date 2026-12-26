@@ -1554,7 +1554,7 @@ fun FluentAboutDialog(
     FluentDialog(
         visible = visible,
         onDismiss = onDismiss,
-        title = "关于 Fluent 音乐",
+        title = "关于 FluentLyric",
         content = {
             FluentText(
                 text = "版本：${BuildConfig.VERSION_NAME}（官方 Fluent 图标 + ViPER4Android 调音 + GitHub 自动更新 + 开源版）",

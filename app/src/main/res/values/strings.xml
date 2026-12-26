@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Fluent 音乐</string>
+    <string name="app_name">FluentLyric</string>
     <string name="demo_title">晨光扫光演示曲</string>
     <string name="demo_artist">LyricKt Demo Synth</string>
     <string name="demo_album">内置逐字 TTML 示例</string>
@@ -19,9 +19,9 @@
     <string name="action_queue">播放队列</string>
 
     <!-- Desktop widgets -->
-    <string name="widget_light_label">Fluent 音乐（浅色标准）</string>
+    <string name="widget_light_label">FluentLyric（浅色标准）</string>
     <string name="widget_light_desc">显示封面、标题与播控按钮的 Fluent 浅色卡片小组件</string>
-    <string name="widget_dark_label">Fluent 音乐（深色紧凑）</string>
+    <string name="widget_dark_label">FluentLyric（深色紧凑）</string>
     <string name="widget_dark_desc">适合深色壁纸的紧凑型 Fluent 播控小组件</string>
     <string name="widget_idle_hint">点击打开并开始播放</string>
     <string name="widget_cover_desc">当前播放歌曲封面</string>

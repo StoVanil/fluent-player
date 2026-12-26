@@ -45,6 +45,12 @@ set JAVA_EXE=java.exe
 %JAVA_EXE% -version >NUL 2>&1
 if %ERRORLEVEL% equ 0 goto execute
 
+if exist "%APP_HOME%..\.android-toolchain\jdk-21\bin\java.exe" (
+    set "JAVA_HOME=%APP_HOME%..\.android-toolchain\jdk-21"
+    if not defined GRADLE_USER_HOME if exist "%APP_HOME%..\.android-toolchain\.gradle" set "GRADLE_USER_HOME=%APP_HOME%..\.android-toolchain\.gradle"
+    goto findJavaFromJavaHome
+)
+
 echo. 1>&2
 echo ERROR: JAVA_HOME is not set and no 'java' command could be found in your PATH. 1>&2
 echo. 1>&2

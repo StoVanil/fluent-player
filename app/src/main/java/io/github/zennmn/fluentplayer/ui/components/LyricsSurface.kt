@@ -73,20 +73,20 @@ fun LyricsSurface(
     val density = LocalDensity.current
     val lyricsView = remember { NativeLyricsView(context) }
     var containerHeightPx by remember { mutableIntStateOf(0) }
-    var lastVersion by remember { mutableIntStateOf(-1) }
-    var lastTrans by remember { mutableStateOf(showTranslation) }
-    var lastPron by remember { mutableStateOf(showPronunciation) }
-    var lastBlur by remember { mutableStateOf(distanceBlur) }
-    var lastBlurOffset by remember { mutableIntStateOf(blurRadiusOffsetPx) }
-    var lastLight by remember { mutableStateOf(lightweightMode) }
-    var lastWeight by remember { mutableIntStateOf(fontWeight) }
-    var lastOffsetMs by remember { mutableLongStateOf(lyricOffsetMs) }
-    var lastTopInset by remember { mutableIntStateOf(-1) }
+    var lastVersion by remember { mutableIntStateOf(Int.MIN_VALUE) }
+    var lastTrans by remember { mutableStateOf<Boolean?>(null) }
+    var lastPron by remember { mutableStateOf<Boolean?>(null) }
+    var lastBlur by remember { mutableStateOf<Boolean?>(null) }
+    var lastBlurOffset by remember { mutableIntStateOf(Int.MIN_VALUE) }
+    var lastLight by remember { mutableStateOf<Boolean?>(null) }
+    var lastWeight by remember { mutableIntStateOf(Int.MIN_VALUE) }
+    var lastOffsetMs by remember { mutableLongStateOf(Long.MIN_VALUE) }
+    var lastTopInset by remember { mutableIntStateOf(Int.MIN_VALUE) }
     var lastTopObs by remember { mutableFloatStateOf(-1f) }
     var lastBottomObs by remember { mutableFloatStateOf(-1f) }
     var lastFocusPx by remember { mutableFloatStateOf(-1f) }
-    var lastTypography by remember { mutableStateOf(typography) }
-    var lastPhrases by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var lastTypography by remember { mutableStateOf<LyricTypography?>(null) }
+    var lastPhrases by remember { mutableStateOf<Set<String>?>(null) }
     var lastBlendMode by remember { mutableStateOf<LyricBlendMode?>(null) }
     var lastBlendSeedArgb by remember { mutableIntStateOf(0) }
     var lastBlendLum by remember { mutableFloatStateOf(-1f) }

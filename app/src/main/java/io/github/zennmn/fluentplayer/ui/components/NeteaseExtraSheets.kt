@@ -56,6 +56,7 @@ fun FluentSongCommentsSheet(
     error: String?,
     onLoadMore: () -> Unit,
     onRetry: () -> Unit,
+    onOpenUser: (Long) -> Unit = {},
     onDismiss: () -> Unit,
 ) {
     val colors = FluentTheme.colors
@@ -106,7 +107,7 @@ fun FluentSongCommentsSheet(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 items(list, key = { "${tab}_${it.id}" }) { comment ->
-                    CommentRowCard(comment)
+                    CommentRowCard(comment = comment, onOpenUser = onOpenUser)
                 }
                 if (tab == 1 && page?.hasMore == true) {
                     item(key = "comments_more") {
@@ -135,12 +136,20 @@ fun FluentSongCommentsSheet(
 }
 
 @Composable
-private fun CommentRowCard(comment: NcmComment) {
+private fun CommentRowCard(
+    comment: NcmComment,
+    onOpenUser: (Long) -> Unit = {},
+) {
     val colors = FluentTheme.colors
     FluentCard(modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(12.dp)) {
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .then(
+                        if (comment.userId > 0L) Modifier.clickable { onOpenUser(comment.userId) }
+                        else Modifier,
+                    ),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {

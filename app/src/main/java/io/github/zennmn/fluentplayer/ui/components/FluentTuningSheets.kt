@@ -179,3 +179,108 @@ fun FluentViperDspSheet(
         }
     }
 }
+
+
+@Composable
+fun FluentAudioQualitySheet(
+    visible: Boolean,
+    state: PlayerUiState,
+    onSelectQuality: (io.github.zennmn.fluentplayer.core.ncm.NcmAudioQuality) -> Unit,
+    onOpenViper: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val colors = FluentTheme.colors
+    val track = state.queue.currentTrack
+    val isNcm = track?.ncmSongId != null
+    val meta = track?.metadata
+
+    FluentBottomSheet(
+        visible = visible,
+        onDismiss = onDismiss,
+        title = "音质快速切换",
+        subtitle = if (isNcm) "切换后立即热重载当前网易云曲目并保持播放进度" else "本地音频流详细信息",
+        icon = io.github.zennmn.fluentplayer.ui.theme.FluentIcons.Equalizer,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            if (isNcm) {
+                val descriptions = mapOf(
+                    io.github.zennmn.fluentplayer.core.ncm.NcmAudioQuality.STANDARD to "约 128 kbps · 省流量流畅播放",
+                    io.github.zennmn.fluentplayer.core.ncm.NcmAudioQuality.HIGHER to "约 192 kbps · 均衡清晰",
+                    io.github.zennmn.fluentplayer.core.ncm.NcmAudioQuality.EXHIGH to "约 320 kbps · 极高 MP3 / AAC",
+                    io.github.zennmn.fluentplayer.core.ncm.NcmAudioQuality.LOSSLESS to "FLAC 无损 · 需要会员权限",
+                    io.github.zennmn.fluentplayer.core.ncm.NcmAudioQuality.HIRES to "Hi-Res 高解析度（最高 24bit/192kHz）",
+                )
+                io.github.zennmn.fluentplayer.core.ncm.NcmAudioQuality.entries.forEach { q ->
+                    val selected = q == state.ncmAudioQuality
+                    FluentSettingsCard(
+                        title = q.label,
+                        description = descriptions[q].orEmpty(),
+                        leadingIcon = io.github.zennmn.fluentplayer.ui.theme.FluentIcons.MusicNote,
+                        onClick = {
+                            onSelectQuality(q)
+                            onDismiss()
+                        },
+                        trailing = {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                if (q.ordinal >= io.github.zennmn.fluentplayer.core.ncm.NcmAudioQuality.LOSSLESS.ordinal) {
+                                    FluentBadge(
+                                        text = "VIP",
+                                        containerColor = colors.infoBarWarningBg,
+                                        contentColor = colors.infoBarWarningIcon,
+                                    )
+                                }
+                                if (selected) {
+                                    FluentBadge(text = "当前")
+                                }
+                            }
+                        },
+                    )
+                }
+            } else {
+                val items = listOfNotNull(
+                    meta?.containerFormat?.takeIf { it.isNotBlank() }?.let { "封装格式" to it },
+                    meta?.sampleRateHz?.takeIf { it > 0 }?.let { "采样率" to "${it / 1000.0} kHz".replace(".0 ", " ") },
+                    meta?.bitDepth?.takeIf { it > 0 }?.let { "位深" to "$it bit" },
+                    meta?.bitrateBps?.takeIf { it > 0 }?.let { "码率" to "${it / 1000} kbps" },
+                    meta?.channelCount?.takeIf { it > 0 }?.let { "声道数" to "$it ch" },
+                )
+                if (items.isEmpty()) {
+                    FluentSettingsCard(
+                        title = "本地音频",
+                        description = "暂无详细流参数信息",
+                        leadingIcon = io.github.zennmn.fluentplayer.ui.theme.FluentIcons.Info,
+                    )
+                } else {
+                    items.forEach { (k, v) ->
+                        FluentSettingsCard(
+                            title = k,
+                            description = v,
+                            leadingIcon = io.github.zennmn.fluentplayer.ui.theme.FluentIcons.Equalizer,
+                        )
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(4.dp))
+            FluentStandardButton(
+                onClick = {
+                    onDismiss()
+                    onOpenViper()
+                },
+                modifier = Modifier.fillMaxWidth(),
+                contentPadding = PaddingValues(vertical = 10.dp),
+            ) {
+                FluentText("打开 ViPER4Android 调音台", style = FluentTheme.typography.bodyStrong, color = colors.textPrimary)
+            }
+            Spacer(Modifier.height(4.dp))
+        }
+    }
+}

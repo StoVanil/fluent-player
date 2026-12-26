@@ -39,6 +39,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -49,9 +50,19 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 
+private data class SwipeVisualSession(
+    val baseKey: String,
+    val prev: Bitmap?,
+    val current: Bitmap?,
+    val next: Bitmap?,
+)
+
 /**
- * Interactive 3-panel album cover carousel with live prev/next preview during horizontal drag,
- * atomic commit handoff (zero flash / old-cover bounce-back), and soft edge-bleeding ambient bloom.
+ * Interactive 3-panel album cover carousel modeled after MeiloX:
+ * - Captures an immutable neighbor snapshot on drag start so mid-drag recompositions never flicker.
+ * - Uses [VelocityTracker] + Compose physics springs (`bounceSpring`) for natural momentum settle & snap-back.
+ * - Zero-flash handoff: promotes the target bitmap directly into the center slot in the exact same
+ *   frame as `offsetX` resets to `0f`, clearing the pin only after `trackKey` commits.
  */
 @Composable
 fun CoverSwipeCarousel(
@@ -78,12 +89,16 @@ fun CoverSwipeCarousel(
     val scope = rememberCoroutineScope()
     val motionProfile = LocalMotionCurvePreset.current.profile()
     val spacingPx = with(density) { (coverSize + 28.dp).toPx() }
-    val thresholdPx = with(density) { (coverSize * 0.28f).coerceAtLeast(64.dp).toPx() }
+    val thresholdPx = with(density) { (coverSize * 0.26f).coerceAtLeast(60.dp).toPx() }
+    val flingVelThresholdPx = with(density) { 620.dp.toPx() }
+
     val offsetX = remember { Animatable(0f) }
     val entryAnim = remember { Animatable(1f) }
     val heartScale = remember { Animatable(0f) }
     val heartAlpha = remember { Animatable(0f) }
     var burstFavColor by remember { mutableStateOf(true) }
+
+    var activeSession by remember { mutableStateOf<SwipeVisualSession?>(null) }
     var isCommitting by remember { mutableStateOf(false) }
     var lastCommitWasSwipe by remember { mutableStateOf(false) }
     var commitPinnedBitmap by remember { mutableStateOf<Bitmap?>(null) }
@@ -93,6 +108,7 @@ fun CoverSwipeCarousel(
     val latestNext = rememberUpdatedState(onSwipeNext)
     val latestPrev = rememberUpdatedState(onSwipePrevious)
     val latestCanSkip = rememberUpdatedState(canSkip)
+    val latestCurrentBitmap = rememberUpdatedState(currentBitmap)
     val latestPrevBitmap = rememberUpdatedState(prevBitmap)
     val latestNextBitmap = rememberUpdatedState(nextBitmap)
     val latestTap = rememberUpdatedState(onTap)
@@ -100,106 +116,141 @@ fun CoverSwipeCarousel(
     val latestIsFav = rememberUpdatedState(isFavorited)
     val latestSpacingPx = rememberUpdatedState(spacingPx)
     val latestThresholdPx = rememberUpdatedState(thresholdPx)
+    val latestFlingVelPx = rememberUpdatedState(flingVelThresholdPx)
     val latestMotionProfile = rememberUpdatedState(motionProfile)
 
-    // Reset offset ONLY once Compose has recomposed with the new trackKey so the promoted
-    // artwork already occupies the center slot (eliminates old-cover snap-back flash).
     var lastSeenKey by remember { mutableStateOf(trackKey) }
     LaunchedEffect(trackKey) {
         val changed = lastSeenKey != trackKey
         lastSeenKey = trackKey
         val fromSwipe = lastCommitWasSwipe
         lastCommitWasSwipe = false
-        offsetX.snapTo(0f)
-        isCommitting = false
-        commitSourceKey = null
-        if (currentBitmap != null) {
-            commitPinnedBitmap = null
-        }
-        if (changed && !fromSwipe) {
-            entryAnim.snapTo(0f)
-            entryAnim.animateTo(1f, tween(durationMillis = 280, easing = motionProfile.enterOpacity))
-        } else {
-            entryAnim.snapTo(1f)
+        if (changed) {
+            // Frame-aligned reset: target artwork is already pinned at center until new bitmap arrives.
+            offsetX.snapTo(0f)
+            activeSession = null
+            isCommitting = false
+            commitSourceKey = null
+            if (currentBitmap != null) {
+                commitPinnedBitmap = null
+            }
+            if (!fromSwipe) {
+                entryAnim.snapTo(0f)
+                entryAnim.animateTo(1f, latestMotionProfile.value.spatialSpring(visibilityThreshold = 0.002f))
+            } else {
+                entryAnim.snapTo(1f)
+            }
         }
     }
 
-    LaunchedEffect(currentBitmap) {
+    LaunchedEffect(currentBitmap, isCommitting) {
         if (currentBitmap != null && !isCommitting) {
             commitPinnedBitmap = null
         }
     }
 
-    val effectiveCurrentBitmap = currentBitmap ?: commitPinnedBitmap
+    val effectivePrev = activeSession?.prev ?: prevBitmap
+    val effectiveCurrent = if (isCommitting && activeSession != null) {
+        activeSession?.current
+    } else {
+        commitPinnedBitmap ?: currentBitmap
+    }
+    val effectiveNext = activeSession?.next ?: nextBitmap
 
     Box(
         modifier = modifier
             .size(coverSize)
             .pointerInput(Unit) {
+                val tracker = VelocityTracker()
                 detectHorizontalDragGestures(
-                    onDragStart = { /* noop */ },
+                    onDragStart = {
+                        if (isCommitting) return@detectHorizontalDragGestures
+                        tracker.resetTracking()
+                        activeSession = SwipeVisualSession(
+                            baseKey = latestTrackKey.value,
+                            prev = latestPrevBitmap.value,
+                            current = latestCurrentBitmap.value ?: commitPinnedBitmap,
+                            next = latestNextBitmap.value,
+                        )
+                    },
                     onHorizontalDrag = { change, dragAmount ->
                         if (isCommitting) return@detectHorizontalDragGestures
                         change.consume()
-                        val factor = if (latestCanSkip.value) 1f else 0.28f
+                        tracker.addPosition(change.uptimeMillis, change.position)
+                        val factor = if (latestCanSkip.value) 1f else 0.24f
                         val limit = latestSpacingPx.value
                         val next = (offsetX.value + dragAmount * factor).coerceIn(-limit, limit)
                         scope.launch { offsetX.snapTo(next) }
                     },
                     onDragEnd = {
                         if (isCommitting) return@detectHorizontalDragGestures
+                        val vx = tracker.calculateVelocity().x
                         val current = offsetX.value
                         val threshold = latestThresholdPx.value
+                        val flingThreshold = latestFlingVelPx.value
                         val spacing = latestSpacingPx.value
                         val mp = latestMotionProfile.value
+                        val session = activeSession
+
+                        val goNext = latestCanSkip.value && (current < -threshold || (vx < -flingThreshold && current < -16f))
+                        val goPrev = latestCanSkip.value && (current > threshold || (vx > flingThreshold && current > 16f))
+
                         scope.launch {
                             when {
-                                latestCanSkip.value && current < -threshold -> {
+                                goNext -> {
                                     isCommitting = true
                                     lastCommitWasSwipe = true
                                     val srcKey = latestTrackKey.value
                                     commitSourceKey = srcKey
-                                    commitPinnedBitmap = latestNextBitmap.value
+                                    val targetBmp = session?.next ?: latestNextBitmap.value
                                     offsetX.animateTo(
                                         targetValue = -spacing,
-                                        animationSpec = tween(190, easing = mp.exit),
+                                        initialVelocity = vx,
+                                        animationSpec = spring(dampingRatio = 0.86f, stiffness = 420f),
                                     )
+                                    // Promote atomically right before triggering skip so zero blank frame occurs
+                                    commitPinnedBitmap = targetBmp
                                     latestNext.value()
-                                    // Safety fallback if trackKey never changed (e.g., single-item queue)
-                                    delay(180L)
+                                    delay(220L)
                                     if (isCommitting && commitSourceKey == srcKey && latestTrackKey.value == srcKey) {
                                         lastCommitWasSwipe = false
                                         commitPinnedBitmap = null
                                         commitSourceKey = null
-                                        offsetX.animateTo(0f, tween(mp.standardDurationMs, easing = mp.standard))
+                                        activeSession = null
+                                        offsetX.animateTo(0f, mp.bounceSpring())
                                         isCommitting = false
                                     }
                                 }
-                                latestCanSkip.value && current > threshold -> {
+                                goPrev -> {
                                     isCommitting = true
                                     lastCommitWasSwipe = true
                                     val srcKey = latestTrackKey.value
                                     commitSourceKey = srcKey
-                                    commitPinnedBitmap = latestPrevBitmap.value
+                                    val targetBmp = session?.prev ?: latestPrevBitmap.value
                                     offsetX.animateTo(
                                         targetValue = spacing,
-                                        animationSpec = tween(190, easing = mp.exit),
+                                        initialVelocity = vx,
+                                        animationSpec = spring(dampingRatio = 0.86f, stiffness = 420f),
                                     )
+                                    commitPinnedBitmap = targetBmp
                                     latestPrev.value()
-                                    delay(180L)
+                                    delay(220L)
                                     if (isCommitting && commitSourceKey == srcKey && latestTrackKey.value == srcKey) {
                                         lastCommitWasSwipe = false
                                         commitPinnedBitmap = null
                                         commitSourceKey = null
-                                        offsetX.animateTo(0f, tween(mp.standardDurationMs, easing = mp.standard))
+                                        activeSession = null
+                                        offsetX.animateTo(0f, mp.bounceSpring())
                                         isCommitting = false
                                     }
                                 }
                                 else -> {
                                     offsetX.animateTo(
                                         targetValue = 0f,
-                                        animationSpec = tween(mp.enterDurationMs, easing = mp.backBounce),
+                                        initialVelocity = vx,
+                                        animationSpec = mp.bounceSpring(),
                                     )
+                                    activeSession = null
                                 }
                             }
                         }
@@ -208,10 +259,8 @@ fun CoverSwipeCarousel(
                         if (isCommitting) return@detectHorizontalDragGestures
                         val mp = latestMotionProfile.value
                         scope.launch {
-                            offsetX.animateTo(
-                                targetValue = 0f,
-                                animationSpec = tween(mp.standardDurationMs, easing = mp.standard),
-                            )
+                            offsetX.animateTo(targetValue = 0f, animationSpec = mp.bounceSpring())
+                            activeSession = null
                         }
                     },
                 )
@@ -230,7 +279,7 @@ fun CoverSwipeCarousel(
                                     heartAlpha.snapTo(1f)
                                     heartScale.animateTo(
                                         1.18f,
-                                        animationSpec = spring(dampingRatio = 0.52f, stiffness = Spring.StiffnessMediumLow),
+                                        animationSpec = spring(dampingRatio = 0.50f, stiffness = Spring.StiffnessMediumLow),
                                     )
                                     delay(160L)
                                     heartAlpha.animateTo(0f, tween(320))
@@ -252,12 +301,11 @@ fun CoverSwipeCarousel(
         val dx = offsetX.value
         val dragFraction = (abs(dx) / spacingPx).coerceIn(0f, 1f)
 
-        // Previous cover peeking from left (matches artScale & smoothly sharpens from blur)
         if (canSkip && dx > 2f) {
             val prevProgress = (dx / spacingPx).coerceIn(0f, 1f)
             val prevBlurDp = if (swipeBlurEnabled) ((1f - prevProgress) * 9f).dp else 0.dp
             CoverCardItem(
-                bitmap = prevBitmap,
+                bitmap = effectivePrev,
                 seedColor = seedColor,
                 coverSize = coverSize,
                 cornerRadius = cornerRadius,
@@ -274,12 +322,11 @@ fun CoverSwipeCarousel(
             )
         }
 
-        // Next cover peeking from right (matches artScale & smoothly sharpens from blur)
         if (canSkip && dx < -2f) {
             val nextProgress = (-dx / spacingPx).coerceIn(0f, 1f)
             val nextBlurDp = if (swipeBlurEnabled) ((1f - nextProgress) * 9f).dp else 0.dp
             CoverCardItem(
-                bitmap = nextBitmap,
+                bitmap = effectiveNext,
                 seedColor = seedColor,
                 coverSize = coverSize,
                 cornerRadius = cornerRadius,
@@ -296,24 +343,25 @@ fun CoverSwipeCarousel(
             )
         }
 
-        // Current active cover with continuous ambient edge bloom and smooth blur/fade transition
-        val entryProgress = entryAnim.value.coerceIn(0f, 1f)
+        val rawEntry = entryAnim.value
+        val clampedEntry = rawEntry.coerceIn(0f, 1f)
         val currentBlurDp = if (swipeBlurEnabled) {
-            maxOf(dragFraction * 10f, (1f - entryProgress) * 7f).dp
+            maxOf(dragFraction * 10f, (1f - clampedEntry) * 7f).dp
         } else 0.dp
-        val currentContentAlpha = ((1f - 0.55f * dragFraction) * (0.55f + 0.45f * entryProgress)).coerceIn(0.4f, 1f)
+        val currentContentAlpha = ((1f - 0.55f * dragFraction) * (0.55f + 0.45f * clampedEntry)).coerceIn(0.4f, 1f)
         CoverCardItem(
-            bitmap = effectiveCurrentBitmap,
+            bitmap = effectiveCurrent,
             seedColor = seedColor,
             coverSize = coverSize,
             cornerRadius = cornerRadius,
             borderColor = borderColor,
-            bloomAlpha = ((1f - 0.25f * dragFraction) * (0.5f + 0.5f * entryProgress)).coerceIn(0.45f, 1f),
+            bloomAlpha = ((1f - 0.25f * dragFraction) * (0.5f + 0.5f * clampedEntry)).coerceIn(0.45f, 1f),
             contentAlpha = currentContentAlpha,
             imageBlurDp = currentBlurDp,
             modifier = Modifier.graphicsLayer {
                 translationX = dx
-                val s = artScale * (1f - 0.08f * dragFraction) * (0.96f + 0.04f * entryProgress)
+                // Preserve spring overshoot on non-swipe entry scale
+                val s = (artScale * (1f - 0.08f * dragFraction) * (0.94f + 0.06f * rawEntry)).coerceIn(0.84f, 1.08f)
                 scaleX = s
                 scaleY = s
             },
@@ -354,7 +402,6 @@ private fun CoverCardItem(
         modifier = modifier.size(coverSize),
         contentAlignment = Alignment.Center,
     ) {
-        // Edge bloom / ambient halo rendered on an unclipped oversized layer so swipe never cuts it off
         if (bloomAlpha > 0.01f && blurPipeline != BlurPipeline.OFF) {
             Box(
                 modifier = Modifier
@@ -394,7 +441,6 @@ private fun CoverCardItem(
             }
         }
 
-        // Foreground crisp rounded cover (single clean clip, optional live blur during swipe/switch)
         val innerBlurMod = if (imageBlurDp > 0.2.dp && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             Modifier.blur(imageBlurDp, edgeTreatment = BlurredEdgeTreatment.Rectangle)
         } else Modifier

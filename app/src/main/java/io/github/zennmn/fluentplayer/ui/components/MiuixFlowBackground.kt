@@ -393,6 +393,8 @@ fun MiuixFlowBackground(
     dynamicFlow: Boolean = true,
     fullSize: Boolean = true,
     alpha: Float = 1f,
+    speedMultiplier: Float = 1.0f,
+    saturationScale: Float = 1.0f,
     modifier: Modifier = Modifier,
 ) {
     val animatedSurface by animateColorAsState(
@@ -406,31 +408,36 @@ fun MiuixFlowBackground(
         animationSpec = tween(600, easing = FastOutSlowInEasing),
         label = "miuixFlowSeed",
     )
-    val preset = remember(isDark, isWide, followCoverColor, animatedSeed.toArgb()) {
-        buildMiuixFlowPreset(
+    val safeSpeed = speedMultiplier.coerceIn(0.25f, 2.5f)
+    val safeSatScale = saturationScale.coerceIn(0.5f, 1.6f)
+    val preset = remember(isDark, isWide, followCoverColor, animatedSeed.toArgb(), (safeSatScale * 20).toInt()) {
+        val base = buildMiuixFlowPreset(
             isDark = isDark,
             isWide = isWide,
             followCoverColor = followCoverColor,
             seedColorArgb = if (followCoverColor && seedColor != null) animatedSeed.toArgb() else null,
         )
+        base.copy(
+            saturateOffset = ((1f - safeSatScale) * 0.45f + base.saturateOffset).coerceIn(-0.45f, 0.65f),
+        )
     }
 
     val colorStage = remember { Animatable(0f) }
-    LaunchedEffect(dynamicFlow, preset.colorInterpPeriod) {
+    LaunchedEffect(dynamicFlow, preset.colorInterpPeriod, safeSpeed) {
         if (!dynamicFlow) return@LaunchedEffect
         var targetStage = floor(colorStage.value) + 1f
         while (isActive) {
-            delay((preset.colorInterpPeriod * 500f).toLong().coerceAtLeast(1_500L))
+            delay(((preset.colorInterpPeriod * 500f) / safeSpeed).toLong().coerceAtLeast(800L))
             colorStage.animateTo(
                 targetValue = targetStage,
-                animationSpec = spring(dampingRatio = 0.9f, stiffness = 35f),
+                animationSpec = spring(dampingRatio = 0.9f, stiffness = 35f * safeSpeed),
             )
             targetStage += 1f
         }
     }
 
     var animTime by remember { mutableFloatStateOf(0f) }
-    LaunchedEffect(dynamicFlow) {
+    LaunchedEffect(dynamicFlow, safeSpeed) {
         if (!dynamicFlow) return@LaunchedEffect
         val startOffset = animTime
         val minDeltaNanos = 1_000_000_000L / 60L
@@ -440,7 +447,7 @@ fun MiuixFlowBackground(
             val now = withFrameNanos { it }
             if (now - lastEmit < minDeltaNanos) continue
             lastEmit = now
-            animTime = startOffset + (now - origin) / 1_000_000_000f
+            animTime = startOffset + ((now - origin) / 1_000_000_000f) * safeSpeed
         }
     }
 
