@@ -26,14 +26,22 @@ constexpr int kSlBufferCount = 4;
 
 class FluentNativeOutput {
 public:
-    FluentNativeOutput(int sampleRate, int channelCount, bool isFloat, int backend, bool exclusive)
-        : sampleRate_(std::max(8000, sampleRate)),
+    FluentNativeOutput(
+        int sampleRate,
+        int channelCount,
+        bool isFloat,
+        int backend,
+        bool exclusive,
+        int deviceId)
+        : requestedSampleRate_(std::max(8000, sampleRate)),
+          actualSampleRate_(std::max(8000, sampleRate)),
           channelCount_(std::clamp(channelCount, 1, 2)),
           isFloat_(isFloat),
           backend_(backend),
           requestedExclusive_(exclusive),
+          deviceId_(deviceId),
           bytesPerFrame_(channelCount_ * (isFloat_ ? 4 : 2)),
-          capacityFrames_(std::max(sampleRate_ / 3, 8192)),
+          capacityFrames_(std::max(requestedSampleRate_ / 3, 8192)),
           ring_(static_cast<size_t>(capacityFrames_) * bytesPerFrame_, 0) {}
 
     ~FluentNativeOutput() {
@@ -57,7 +65,7 @@ public:
 
     int write(const uint8_t *data, int length) {
         if (hasError_.load(std::memory_order_acquire)) return -1;
-        if (length <= 0 || bytesPerFrame_ <= 0) return 0;
+        if (data == nullptr || length <= 0 || bytesPerFrame_ <= 0) return 0;
 
         const int64_t writeIdx = writeFrame_.load(std::memory_order_relaxed);
         const int64_t readIdx = readFrame_.load(std::memory_order_acquire);
@@ -106,7 +114,16 @@ public:
         }
     }
 
+    /**
+     * Lock-free flush coordinated with the audio callback thread:
+     * Never resets readFrame_/writeFrame_ out from under an active callback.
+     * Instead marks flushToFrame_ and lets the callback consume flushPending_.
+     */
     void flush() {
+        const int64_t targetFrame = writeFrame_.load(std::memory_order_acquire);
+        flushToFrame_.store(targetFrame, std::memory_order_release);
+        flushPending_.store(true, std::memory_order_release);
+
         if (backend_ == kBackendAAudio && aaudioStream_ != nullptr) {
             AAudioStream_requestPause(aaudioStream_);
             AAudioStream_requestFlush(aaudioStream_);
@@ -114,15 +131,26 @@ public:
             (*slPlayItf_)->SetPlayState(slPlayItf_, SL_PLAYSTATE_STOPPED);
             (*slQueueItf_)->Clear(slQueueItf_);
         }
-        readFrame_.store(0, std::memory_order_release);
-        writeFrame_.store(0, std::memory_order_release);
-        framesPresented_.store(0, std::memory_order_release);
+
+        if (!playing_.load(std::memory_order_acquire)) {
+            if (flushPending_.exchange(false, std::memory_order_acq_rel)) {
+                readFrame_.store(targetFrame, std::memory_order_release);
+            }
+            framesPresented_.store(0, std::memory_order_release);
+        } else {
+            framesPresented_.store(0, std::memory_order_release);
+        }
+
         if (backend_ == kBackendOpenSles && slQueueItf_ != nullptr) {
             primeOpenSlesBuffers();
             if (playing_.load(std::memory_order_acquire) && slPlayItf_ != nullptr) {
                 (*slPlayItf_)->SetPlayState(slPlayItf_, SL_PLAYSTATE_PLAYING);
             }
         }
+    }
+
+    void clearError() {
+        hasError_.store(false, std::memory_order_release);
     }
 
     void setVolume(float volume) {
@@ -137,6 +165,16 @@ public:
         return framesPresented_.load(std::memory_order_acquire);
     }
 
+    int64_t bufferedFrames() const {
+        const int64_t w = writeFrame_.load(std::memory_order_acquire);
+        const int64_t r = readFrame_.load(std::memory_order_acquire);
+        return std::max<int64_t>(0, w - r);
+    }
+
+    int outputSampleRate() const {
+        return actualSampleRate_;
+    }
+
     bool isExclusiveActive() const {
         return actualExclusive_.load(std::memory_order_acquire);
     }
@@ -146,17 +184,20 @@ public:
     }
 
 private:
-    bool openAAudioInternal(aaudio_sharing_mode_t sharingMode) {
+    bool openAAudioInternal(aaudio_sharing_mode_t sharingMode, bool exactSampleRate) {
         AAudioStreamBuilder *builder = nullptr;
         if (AAudio_createStreamBuilder(&builder) != AAUDIO_OK || builder == nullptr) {
             return false;
         }
         AAudioStreamBuilder_setDirection(builder, AAUDIO_DIRECTION_OUTPUT);
-        AAudioStreamBuilder_setSampleRate(builder, sampleRate_);
+        AAudioStreamBuilder_setSampleRate(builder, exactSampleRate ? requestedSampleRate_ : 0);
         AAudioStreamBuilder_setChannelCount(builder, channelCount_);
         AAudioStreamBuilder_setFormat(builder, isFloat_ ? AAUDIO_FORMAT_PCM_FLOAT : AAUDIO_FORMAT_PCM_I16);
         AAudioStreamBuilder_setPerformanceMode(builder, AAUDIO_PERFORMANCE_MODE_LOW_LATENCY);
         AAudioStreamBuilder_setSharingMode(builder, sharingMode);
+        if (deviceId_ > 0) {
+            AAudioStreamBuilder_setDeviceId(builder, deviceId_);
+        }
         // setUsage / setContentType were added in API 28; resolve dynamically so minSdk 26 builds cleanly.
         using SetUsageFn = void (*)(AAudioStreamBuilder *, aaudio_usage_t);
         using SetContentTypeFn = void (*)(AAudioStreamBuilder *, aaudio_content_type_t);
@@ -173,12 +214,21 @@ private:
         if (result != AAUDIO_OK || stream == nullptr) {
             return false;
         }
-        // Reject mismatched sample rate / channel count / format so Media3 falls back cleanly.
-        if (AAudioStream_getSampleRate(stream) != sampleRate_ ||
-            AAudioStream_getChannelCount(stream) != channelCount_ ||
-            AAudioStream_getFormat(stream) != (isFloat_ ? AAUDIO_FORMAT_PCM_FLOAT : AAUDIO_FORMAT_PCM_I16)) {
+        const int streamRate = AAudioStream_getSampleRate(stream);
+        const int streamCh = AAudioStream_getChannelCount(stream);
+        const aaudio_format_t expectedFmt = isFloat_ ? AAUDIO_FORMAT_PCM_FLOAT : AAUDIO_FORMAT_PCM_I16;
+        if (streamCh != channelCount_ || AAudioStream_getFormat(stream) != expectedFmt || streamRate <= 0) {
             AAudioStream_close(stream);
             return false;
+        }
+        if (exactSampleRate && streamRate != requestedSampleRate_) {
+            AAudioStream_close(stream);
+            return false;
+        }
+        actualSampleRate_ = streamRate;
+        if (actualSampleRate_ != requestedSampleRate_) {
+            capacityFrames_ = std::max(actualSampleRate_ / 3, 8192);
+            ring_.assign(static_cast<size_t>(capacityFrames_) * bytesPerFrame_, 0);
         }
         int32_t burst = AAudioStream_getFramesPerBurst(stream);
         if (burst > 0) {
@@ -192,18 +242,30 @@ private:
     }
 
     bool openAAudio() {
+        // 1) Try requested exclusive + exact rate
         if (requestedExclusive_) {
-            if (openAAudioInternal(AAUDIO_SHARING_MODE_EXCLUSIVE)) {
-                LOGI("AAudio opened (exclusive=%d, rate=%d, ch=%d, float=%d)",
-                     isExclusiveActive(), sampleRate_, channelCount_, isFloat_);
+            if (openAAudioInternal(AAUDIO_SHARING_MODE_EXCLUSIVE, true)) {
+                LOGI("AAudio opened (exclusive=%d, rate=%d, dev=%d)", isExclusiveActive(), actualSampleRate_, deviceId_);
+                return true;
+            }
+            if (openAAudioInternal(AAUDIO_SHARING_MODE_EXCLUSIVE, false)) {
+                LOGI("AAudio opened native-rate exclusive=%d (req=%d, actual=%d, dev=%d)",
+                     isExclusiveActive(), requestedSampleRate_, actualSampleRate_, deviceId_);
                 return true;
             }
             LOGW("AAudio exclusive open failed, falling back to shared mode");
         }
-        if (openAAudioInternal(AAUDIO_SHARING_MODE_SHARED)) {
+        // 2) Try shared + exact rate
+        if (openAAudioInternal(AAUDIO_SHARING_MODE_SHARED, true)) {
             actualExclusive_.store(false, std::memory_order_release);
-            LOGI("AAudio opened in shared mode (rate=%d, ch=%d, float=%d)",
-                 sampleRate_, channelCount_, isFloat_);
+            LOGI("AAudio opened shared (rate=%d, dev=%d)", actualSampleRate_, deviceId_);
+            return true;
+        }
+        // 3) Try shared + device native rate (Kotlin side activates CubicStereoResampler)
+        if (openAAudioInternal(AAUDIO_SHARING_MODE_SHARED, false)) {
+            actualExclusive_.store(false, std::memory_order_release);
+            LOGI("AAudio opened shared native-rate (req=%d, actual=%d, dev=%d)",
+                 requestedSampleRate_, actualSampleRate_, deviceId_);
             return true;
         }
         return false;
@@ -238,7 +300,6 @@ private:
     }
 
     bool openOpenSles() {
-        // OpenSL ES uses 16-bit PCM here for broad device compatibility.
         if (isFloat_) return false;
 
         SLresult res = slCreateEngine(&slEngineObj_, 0, nullptr, 0, nullptr, nullptr);
@@ -256,7 +317,7 @@ private:
         SLDataFormat_PCM pcmFormat = {
             SL_DATAFORMAT_PCM,
             static_cast<SLuint32>(channelCount_),
-            static_cast<SLuint32>(sampleRate_) * 1000U,
+            static_cast<SLuint32>(requestedSampleRate_) * 1000U,
             SL_PCMSAMPLEFORMAT_FIXED_16,
             SL_PCMSAMPLEFORMAT_FIXED_16,
             channelCount_ == 1 ? SL_SPEAKER_FRONT_CENTER : (SL_SPEAKER_FRONT_LEFT | SL_SPEAKER_FRONT_RIGHT),
@@ -276,7 +337,7 @@ private:
         if ((*slPlayerObj_)->GetInterface(slPlayerObj_, SL_IID_PLAY, &slPlayItf_) != SL_RESULT_SUCCESS) return false;
         if ((*slPlayerObj_)->GetInterface(slPlayerObj_, SL_IID_BUFFERQUEUE, &slQueueItf_) != SL_RESULT_SUCCESS) return false;
 
-        slFramesPerBuffer_ = std::max(256, sampleRate_ / 50); // ~20ms per slice
+        slFramesPerBuffer_ = std::max(256, requestedSampleRate_ / 50);
         const size_t sliceBytes = static_cast<size_t>(slFramesPerBuffer_) * bytesPerFrame_;
         for (int i = 0; i < kSlBufferCount; ++i) {
             slBuffers_[i].assign(sliceBytes, 0);
@@ -287,7 +348,8 @@ private:
         if (res != SL_RESULT_SUCCESS) return false;
 
         primeOpenSlesBuffers();
-        LOGI("OpenSL ES opened (rate=%d, ch=%d)", sampleRate_, channelCount_);
+        actualSampleRate_ = requestedSampleRate_;
+        LOGI("OpenSL ES opened (rate=%d, ch=%d)", actualSampleRate_, channelCount_);
         return true;
     }
 
@@ -336,6 +398,13 @@ private:
 
     void fillAudioBuffer(uint8_t *dst, int numFrames) {
         const int totalBytes = numFrames * bytesPerFrame_;
+        if (flushPending_.exchange(false, std::memory_order_acq_rel)) {
+            const int64_t target = flushToFrame_.load(std::memory_order_acquire);
+            readFrame_.store(target, std::memory_order_release);
+            std::memset(dst, 0, static_cast<size_t>(totalBytes));
+            return;
+        }
+
         const int64_t readIdx = readFrame_.load(std::memory_order_relaxed);
         const int64_t writeIdx = writeFrame_.load(std::memory_order_acquire);
         const int64_t available = std::max<int64_t>(0, writeIdx - readIdx);
@@ -382,18 +451,22 @@ private:
         }
     }
 
-    const int sampleRate_;
+    const int requestedSampleRate_;
+    int actualSampleRate_;
     const int channelCount_;
     const bool isFloat_;
     const int backend_;
     const bool requestedExclusive_;
+    const int deviceId_;
     const int bytesPerFrame_;
-    const int capacityFrames_;
+    int capacityFrames_;
     std::vector<uint8_t> ring_;
 
     std::atomic<int64_t> readFrame_{0};
     std::atomic<int64_t> writeFrame_{0};
     std::atomic<int64_t> framesPresented_{0};
+    std::atomic<bool> flushPending_{false};
+    std::atomic<int64_t> flushToFrame_{0};
     std::atomic<float> volume_{1.0f};
     std::atomic<bool> playing_{false};
     std::atomic<bool> actualExclusive_{false};
@@ -419,9 +492,9 @@ extern "C" {
 JNIEXPORT jlong JNICALL
 Java_io_github_zennmn_fluentplayer_service_FluentNativeAudioBridge_nativeCreate(
     JNIEnv * /*env*/, jobject /*thiz*/,
-    jint sampleRate, jint channelCount, jboolean isFloat, jint backend, jboolean exclusive) {
+    jint sampleRate, jint channelCount, jboolean isFloat, jint backend, jboolean exclusive, jint deviceId) {
     auto output = std::make_unique<FluentNativeOutput>(
-        sampleRate, channelCount, isFloat == JNI_TRUE, backend, exclusive == JNI_TRUE);
+        sampleRate, channelCount, isFloat == JNI_TRUE, backend, exclusive == JNI_TRUE, deviceId);
     if (!output->open()) {
         return 0L;
     }
@@ -433,6 +506,12 @@ Java_io_github_zennmn_fluentplayer_service_FluentNativeAudioBridge_nativeWrite(
     JNIEnv *env, jobject /*thiz*/,
     jlong handle, jobject buffer, jint offset, jint length) {
     if (handle == 0L || buffer == nullptr || length <= 0) return 0;
+    const jlong capacity = env->GetDirectBufferCapacity(buffer);
+    if (capacity <= 0 ||
+        offset < 0 ||
+        static_cast<int64_t>(offset) + static_cast<int64_t>(length) > static_cast<int64_t>(capacity)) {
+        return -2;
+    }
     auto *base = static_cast<uint8_t *>(env->GetDirectBufferAddress(buffer));
     if (base == nullptr) return -1;
     auto *output = reinterpret_cast<FluentNativeOutput *>(handle);
@@ -461,6 +540,13 @@ Java_io_github_zennmn_fluentplayer_service_FluentNativeAudioBridge_nativeFlush(
 }
 
 JNIEXPORT void JNICALL
+Java_io_github_zennmn_fluentplayer_service_FluentNativeAudioBridge_nativeClearError(
+    JNIEnv * /*env*/, jobject /*thiz*/, jlong handle) {
+    if (handle == 0L) return;
+    reinterpret_cast<FluentNativeOutput *>(handle)->clearError();
+}
+
+JNIEXPORT void JNICALL
 Java_io_github_zennmn_fluentplayer_service_FluentNativeAudioBridge_nativeRelease(
     JNIEnv * /*env*/, jobject /*thiz*/, jlong handle) {
     if (handle == 0L) return;
@@ -479,6 +565,20 @@ Java_io_github_zennmn_fluentplayer_service_FluentNativeAudioBridge_nativeGetPosi
     JNIEnv * /*env*/, jobject /*thiz*/, jlong handle) {
     if (handle == 0L) return 0L;
     return reinterpret_cast<FluentNativeOutput *>(handle)->positionFrames();
+}
+
+JNIEXPORT jlong JNICALL
+Java_io_github_zennmn_fluentplayer_service_FluentNativeAudioBridge_nativeGetBufferedFrames(
+    JNIEnv * /*env*/, jobject /*thiz*/, jlong handle) {
+    if (handle == 0L) return 0L;
+    return reinterpret_cast<FluentNativeOutput *>(handle)->bufferedFrames();
+}
+
+JNIEXPORT jint JNICALL
+Java_io_github_zennmn_fluentplayer_service_FluentNativeAudioBridge_nativeGetOutputSampleRate(
+    JNIEnv * /*env*/, jobject /*thiz*/, jlong handle) {
+    if (handle == 0L) return 0;
+    return reinterpret_cast<FluentNativeOutput *>(handle)->outputSampleRate();
 }
 
 JNIEXPORT jboolean JNICALL

@@ -1425,6 +1425,39 @@ private fun PlaybackStorageSection(
                         )
                     }
                 }
+                FluentDivider()
+                SwitchSettingRow(
+                    title = "无缝播放（Gapless）",
+                    subtitle = "在原生音频管线复用环形缓冲消除切歌静音间隙（默认关闭）",
+                    checked = state.gaplessEnabled,
+                    onCheckedChange = { viewModel.setGaplessEnabled(it) },
+                )
+                FluentDivider()
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    val cfOptions = listOf(0 to "关", 1000 to "1s", 2000 to "2s", 3000 to "3s", 5000 to "5s", 8000 to "8s")
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        FluentText("交叉淡化时长", style = FluentTheme.typography.bodyStrong, color = colors.textPrimary)
+                        FluentText(
+                            text = if (state.crossfadeDurationMs <= 0) "已关闭" else "${state.crossfadeDurationMs / 1000}s 等功率",
+                            style = FluentTheme.typography.badge,
+                            color = colors.accent,
+                        )
+                    }
+                    FluentPivotTabs(
+                        tabs = cfOptions.map { it.second },
+                        selectedIndex = cfOptions.indexOfFirst { it.first == state.crossfadeDurationMs }.coerceAtLeast(0),
+                        onSelect = { viewModel.setCrossfadeDurationMs(cfOptions[it].first) },
+                    )
+                }
             }
         }
 

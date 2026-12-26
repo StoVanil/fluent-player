@@ -137,6 +137,8 @@ data class PlayerUiState(
     val blurPipeline: BlurPipeline = BlurPipeline.RENDER_EFFECT,
     val audioOutputPipeline: AudioOutputPipeline = AudioOutputPipeline.AUDIO_TRACK,
     val aaudioExclusiveMode: Boolean = false,
+    val gaplessEnabled: Boolean = false,
+    val crossfadeDurationMs: Int = 0,
     val activeAudioPipelineStatus: String = "AudioTrack · 标准输出",
     val homeLayoutConfig: HomeLayoutConfig = HomeLayoutConfig(),
     val appStartDestination: AppStartDestination = AppStartDestination.LIBRARY,
@@ -284,6 +286,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             blurPipeline = BlurPipeline.fromId(prefs.getString("blur_pipeline", BlurPipeline.RENDER_EFFECT.id)),
             audioOutputPipeline = AudioOutputPipeline.fromId(prefs.getString("audio_output_pipeline", AudioOutputPipeline.AUDIO_TRACK.id)),
             aaudioExclusiveMode = prefs.getBoolean("aaudio_exclusive_mode", false),
+            gaplessEnabled = prefs.getBoolean("gapless_enabled", false),
+            crossfadeDurationMs = prefs.getInt("crossfade_duration_ms", 0).coerceIn(0, 8000),
             homeLayoutConfig = HomeLayoutConfig.deserialize(prefs.getString("home_layout_config", null)),
             appStartDestination = AppStartDestination.fromId(prefs.getString("app_start_destination", null)),
             lastVisitedTab = prefs.getInt("last_visited_tab", 0).coerceIn(0, 2),
@@ -475,7 +479,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     init {
         lyricRepo.priorityOrder = _uiState.value.lyricSourcePriority
-        PlaybackSessionHost.viperAudioProcessor.updateConfig(_uiState.value.viperConfig)
+        PlaybackSessionHost.updateViperConfig(_uiState.value.viperConfig)
+        PlaybackSessionHost.updateSeamlessConfig(_uiState.value.gaplessEnabled, _uiState.value.crossfadeDurationMs)
         PlaybackSessionHost.onTrackEnded = { handleTrackEnded() }
         PlaybackSessionHost.onSkipNext = { skipNext() }
         PlaybackSessionHost.onSkipPrevious = { skipPrevious() }
@@ -1172,14 +1177,14 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     fun updateViperConfig(transform: (ViperDspConfig) -> ViperDspConfig) {
         val next = transform(_uiState.value.viperConfig).normalized()
-        PlaybackSessionHost.viperAudioProcessor.updateConfig(next)
+        PlaybackSessionHost.updateViperConfig(next)
         viperDspStore.save(next)
         _uiState.update { it.copy(viperConfig = next) }
     }
 
     fun applyViperPreset(preset: ViperDspPreset) {
         val next = preset.config.copy(masterEnabled = true, presetName = preset.name).normalized()
-        PlaybackSessionHost.viperAudioProcessor.updateConfig(next)
+        PlaybackSessionHost.updateViperConfig(next)
         viperDspStore.save(next)
         _uiState.update { it.copy(viperConfig = next) }
         showToast("已应用 ViPER4Android 预设：${preset.name}")
@@ -1187,7 +1192,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     fun resetViperConfig() {
         val next = ViperDspConfig(masterEnabled = _uiState.value.viperConfig.masterEnabled, presetName = "平坦")
-        PlaybackSessionHost.viperAudioProcessor.updateConfig(next)
+        PlaybackSessionHost.updateViperConfig(next)
         viperDspStore.save(next)
         _uiState.update { it.copy(viperConfig = next) }
         showToast("已重置 ViPER4Android 参数为平坦")
@@ -2850,6 +2855,19 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         if (pipeline == AudioOutputPipeline.AAUDIO) {
             swapAudioPipeline(pipeline, enabled)
         }
+    }
+
+    fun setGaplessEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean("gapless_enabled", enabled).apply()
+        _uiState.update { it.copy(gaplessEnabled = enabled) }
+        PlaybackSessionHost.updateSeamlessConfig(enabled, _uiState.value.crossfadeDurationMs)
+    }
+
+    fun setCrossfadeDurationMs(durationMs: Int) {
+        val clamped = durationMs.coerceIn(0, 8000)
+        prefs.edit().putInt("crossfade_duration_ms", clamped).apply()
+        _uiState.update { it.copy(crossfadeDurationMs = clamped) }
+        PlaybackSessionHost.updateSeamlessConfig(_uiState.value.gaplessEnabled, clamped)
     }
 
     private fun swapAudioPipeline(pipeline: AudioOutputPipeline, exclusiveMode: Boolean) {

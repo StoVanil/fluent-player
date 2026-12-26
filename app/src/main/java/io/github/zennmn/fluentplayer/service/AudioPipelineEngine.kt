@@ -18,6 +18,10 @@ import androidx.media3.exoplayer.audio.AudioOffloadSupport
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
 import io.github.zennmn.fluentplayer.core.CrashLogStore
+import io.github.zennmn.fluentplayer.core.dsp.CrossfadeEngine
+import io.github.zennmn.fluentplayer.core.dsp.CubicStereoResampler
+import io.github.zennmn.fluentplayer.core.dsp.floatToPcm16Dithered
+import io.github.zennmn.fluentplayer.core.dsp.softClipSample
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
@@ -48,15 +52,19 @@ object FluentNativeAudioBridge {
         isFloat: Boolean,
         backend: Int,
         exclusive: Boolean,
+        deviceId: Int,
     ): Long
 
     external fun nativeWrite(handle: Long, buffer: ByteBuffer, offset: Int, length: Int): Int
     external fun nativePlay(handle: Long)
     external fun nativePause(handle: Long)
     external fun nativeFlush(handle: Long)
+    external fun nativeClearError(handle: Long)
     external fun nativeRelease(handle: Long)
     external fun nativeSetVolume(handle: Long, volume: Float)
     external fun nativeGetPositionFrames(handle: Long): Long
+    external fun nativeGetBufferedFrames(handle: Long): Long
+    external fun nativeGetOutputSampleRate(handle: Long): Int
     external fun nativeIsExclusiveActive(handle: Long): Boolean
     external fun nativeHasError(handle: Long): Boolean
 
@@ -81,9 +89,22 @@ class NativePcmAudioSink(
     private var usingFallback = pipeline == AudioOutputPipeline.AUDIO_TRACK || !FluentNativeAudioBridge.isNativeAvailable
     private var nativeHandle: Long = 0L
     private var sampleRate = 48_000
+    private var outputSampleRate = 48_000
     private var channelCount = 2
     private var isFloat = false
     private var bytesPerFrame = 4
+    private var preferredDeviceId = 0
+    private var lastConfiguredFormat: Format? = null
+    private var lastSpecifiedBufferSize = 0
+    private var lastOutputChannels: IntArray? = null
+    private var errorRecoveryAttempted = false
+    private var resampler: CubicStereoResampler? = null
+    private val crossfadeEngine = CrossfadeEngine()
+    private val ditherRng = longArrayOf(0xD6E8FEB86659FD93uL.toLong())
+    @Volatile
+    private var gaplessEnabled = false
+    @Volatile
+    private var crossfadeDurationMs = 0
     private var playbackParameters = PlaybackParameters.DEFAULT
     private var volume = 1f
     private var playing = false
@@ -100,6 +121,18 @@ class NativePcmAudioSink(
     private val sonicProcessor = SonicAudioProcessor()
     private var sonicActive = false
     private var viperActive = false
+
+    fun updateSeamlessConfig(gapless: Boolean, crossfadeMs: Int) {
+        gaplessEnabled = gapless
+        crossfadeDurationMs = crossfadeMs.coerceIn(0, 12_000)
+        crossfadeEngine.configure(outputSampleRate, crossfadeDurationMs)
+    }
+
+    fun prepareTrackTransition() {
+        if (crossfadeDurationMs > 0) {
+            crossfadeEngine.beginTrackTransition()
+        }
+    }
 
     override fun setListener(listener: AudioSink.Listener) {
         this.listener = listener
@@ -127,11 +160,16 @@ class NativePcmAudioSink(
             return fallbackSink.getCurrentPositionUs(sourceEnded)
         }
         val frames = FluentNativeAudioBridge.nativeGetPositionFrames(nativeHandle)
-        val deltaUs = if (sampleRate > 0) (frames * 1_000_000L) / sampleRate else 0L
+        val deltaUs = if (outputSampleRate > 0) (frames * 1_000_000L) / outputSampleRate else 0L
         return baseMediaPositionUs + deltaUs
     }
 
     override fun configure(inputFormat: Format, specifiedBufferSize: Int, outputChannels: IntArray?) {
+        lastConfiguredFormat = inputFormat
+        lastSpecifiedBufferSize = specifiedBufferSize
+        lastOutputChannels = outputChannels
+        errorRecoveryAttempted = false
+
         if (pipeline == AudioOutputPipeline.AUDIO_TRACK || !FluentNativeAudioBridge.isNativeAvailable) {
             switchToFallback("AudioTrack · 标准输出")
             fallbackSink.configure(inputFormat, specifiedBufferSize, outputChannels)
@@ -152,6 +190,7 @@ class NativePcmAudioSink(
 
         releaseNative()
         sampleRate = inputFormat.sampleRate
+        outputSampleRate = sampleRate
         channelCount = inputFormat.channelCount
         isFloat = inputFormat.pcmEncoding == C.ENCODING_PCM_FLOAT
         bytesPerFrame = Util.getPcmFrameSize(inputFormat.pcmEncoding, channelCount)
@@ -166,11 +205,11 @@ class NativePcmAudioSink(
             FluentNativeAudioBridge.BACKEND_OPENSL_ES
         }
         val handle = runCatching {
-            FluentNativeAudioBridge.nativeCreate(sampleRate, channelCount, isFloat, backend, exclusiveMode)
+            FluentNativeAudioBridge.nativeCreate(sampleRate, channelCount, isFloat, backend, exclusiveMode, preferredDeviceId)
         }.getOrDefault(0L)
 
         if (handle == 0L) {
-            CrashLogStore.recordError("AudioPipeline", "${pipeline.label} nativeCreate failed (rate=$sampleRate, ch=$channelCount, float=$isFloat, exclusive=$exclusiveMode)")
+            CrashLogStore.recordError("AudioPipeline", "${pipeline.label} nativeCreate failed (rate=$sampleRate, ch=$channelCount, float=$isFloat, exclusive=$exclusiveMode, dev=$preferredDeviceId)")
             switchToFallback("${pipeline.label} 初始化失败 · 已回退 AudioTrack")
             fallbackSink.configure(inputFormat, specifiedBufferSize, outputChannels)
             return
@@ -178,16 +217,29 @@ class NativePcmAudioSink(
 
         nativeHandle = handle
         usingFallback = false
+        val actualRate = runCatching { FluentNativeAudioBridge.nativeGetOutputSampleRate(handle) }.getOrDefault(sampleRate)
+        outputSampleRate = if (actualRate > 0) actualRate else sampleRate
+        resampler = if (outputSampleRate != sampleRate) {
+            CubicStereoResampler(sampleRate, outputSampleRate, channelCount)
+        } else {
+            null
+        }
+        crossfadeEngine.configure(outputSampleRate, crossfadeDurationMs)
         FluentNativeAudioBridge.nativeSetVolume(handle, volume)
         configureProcessors()
         val exclusiveActive = pipeline == AudioOutputPipeline.AAUDIO &&
             FluentNativeAudioBridge.nativeIsExclusiveActive(handle)
+        val rateTag = if (outputSampleRate != sampleRate) {
+            "${sampleRate / 1000.0}→${outputSampleRate / 1000.0} kHz 重采样"
+        } else {
+            "${outputSampleRate / 1000.0} kHz"
+        }.replace(".0", "")
         val status = when {
-            pipeline == AudioOutputPipeline.OPENSL_ES -> "OpenSL ES · 原生输出 (${sampleRate / 1000.0} kHz)"
-            exclusiveActive -> "AAudio · 独占模式已激活 (${sampleRate / 1000.0} kHz)"
-            exclusiveMode -> "AAudio · 共享模式（设备不支持独占）"
-            else -> "AAudio · 共享模式 (${sampleRate / 1000.0} kHz)"
-        }.replace(".0 ", " ")
+            pipeline == AudioOutputPipeline.OPENSL_ES -> "OpenSL ES · 原生输出 ($rateTag)"
+            exclusiveActive -> "AAudio · 独占模式已激活 ($rateTag)"
+            exclusiveMode -> "AAudio · 共享模式（设备不支持独占 · $rateTag）"
+            else -> "AAudio · 共享模式 ($rateTag)"
+        }
         onStatusChanged(status)
     }
 
@@ -244,15 +296,25 @@ class NativePcmAudioSink(
             return fallbackSink.handleBuffer(buffer, presentationTimeUs, encodedAccessUnitCount)
         }
         if (FluentNativeAudioBridge.nativeHasError(nativeHandle)) {
-            listener?.onAudioSinkError(IllegalStateException("${pipeline.label} stream error"))
-            return false
+            if (!errorRecoveryAttempted && lastConfiguredFormat != null) {
+                errorRecoveryAttempted = true
+                runCatching { FluentNativeAudioBridge.nativeClearError(nativeHandle) }
+                CrashLogStore.recordError("AudioPipeline", "${pipeline.label} stream error detected, attempting native reopen")
+                configure(lastConfiguredFormat!!, lastSpecifiedBufferSize, lastOutputChannels)
+                if (playing && nativeHandle != 0L) {
+                    FluentNativeAudioBridge.nativePlay(nativeHandle)
+                }
+            } else {
+                listener?.onAudioSinkError(IllegalStateException("${pipeline.label} stream error"))
+                return false
+            }
         }
         if (submittedBytes == 0L) {
             baseMediaPositionUs = presentationTimeUs
         }
         lastPendingInputPtsUs = presentationTimeUs
 
-        // Pass through ViPER DSP & Sonic speed processor before writing into native ring buffer
+        // Pass through ViPER DSP, Sonic speed processor, optional CubicStereoResampler & CrossfadeEngine
         if (activeDirectBuffer == null || !activeDirectBuffer!!.hasRemaining()) {
             var working = buffer
             if (viperActive) {
@@ -266,9 +328,10 @@ class NativePcmAudioSink(
             if (!working.hasRemaining()) {
                 return !buffer.hasRemaining()
             }
-            val direct = if (working.isDirect) {
+            val needsStage = resampler != null || crossfadeDurationMs > 0
+            val direct = if (!needsStage && working.isDirect) {
                 working
-            } else {
+            } else if (!needsStage) {
                 val needed = working.remaining()
                 val reusable = activeInputBuffer?.takeIf { it.capacity() >= needed }
                     ?: ByteBuffer.allocateDirect(needed).order(ByteOrder.nativeOrder()).also { activeInputBuffer = it }
@@ -276,6 +339,8 @@ class NativePcmAudioSink(
                 reusable.put(working)
                 reusable.flip()
                 reusable
+            } else {
+                applyResampleAndCrossfade(working)
             }
             activeDirectBuffer = direct
         }
@@ -314,14 +379,13 @@ class NativePcmAudioSink(
         if (!streamEnded) return false
         val framesSubmitted = if (bytesPerFrame > 0) submittedBytes / bytesPerFrame else 0L
         val framesRead = FluentNativeAudioBridge.nativeGetPositionFrames(nativeHandle)
-        return framesRead >= framesSubmitted - (sampleRate / 40)
+        return framesRead >= framesSubmitted - (outputSampleRate / 40)
     }
 
     override fun hasPendingData(): Boolean {
         if (usingFallback || nativeHandle == 0L) return fallbackSink.hasPendingData()
-        val framesSubmitted = if (bytesPerFrame > 0) submittedBytes / bytesPerFrame else 0L
-        val framesRead = FluentNativeAudioBridge.nativeGetPositionFrames(nativeHandle)
-        return framesRead < framesSubmitted
+        val buffered = FluentNativeAudioBridge.nativeGetBufferedFrames(nativeHandle)
+        return buffered > 0L
     }
 
     override fun setPlaybackParameters(playbackParameters: PlaybackParameters) {
@@ -361,6 +425,17 @@ class NativePcmAudioSink(
 
     override fun setPreferredDevice(audioDeviceInfo: AudioDeviceInfo?) {
         fallbackSink.setPreferredDevice(audioDeviceInfo)
+        val newDeviceId = audioDeviceInfo?.id ?: 0
+        if (newDeviceId == preferredDeviceId) return
+        preferredDeviceId = newDeviceId
+        if (pipeline == AudioOutputPipeline.AAUDIO && !usingFallback && lastConfiguredFormat != null) {
+            val wasPlaying = playing
+            val fmt = lastConfiguredFormat!!
+            configure(fmt, lastSpecifiedBufferSize, lastOutputChannels)
+            if (wasPlaying && !usingFallback && nativeHandle != 0L) {
+                FluentNativeAudioBridge.nativePlay(nativeHandle)
+            }
+        }
     }
 
     override fun enableTunnelingV21() {
@@ -392,12 +467,17 @@ class NativePcmAudioSink(
         activeDirectBuffer = null
         submittedBytes = 0L
         streamEnded = false
+        resampler?.reset()
         if (usingFallback || nativeHandle == 0L) {
             fallbackSink.flush()
         } else {
             runCatching { viperProcessor.flush() }
             runCatching { sonicProcessor.flush() }
-            FluentNativeAudioBridge.nativeFlush(nativeHandle)
+            if (crossfadeDurationMs > 0 && gaplessEnabled) {
+                crossfadeEngine.beginTrackTransition()
+            } else {
+                FluentNativeAudioBridge.nativeFlush(nativeHandle)
+            }
         }
     }
 
@@ -406,7 +486,55 @@ class NativePcmAudioSink(
         activeDirectBuffer = null
         submittedBytes = 0L
         streamEnded = false
+        resampler?.reset()
+        crossfadeEngine.clearAll()
         fallbackSink.reset()
+    }
+
+    private fun applyResampleAndCrossfade(working: ByteBuffer): ByteBuffer {
+        val sampleBytes = if (isFloat) 4 else 2
+        val frameBytes = channelCount * sampleBytes
+        val inFrames = working.remaining() / frameBytes
+        if (inFrames <= 0) {
+            val empty = ByteBuffer.allocateDirect(0).order(ByteOrder.nativeOrder())
+            return empty
+        }
+        val inL = FloatArray(inFrames)
+        val inR = FloatArray(inFrames)
+        val inv = 1f / 32768f
+        if (isFloat) {
+            for (i in 0 until inFrames) {
+                inL[i] = working.float
+                inR[i] = if (channelCount == 1) inL[i] else working.float
+            }
+        } else {
+            for (i in 0 until inFrames) {
+                inL[i] = working.short * inv
+                inR[i] = if (channelCount == 1) inL[i] else working.short * inv
+            }
+        }
+        val (resL, resR) = resampler?.processStereo(inL, inR, inFrames) ?: (inL to inR)
+        val outFrames = resL.size
+        if (crossfadeDurationMs > 0) {
+            crossfadeEngine.processBlock(resL, resR, outFrames)
+        }
+        val outBytes = outFrames * frameBytes
+        val reusable = activeInputBuffer?.takeIf { it.capacity() >= outBytes }
+            ?: ByteBuffer.allocateDirect(outBytes).order(ByteOrder.nativeOrder()).also { activeInputBuffer = it }
+        reusable.clear()
+        if (isFloat) {
+            for (i in 0 until outFrames) {
+                reusable.putFloat(softClipSample(resL[i]))
+                if (channelCount > 1) reusable.putFloat(softClipSample(resR[i]))
+            }
+        } else {
+            for (i in 0 until outFrames) {
+                reusable.putShort(floatToPcm16Dithered(softClipSample(resL[i]), ditherRng))
+                if (channelCount > 1) reusable.putShort(floatToPcm16Dithered(softClipSample(resR[i]), ditherRng))
+            }
+        }
+        reusable.flip()
+        return reusable
     }
 
     private fun releaseNative() {

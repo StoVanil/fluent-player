@@ -352,30 +352,69 @@ class ViperDspStore(context: Context) {
 }
 
 /**
+ * Smooth knee soft-clipper for non-limiter output so peaks above 0 dBFS
+ * saturate gracefully instead of hard-clipping with harsh digital distortion.
+ */
+fun softClipSample(x: Float): Float {
+    if (!x.isFinite()) return 0f
+    val absX = abs(x)
+    if (absX <= 0.85f) return x
+    val excess = (absX - 0.85f) / 0.15f
+    val clipped = 0.85f + 0.15f * tanh(excess.toDouble()).toFloat()
+    return if (x < 0f) -clipped else clipped
+}
+
+/**
+ * Converts a normalized float sample `[-1, 1]` to signed 16-bit PCM using
+ * ±1 LSB Triangular Probability Density Function (TPDF) dither to eliminate
+ * quantization harmonic distortion on quiet passages.
+ */
+fun floatToPcm16Dithered(sample: Float, rngState: LongArray): Short {
+    val safe = if (sample.isFinite()) sample.coerceIn(-1f, 1f) else 0f
+    val u1 = nextUnitFloat(rngState)
+    val u2 = nextUnitFloat(rngState)
+    val tpdf = u1 - u2 // [-1.0, +1.0] triangular LSB dither
+    val scaled = safe * 32767f + tpdf
+    return scaled.toInt().coerceIn(-32768, 32767).toShort()
+}
+
+private fun nextUnitFloat(state: LongArray): Float {
+    var x = state[0]
+    x = x xor (x ushr 12)
+    x = x xor (x shl 25)
+    x = x xor (x ushr 27)
+    state[0] = x
+    val rnd = (x * 2685821657736338717L) ushr 40
+    return rnd.toFloat() * (1f / 16777216f)
+}
+
+/**
  * Pure Kotlin/JVM real-time stereo PCM DSP engine modeled on ViPER4Android / ViPERFX_RE:
- * - 10-band RBJ peaking IIR EQ
+ * - 10-band RBJ peaking IIR EQ (Double-precision coefficients, Float block processing + bypass skip)
  * - ViPER Bass (Natural / Pure Bass+ / Subwoofer low-shelf + sub-harmonic warmth)
  * - ViPER Clarity (Natural / OZone+ / XHiFi high-shelf presence & air)
  * - Cure Tech+ auditory fatigue protection (crossfeed + gentle upper-mid smoothing)
  * - Field Surround (M/S stereo imaging) & Differential Surround (Haas delay)
  * - Tube Simulator (6N1J asymmetric warm saturation)
  * - Schroeder stereo Reverberation (4 parallel combs + 2 series allpasses per channel)
- * - AGC (RMS loudness envelope), Output Gain, Channel Pan & FET soft brickwall Limiter
+ * - AGC (RMS loudness envelope), Output Gain, Channel Pan, soft-clip & FET soft Limiter
  */
 class ViperPcmProcessor {
     private class BiquadFilter {
-        var b0 = 1.0
-        var b1 = 0.0
-        var b2 = 0.0
-        var a1 = 0.0
-        var a2 = 0.0
-        private var z1L = 0.0
-        private var z2L = 0.0
-        private var z1R = 0.0
-        private var z2R = 0.0
+        var b0 = 1f
+        var b1 = 0f
+        var b2 = 0f
+        var a1 = 0f
+        var a2 = 0f
+        var isBypass = true
+        private var z1L = 0f
+        private var z2L = 0f
+        private var z1R = 0f
+        private var z2R = 0f
 
         fun setBypass() {
-            b0 = 1.0; b1 = 0.0; b2 = 0.0; a1 = 0.0; a2 = 0.0
+            b0 = 1f; b1 = 0f; b2 = 0f; a1 = 0f; a2 = 0f
+            isBypass = true
         }
 
         fun setPeakingEq(sampleRate: Double, freqHz: Double, q: Double, gainDb: Double) {
@@ -388,11 +427,12 @@ class ViperPcmProcessor {
             val cosW0 = cos(w0)
             val alpha = sin(w0) / (2.0 * q)
             val invA0 = 1.0 / (1.0 + alpha / a)
-            b0 = (1.0 + alpha * a) * invA0
-            b1 = (-2.0 * cosW0) * invA0
-            b2 = (1.0 - alpha * a) * invA0
-            a1 = (-2.0 * cosW0) * invA0
-            a2 = (1.0 - alpha / a) * invA0
+            b0 = ((1.0 + alpha * a) * invA0).toFloat()
+            b1 = ((-2.0 * cosW0) * invA0).toFloat()
+            b2 = ((1.0 - alpha * a) * invA0).toFloat()
+            a1 = ((-2.0 * cosW0) * invA0).toFloat()
+            a2 = ((1.0 - alpha / a) * invA0).toFloat()
+            isBypass = false
         }
 
         fun setLowShelf(sampleRate: Double, freqHz: Double, slope: Double, gainDb: Double) {
@@ -407,11 +447,12 @@ class ViperPcmProcessor {
             val alpha = (sin(w0) / 2.0) * sqrt((a + 1.0 / a) * (1.0 / slope - 1.0) + 2.0)
             val a0 = (a + 1.0) + (a - 1.0) * cosW0 + 2.0 * sqrtA * alpha
             val invA0 = 1.0 / a0
-            b0 = (a * ((a + 1.0) - (a - 1.0) * cosW0 + 2.0 * sqrtA * alpha)) * invA0
-            b1 = (2.0 * a * ((a - 1.0) - (a + 1.0) * cosW0)) * invA0
-            b2 = (a * ((a + 1.0) - (a - 1.0) * cosW0 - 2.0 * sqrtA * alpha)) * invA0
-            a1 = (-2.0 * ((a - 1.0) + (a + 1.0) * cosW0)) * invA0
-            a2 = ((a + 1.0) + (a - 1.0) * cosW0 - 2.0 * sqrtA * alpha) * invA0
+            b0 = ((a * ((a + 1.0) - (a - 1.0) * cosW0 + 2.0 * sqrtA * alpha)) * invA0).toFloat()
+            b1 = ((2.0 * a * ((a - 1.0) - (a + 1.0) * cosW0)) * invA0).toFloat()
+            b2 = ((a * ((a + 1.0) - (a - 1.0) * cosW0 - 2.0 * sqrtA * alpha)) * invA0).toFloat()
+            a1 = ((-2.0 * ((a - 1.0) + (a + 1.0) * cosW0)) * invA0).toFloat()
+            a2 = (((a + 1.0) + (a - 1.0) * cosW0 - 2.0 * sqrtA * alpha) * invA0).toFloat()
+            isBypass = false
         }
 
         fun setHighShelf(sampleRate: Double, freqHz: Double, slope: Double, gainDb: Double) {
@@ -426,29 +467,46 @@ class ViperPcmProcessor {
             val alpha = (sin(w0) / 2.0) * sqrt((a + 1.0 / a) * (1.0 / slope - 1.0) + 2.0)
             val a0 = (a + 1.0) - (a - 1.0) * cosW0 + 2.0 * sqrtA * alpha
             val invA0 = 1.0 / a0
-            b0 = (a * ((a + 1.0) + (a - 1.0) * cosW0 + 2.0 * sqrtA * alpha)) * invA0
-            b1 = (-2.0 * a * ((a - 1.0) + (a + 1.0) * cosW0)) * invA0
-            b2 = (a * ((a + 1.0) + (a - 1.0) * cosW0 - 2.0 * sqrtA * alpha)) * invA0
-            a1 = (2.0 * ((a - 1.0) - (a + 1.0) * cosW0)) * invA0
-            a2 = ((a + 1.0) - (a - 1.0) * cosW0 - 2.0 * sqrtA * alpha) * invA0
+            b0 = ((a * ((a + 1.0) + (a - 1.0) * cosW0 + 2.0 * sqrtA * alpha)) * invA0).toFloat()
+            b1 = ((-2.0 * a * ((a - 1.0) + (a + 1.0) * cosW0)) * invA0).toFloat()
+            b2 = ((a * ((a + 1.0) + (a - 1.0) * cosW0 - 2.0 * sqrtA * alpha)) * invA0).toFloat()
+            a1 = ((2.0 * ((a - 1.0) - (a + 1.0) * cosW0)) * invA0).toFloat()
+            a2 = (((a + 1.0) - (a - 1.0) * cosW0 - 2.0 * sqrtA * alpha) * invA0).toFloat()
+            isBypass = false
         }
 
-        fun processL(x: Double): Double {
-            val y = b0 * x + z1L
-            z1L = b1 * x - a1 * y + z2L
-            z2L = b2 * x - a2 * y
-            return y
-        }
+        fun processStereo(left: FloatArray, right: FloatArray, frames: Int) {
+            if (isBypass) return
+            val cb0 = b0
+            val cb1 = b1
+            val cb2 = b2
+            val ca1 = a1
+            val ca2 = a2
+            var s1L = z1L
+            var s2L = z2L
+            var s1R = z1R
+            var s2R = z2R
+            for (i in 0 until frames) {
+                val xL = left[i]
+                val yL = cb0 * xL + s1L
+                s1L = cb1 * xL - ca1 * yL + s2L
+                s2L = cb2 * xL - ca2 * yL
+                left[i] = yL
 
-        fun processR(x: Double): Double {
-            val y = b0 * x + z1R
-            z1R = b1 * x - a1 * y + z2R
-            z2R = b2 * x - a2 * y
-            return y
+                val xR = right[i]
+                val yR = cb0 * xR + s1R
+                s1R = cb1 * xR - ca1 * yR + s2R
+                s2R = cb2 * xR - ca2 * yR
+                right[i] = yR
+            }
+            z1L = s1L
+            z2L = s2L
+            z1R = s1R
+            z2R = s2R
         }
 
         fun reset() {
-            z1L = 0.0; z2L = 0.0; z1R = 0.0; z2R = 0.0
+            z1L = 0f; z2L = 0f; z1R = 0f; z2R = 0f
         }
     }
 
@@ -667,35 +725,47 @@ class ViperPcmProcessor {
         val delaySize = diffDelayBuf.size
         val delayLen = diffDelaySamples
 
+        // Stage 1: Float block-processed IIR banks (bypassed bands skip in O(1))
+        if (eqOn) {
+            for (b in 0 until 10) {
+                eqFilters[b].processStereo(left, right, frames)
+            }
+        }
+        if (bassOn) {
+            bassShelf.processStereo(left, right, frames)
+            bassSubFilter.processStereo(left, right, frames)
+        }
+        if (clarityOn) {
+            clarityShelf.processStereo(left, right, frames)
+            clarityPresence.processStereo(left, right, frames)
+        }
+        if (cureOn) {
+            cureFilter.processStereo(left, right, frames)
+        }
+
+        // Stage 2: Crossfeed, spatial, saturation, reverb, AGC, gain & limiter/soft-clip
+        val hasPerSampleStage = cureOn || surroundOn || diffOn || tubeOn ||
+            (reverbOn && revWet > 0.005f) || agcOn || limiterOn ||
+            abs(gainL - 1f) > 1e-4f || abs(gainR - 1f) > 1e-4f
+
+        if (!hasPerSampleStage) {
+            for (i in 0 until frames) {
+                left[i] = softClipSample(left[i])
+                right[i] = softClipSample(right[i])
+            }
+            return
+        }
+
         for (i in 0 until frames) {
-            var l = left[i].toDouble()
-            var r = right[i].toDouble()
+            var fl = left[i]
+            var fr = right[i]
 
-            if (eqOn) {
-                for (b in 0 until 10) {
-                    l = eqFilters[b].processL(l)
-                    r = eqFilters[b].processR(r)
-                }
-            }
-            if (bassOn) {
-                l = bassSubFilter.processL(bassShelf.processL(l))
-                r = bassSubFilter.processR(bassShelf.processR(r))
-            }
-            if (clarityOn) {
-                l = clarityPresence.processL(clarityShelf.processL(l))
-                r = clarityPresence.processR(clarityShelf.processR(r))
-            }
             if (cureOn) {
-                l = cureFilter.processL(l)
-                r = cureFilter.processR(r)
-                val ml = l * (1.0 - crossfeed) + r * crossfeed
-                val mr = r * (1.0 - crossfeed) + l * crossfeed
-                l = ml
-                r = mr
+                val ml = fl * (1.0f - crossfeed) + fr * crossfeed
+                val mr = fr * (1.0f - crossfeed) + fl * crossfeed
+                fl = ml
+                fr = mr
             }
-
-            var fl = l.toFloat()
-            var fr = r.toFloat()
 
             if (surroundOn) {
                 val mid = (fl + fr) * 0.5f * midBoost
@@ -757,14 +827,18 @@ class ViperPcmProcessor {
                 }
                 fl = tanh(fl * limiterGain * 1.05f)
                 fr = tanh(fr * limiterGain * 1.05f)
+                if (!fl.isFinite()) fl = 0f
+                if (!fr.isFinite()) fr = 0f
+                left[i] = fl.coerceIn(-1f, 1f)
+                right[i] = fr.coerceIn(-1f, 1f)
+            } else {
+                left[i] = softClipSample(fl)
+                right[i] = softClipSample(fr)
             }
-
-            if (!fl.isFinite()) fl = 0f
-            if (!fr.isFinite()) fr = 0f
-            left[i] = fl.coerceIn(-1f, 1f)
-            right[i] = fr.coerceIn(-1f, 1f)
         }
     }
+
+    private val ditherRng = longArrayOf(0x9E3779B97F4A7C15uL.toLong())
 
     fun processPcm16Interleaved(src: ShortArray, dst: ShortArray, frames: Int, channels: Int) {
         if (frames <= 0) return
@@ -779,7 +853,7 @@ class ViperPcmProcessor {
             }
             processStereoBlock(left, right, frames)
             for (i in 0 until frames) {
-                dst[i] = (left[i].coerceIn(-1f, 1f) * 32767f).toInt().toShort()
+                dst[i] = floatToPcm16Dithered(left[i], ditherRng)
             }
         } else {
             for (i in 0 until frames) {
@@ -788,8 +862,8 @@ class ViperPcmProcessor {
             }
             processStereoBlock(left, right, frames)
             for (i in 0 until frames) {
-                dst[i * 2] = (left[i].coerceIn(-1f, 1f) * 32767f).toInt().toShort()
-                dst[i * 2 + 1] = (right[i].coerceIn(-1f, 1f) * 32767f).toInt().toShort()
+                dst[i * 2] = floatToPcm16Dithered(left[i], ditherRng)
+                dst[i * 2 + 1] = floatToPcm16Dithered(right[i], ditherRng)
             }
         }
     }

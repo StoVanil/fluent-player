@@ -36,6 +36,7 @@ import io.github.zennmn.fluentplayer.MainActivity
 import io.github.zennmn.fluentplayer.core.CrashLogStore
 import io.github.zennmn.fluentplayer.core.PlaybackQueueState
 import io.github.zennmn.fluentplayer.core.RepeatMode
+import io.github.zennmn.fluentplayer.core.dsp.ViperDspConfig
 import io.github.zennmn.fluentplayer.core.runCatchingCancellable
 import io.github.zennmn.fluentplayer.core.ncm.NcmAudioQuality
 import io.github.zennmn.fluentplayer.core.ncm.NcmClient
@@ -72,7 +73,41 @@ object PlaybackSessionHost {
     private val mainHandler = Handler(Looper.getMainLooper())
     val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     val urlPrefetchCache = NcmUrlPrefetchCache()
-    val viperAudioProcessor = ViperAudioProcessor()
+    private val pipelineSwitchLock = Any()
+
+    @Volatile
+    var latestViperConfig: ViperDspConfig = ViperDspConfig()
+        private set
+
+    @Volatile
+    private var activeViperProcessor: ViperAudioProcessor? = null
+
+    @Volatile
+    private var activeNativeSink: NativePcmAudioSink? = null
+
+    @Volatile
+    var gaplessEnabled: Boolean = false
+        private set
+
+    @Volatile
+    var crossfadeDurationMs: Int = 0
+        private set
+
+    fun updateViperConfig(config: ViperDspConfig) {
+        val normalized = config.normalized()
+        latestViperConfig = normalized
+        activeViperProcessor?.updateConfig(normalized)
+    }
+
+    fun updateSeamlessConfig(gapless: Boolean, crossfadeMs: Int) {
+        gaplessEnabled = gapless
+        crossfadeDurationMs = crossfadeMs.coerceIn(0, 12_000)
+        activeNativeSink?.updateSeamlessConfig(gaplessEnabled, crossfadeDurationMs)
+    }
+
+    fun prepareTrackTransition() {
+        activeNativeSink?.prepareTrackTransition()
+    }
 
     @Volatile
     private var appContextRef: Context? = null
@@ -202,7 +237,7 @@ object PlaybackSessionHost {
         context: Context,
         pipeline: AudioOutputPipeline,
         exclusiveMode: Boolean,
-    ): ExoPlayer {
+    ): ExoPlayer = synchronized(pipelineSwitchLock) {
         val changed = audioOutputPipeline != pipeline || aaudioExclusiveMode != exclusiveMode
         audioOutputPipeline = pipeline
         aaudioExclusiveMode = exclusiveMode
@@ -214,14 +249,22 @@ object PlaybackSessionHost {
         val oldPlay = existing?.playWhenReady ?: false
         val oldSpeed = existing?.playbackParameters?.speed ?: syncedPlaybackSpeed
 
+        // Strictly release the old player & sink BEFORE constructing the new player/sink
+        // so two AudioSink / ViperAudioProcessor instances can never overlap concurrently.
+        synchronized(this) {
+            val prevSession = mediaSession
+            mediaSession = null
+            prevSession?.release()
+            activeViperProcessor = null
+            activeNativeSink = null
+            exoPlayer = null
+        }
+        existing?.release()
+
         val appCtx = context.applicationContext
         val created = buildExoPlayer(appCtx, pipeline, exclusiveMode)
         synchronized(this) {
             exoPlayer = created
-            // Release old session and rebuild pointing at new player so MediaSession stays in sync.
-            val prevSession = mediaSession
-            mediaSession = null
-            prevSession?.release()
             forwardingPlayer = QueueForwardingPlayer(created)
             getOrCreateSession(appCtx)
         }
@@ -245,7 +288,6 @@ object PlaybackSessionHost {
                 },
             )
         }
-        existing?.release()
         return created
     }
 
@@ -254,6 +296,8 @@ object PlaybackSessionHost {
         pipeline: AudioOutputPipeline,
         exclusiveMode: Boolean,
     ): ExoPlayer {
+        val playerViperProcessor = ViperAudioProcessor(latestViperConfig)
+        activeViperProcessor = playerViperProcessor
         val httpFactory = DefaultHttpDataSource.Factory()
             .setUserAgent(NcmClient.UA_PC)
             .setAllowCrossProtocolRedirects(true)
@@ -268,9 +312,10 @@ object PlaybackSessionHost {
                 val baseSink = DefaultAudioSink.Builder(context)
                     .setEnableFloatOutput(enableFloatOutput)
                     .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
-                    .setAudioProcessors(arrayOf(viperAudioProcessor))
+                    .setAudioProcessors(arrayOf(playerViperProcessor))
                     .build()
                 return if (pipeline == AudioOutputPipeline.AUDIO_TRACK) {
+                    activeNativeSink = null
                     updatePipelineStatus("AudioTrack · 标准输出")
                     baseSink
                 } else {
@@ -278,9 +323,12 @@ object PlaybackSessionHost {
                         pipeline = pipeline,
                         exclusiveMode = exclusiveMode,
                         fallbackSink = baseSink,
-                        viperProcessor = viperAudioProcessor,
+                        viperProcessor = playerViperProcessor,
                         onStatusChanged = ::updatePipelineStatus,
-                    )
+                    ).also { sink ->
+                        sink.updateSeamlessConfig(gaplessEnabled, crossfadeDurationMs)
+                        activeNativeSink = sink
+                    }
                 }
             }
         }

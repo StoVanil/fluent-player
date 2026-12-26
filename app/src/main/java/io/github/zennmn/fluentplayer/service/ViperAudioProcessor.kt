@@ -5,24 +5,37 @@ import androidx.media3.common.C
 import androidx.media3.common.audio.AudioProcessor
 import androidx.media3.common.audio.BaseAudioProcessor
 import androidx.media3.common.util.UnstableApi
+import io.github.zennmn.fluentplayer.core.CrashLogStore
 import io.github.zennmn.fluentplayer.core.dsp.ViperDspConfig
 import io.github.zennmn.fluentplayer.core.dsp.ViperPcmProcessor
+import io.github.zennmn.fluentplayer.core.dsp.floatToPcm16Dithered
+import io.github.zennmn.fluentplayer.core.dsp.softClipSample
 import java.nio.ByteBuffer
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Media3 AudioProcessor bridging ExoPlayer's real-time PCM output directly into
- * [ViperPcmProcessor]. When [ViperDspConfig.masterEnabled] is false, audio passes
- * through with minimal overhead so toggling ViPER4Android is instantaneous.
+ * [ViperPcmProcessor]. One instance MUST be created per ExoPlayer/AudioSink to
+ * prevent concurrent state corruption during pipeline switches.
+ *
+ * Unsupported formats (>2 channels or non-PCM16/FLOAT) pass through untouched
+ * with a single diagnostic warning instead of returning `NOT_SET`.
  */
 @OptIn(UnstableApi::class)
-class ViperAudioProcessor : BaseAudioProcessor() {
+class ViperAudioProcessor(
+    initialConfig: ViperDspConfig = ViperDspConfig(),
+) : BaseAudioProcessor() {
     private val dsp = ViperPcmProcessor()
     private val configVersion = AtomicInteger(0)
     private var appliedVersion = -1
+    private val ditherState = longArrayOf(0x9E3779B97F4A7C15uL.toLong())
 
     @Volatile
-    private var pendingConfig = ViperDspConfig()
+    private var pendingConfig = initialConfig.normalized()
+
+    @Volatile
+    private var passthroughUnsupported = false
+    private var warnedUnsupportedKey: String? = null
 
     private var scratchLeft = FloatArray(1024)
     private var scratchRight = FloatArray(1024)
@@ -36,9 +49,19 @@ class ViperAudioProcessor : BaseAudioProcessor() {
         val supportedEncoding = inputAudioFormat.encoding == C.ENCODING_PCM_16BIT ||
             inputAudioFormat.encoding == C.ENCODING_PCM_FLOAT
         val supportedChannels = inputAudioFormat.channelCount in 1..2
-        if (!supportedEncoding || !supportedChannels) {
-            return AudioProcessor.AudioFormat.NOT_SET
+        if (!supportedEncoding || !supportedChannels || inputAudioFormat.sampleRate <= 0) {
+            passthroughUnsupported = true
+            val key = "${inputAudioFormat.channelCount}ch_enc${inputAudioFormat.encoding}_${inputAudioFormat.sampleRate}"
+            if (warnedUnsupportedKey != key) {
+                warnedUnsupportedKey = key
+                CrashLogStore.recordError(
+                    "ViperAudio",
+                    "不支持的音频格式（ch=${inputAudioFormat.channelCount}, enc=${inputAudioFormat.encoding}, sr=${inputAudioFormat.sampleRate}），已自动直通",
+                )
+            }
+            return inputAudioFormat
         }
+        passthroughUnsupported = false
         dsp.configure(inputAudioFormat.sampleRate, inputAudioFormat.channelCount)
         dsp.updateConfig(pendingConfig)
         appliedVersion = configVersion.get()
@@ -56,7 +79,7 @@ class ViperAudioProcessor : BaseAudioProcessor() {
         }
 
         val out = replaceOutputBuffer(remaining)
-        if (!pendingConfig.masterEnabled) {
+        if (passthroughUnsupported || !pendingConfig.masterEnabled) {
             out.put(inputBuffer)
             out.flip()
             return
@@ -77,6 +100,7 @@ class ViperAudioProcessor : BaseAudioProcessor() {
             scratchRight = FloatArray(frames)
         }
 
+        val useLimiter = pendingConfig.limiterEnabled
         if (inputAudioFormat.encoding == C.ENCODING_PCM_FLOAT) {
             if (channels == 1) {
                 for (i in 0 until frames) {
@@ -86,7 +110,7 @@ class ViperAudioProcessor : BaseAudioProcessor() {
                 }
                 dsp.processStereoBlock(scratchLeft, scratchRight, frames)
                 for (i in 0 until frames) {
-                    out.putFloat(scratchLeft[i])
+                    out.putFloat(if (useLimiter) scratchLeft[i] else softClipSample(scratchLeft[i]))
                 }
             } else {
                 for (i in 0 until frames) {
@@ -95,8 +119,8 @@ class ViperAudioProcessor : BaseAudioProcessor() {
                 }
                 dsp.processStereoBlock(scratchLeft, scratchRight, frames)
                 for (i in 0 until frames) {
-                    out.putFloat(scratchLeft[i])
-                    out.putFloat(scratchRight[i])
+                    out.putFloat(if (useLimiter) scratchLeft[i] else softClipSample(scratchLeft[i]))
+                    out.putFloat(if (useLimiter) scratchRight[i] else softClipSample(scratchRight[i]))
                 }
             }
         } else {
@@ -109,7 +133,8 @@ class ViperAudioProcessor : BaseAudioProcessor() {
                 }
                 dsp.processStereoBlock(scratchLeft, scratchRight, frames)
                 for (i in 0 until frames) {
-                    out.putShort((scratchLeft[i].coerceIn(-1f, 1f) * 32767f).toInt().toShort())
+                    val s = if (useLimiter) scratchLeft[i] else softClipSample(scratchLeft[i])
+                    out.putShort(floatToPcm16Dithered(s, ditherState))
                 }
             } else {
                 for (i in 0 until frames) {
@@ -118,8 +143,10 @@ class ViperAudioProcessor : BaseAudioProcessor() {
                 }
                 dsp.processStereoBlock(scratchLeft, scratchRight, frames)
                 for (i in 0 until frames) {
-                    out.putShort((scratchLeft[i].coerceIn(-1f, 1f) * 32767f).toInt().toShort())
-                    out.putShort((scratchRight[i].coerceIn(-1f, 1f) * 32767f).toInt().toShort())
+                    val sL = if (useLimiter) scratchLeft[i] else softClipSample(scratchLeft[i])
+                    val sR = if (useLimiter) scratchRight[i] else softClipSample(scratchRight[i])
+                    out.putShort(floatToPcm16Dithered(sL, ditherState))
+                    out.putShort(floatToPcm16Dithered(sR, ditherState))
                 }
             }
         }
@@ -137,5 +164,6 @@ class ViperAudioProcessor : BaseAudioProcessor() {
 
     override fun onReset() {
         dsp.resetState()
+        passthroughUnsupported = false
     }
 }
