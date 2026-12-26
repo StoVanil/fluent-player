@@ -125,36 +125,14 @@ import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
 /**
- * Windows 11 Mica background surface with optional Miuix OS3 fluid aurora background.
+ * Windows 11 Mica background surface.
  */
 @Composable
 fun FluentMicaBackground(
     modifier: Modifier = Modifier,
-    miuixFlowEnabled: Boolean = false,
-    miuixFlowFollowCover: Boolean = true,
-    coverSeedColor: Color? = null,
-    isWide: Boolean = false,
     content: @Composable BoxScope.() -> Unit,
 ) {
     val colors = FluentTheme.colors
-    if (miuixFlowEnabled) {
-        val baseSurface = if (colors.isDark) Color(0xFF0B0F1A) else Color(0xFFF5F6FA)
-        Box(modifier = modifier.fillMaxSize()) {
-            MiuixFlowBackground(
-                isDark = colors.isDark,
-                surfaceColor = baseSurface,
-                isWide = isWide,
-                followCoverColor = miuixFlowFollowCover,
-                seedColor = coverSeedColor,
-                dynamicFlow = true,
-                fullSize = true,
-                alpha = 1f,
-                modifier = Modifier.fillMaxSize(),
-            )
-            content()
-        }
-        return
-    }
     Box(
         modifier = modifier
             .fillMaxSize()

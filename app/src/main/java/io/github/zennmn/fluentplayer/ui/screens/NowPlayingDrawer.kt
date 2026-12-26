@@ -387,7 +387,7 @@ fun NowPlayingDrawer(
                 .offset { IntOffset(0, drawerOffsetY.value.roundToInt().coerceAtLeast(0)) }
                 .graphicsLayer { alpha = backdropAlpha.coerceAtLeast(0.18f) },
         ) {
-            // Live blur source: animated Miuix OS3 flow aurora + crossfading blurred artwork
+            // Live blur source: Miuix OS3 flow aurora (when enabled) or crossfading blurred artwork
             FluentBlurSourceBox(
                 hazeState = playerHazeState,
                 onBlurTargetChanged = { playerBlurTarget = it },
@@ -396,83 +396,108 @@ fun NowPlayingDrawer(
                     .background(darkBase),
             ) {
                 if (state.miuixFlowBackgroundEnabled) {
+                    val flowSurfaceBase = lerp(
+                        Color(0xFF0A0D18),
+                        seed,
+                        if (state.miuixFlowFollowCover) 0.26f else 0.08f,
+                    )
                     MiuixFlowBackground(
                         isDark = true,
-                        surfaceColor = darkBase,
+                        surfaceColor = flowSurfaceBase,
                         isWide = windowInfo.isWide,
                         followCoverColor = state.miuixFlowFollowCover,
                         seedColor = seed,
                         dynamicFlow = !state.lightweightMode,
                         fullSize = true,
-                        alpha = if (artwork != null) 0.78f else 1f,
+                        alpha = 1f,
                         modifier = Modifier.fillMaxSize(),
                     )
-                }
-                AnimatedContent(
-                    targetState = artwork,
-                    transitionSpec = {
-                        fadeIn(tween(520, easing = FastOutSlowInEasing)) togetherWith
-                            fadeOut(tween(520, easing = FastOutSlowInEasing))
-                    },
-                    modifier = Modifier.fillMaxSize(),
-                    label = "backdropArtworkCrossfade",
-                ) { activeArt ->
-                    if (activeArt != null) {
-                        val blurPipeline = LocalBlurPipeline.current
-                        val blurMod = if (blurPipeline != BlurPipeline.OFF && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                            Modifier.blur(56.dp, edgeTreatment = BlurredEdgeTreatment.Rectangle)
-                        } else Modifier
-                        val artAlpha = if (blurPipeline == BlurPipeline.OFF) {
-                            if (isAppleImmersive) 0.24f else 0.16f
-                        } else {
-                            if (isAppleImmersive) 0.48f else 0.26f
-                        }
-                        Image(
-                            bitmap = activeArt.asImageBitmap(),
-                            contentDescription = null,
-                            contentScale = ContentScale.Crop,
-                            alpha = artAlpha,
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .then(blurMod),
-                        )
-                    } else {
-                        Spacer(Modifier.fillMaxSize())
-                    }
-                }
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .drawBehind {
-                            drawRect(
-                                brush = Brush.radialGradient(
-                                    colors = listOf(accentGlow.copy(alpha = if (isAppleImmersive) 0.50f else 0.42f), Color.Transparent),
-                                    center = Offset(size.width * 0.20f, size.height * 0.16f),
-                                    radius = size.maxDimension * 0.78f,
-                                ),
-                            )
-                            drawRect(
-                                brush = Brush.radialGradient(
-                                    colors = listOf(seed.copy(alpha = if (isAppleImmersive) 0.42f else 0.34f), Color.Transparent),
-                                    center = Offset(size.width * 0.86f, size.height * 0.78f),
-                                    radius = size.maxDimension * 0.82f,
-                                ),
-                            )
-                            drawRect(
-                                brush = Brush.verticalGradient(
-                                    colors = if (isAppleImmersive) {
-                                        listOf(
-                                            Color.Black.copy(alpha = 0.22f + whitePalette.contrastScrimAlpha * 0.5f),
-                                            Color.Black.copy(alpha = 0.16f + whitePalette.contrastScrimAlpha * 0.4f),
-                                            Color.Black.copy(alpha = 0.34f + whitePalette.contrastScrimAlpha * 0.6f),
-                                        )
-                                    } else {
-                                        listOf(Color(0x78101319), Color(0x5E101319), Color(0x880C0F14))
-                                    },
-                                ),
-                            )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .drawBehind {
+                                drawRect(
+                                    brush = Brush.verticalGradient(
+                                        colors = if (isAppleImmersive) {
+                                            listOf(
+                                                Color.Black.copy(alpha = 0.14f + whitePalette.contrastScrimAlpha * 0.35f),
+                                                Color.Black.copy(alpha = 0.08f + whitePalette.contrastScrimAlpha * 0.25f),
+                                                Color.Black.copy(alpha = 0.26f + whitePalette.contrastScrimAlpha * 0.45f),
+                                            )
+                                        } else {
+                                            listOf(Color(0x280A0D14), Color(0x140A0D14), Color(0x420A0D14))
+                                        },
+                                    ),
+                                )
+                            },
+                    )
+                } else {
+                    AnimatedContent(
+                        targetState = artwork,
+                        transitionSpec = {
+                            fadeIn(tween(520, easing = FastOutSlowInEasing)) togetherWith
+                                fadeOut(tween(520, easing = FastOutSlowInEasing))
                         },
-                )
+                        modifier = Modifier.fillMaxSize(),
+                        label = "backdropArtworkCrossfade",
+                    ) { activeArt ->
+                        if (activeArt != null) {
+                            val blurPipeline = LocalBlurPipeline.current
+                            val blurMod = if (blurPipeline != BlurPipeline.OFF && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                                Modifier.blur(56.dp, edgeTreatment = BlurredEdgeTreatment.Rectangle)
+                            } else Modifier
+                            val artAlpha = if (blurPipeline == BlurPipeline.OFF) {
+                                if (isAppleImmersive) 0.24f else 0.16f
+                            } else {
+                                if (isAppleImmersive) 0.48f else 0.26f
+                            }
+                            Image(
+                                bitmap = activeArt.asImageBitmap(),
+                                contentDescription = null,
+                                contentScale = ContentScale.Crop,
+                                alpha = artAlpha,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .then(blurMod),
+                            )
+                        } else {
+                            Spacer(Modifier.fillMaxSize())
+                        }
+                    }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .drawBehind {
+                                drawRect(
+                                    brush = Brush.radialGradient(
+                                        colors = listOf(accentGlow.copy(alpha = if (isAppleImmersive) 0.50f else 0.42f), Color.Transparent),
+                                        center = Offset(size.width * 0.20f, size.height * 0.16f),
+                                        radius = size.maxDimension * 0.78f,
+                                    ),
+                                )
+                                drawRect(
+                                    brush = Brush.radialGradient(
+                                        colors = listOf(seed.copy(alpha = if (isAppleImmersive) 0.42f else 0.34f), Color.Transparent),
+                                        center = Offset(size.width * 0.86f, size.height * 0.78f),
+                                        radius = size.maxDimension * 0.82f,
+                                    ),
+                                )
+                                drawRect(
+                                    brush = Brush.verticalGradient(
+                                        colors = if (isAppleImmersive) {
+                                            listOf(
+                                                Color.Black.copy(alpha = 0.22f + whitePalette.contrastScrimAlpha * 0.5f),
+                                                Color.Black.copy(alpha = 0.16f + whitePalette.contrastScrimAlpha * 0.4f),
+                                                Color.Black.copy(alpha = 0.34f + whitePalette.contrastScrimAlpha * 0.6f),
+                                            )
+                                        } else {
+                                            listOf(Color(0x78101319), Color(0x5E101319), Color(0x880C0F14))
+                                        },
+                                    ),
+                                )
+                            },
+                    )
+                }
             }
 
             // TouchSink as first interactive child: consumes any unhandled taps/drags so they

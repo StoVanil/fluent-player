@@ -496,8 +496,8 @@ private fun AppearanceSection(
                 )
                 FluentDivider()
                 SwitchSettingRow(
-                    title = "Miuix OS3 流光背景",
-                    subtitle = "移植自 Miuix 关于页的 AGSL 动态流光背景（浅色/深色自动适配）",
+                    title = "播放页 Miuix 流光背景",
+                    subtitle = "将 Miuix OS3 动态流光设为当前播放页背景（关闭时使用模糊封面）",
                     checked = state.miuixFlowBackgroundEnabled,
                     onCheckedChange = { viewModel.setMiuixFlowBackgroundEnabled(it) },
                 )
@@ -512,7 +512,7 @@ private fun AppearanceSection(
                         FluentDivider()
                         SwitchSettingRow(
                             title = "流光颜色跟随封面主题色",
-                            subtitle = "关闭时使用 Miuix OS3 原版经典配色",
+                            subtitle = "关闭时使用 Miuix OS3 原版深色流光配色",
                             checked = state.miuixFlowFollowCover,
                             onCheckedChange = { viewModel.setMiuixFlowFollowCover(it) },
                         )
@@ -1057,10 +1057,10 @@ private fun AppearanceLiveDemoCard(state: PlayerUiState) {
         FluentAccentPresets.getOrNull(state.accentPresetIndex)?.name ?: "默认强调色"
     }
     val wallpaperStart = if (state.miuixFlowBackgroundEnabled) {
-        if (colors.isDark) colors.accent.copy(alpha = 0.52f) else Color(0xFFFDE3EC)
+        colors.accent.copy(alpha = 0.58f)
     } else colors.accent.copy(alpha = if (colors.isDark) 0.72f else 0.90f)
     val wallpaperEnd = if (state.miuixFlowBackgroundEnabled) {
-        if (colors.isDark) Color(0xFF0A1030) else Color(0xFFD5E4FF)
+        Color(0xFF0A1030)
     } else if (colors.isDark) Color(0xFF101C2E) else Color(0xFF0E4FA8)
     val panelBg = if (colors.isDark) Color(0xEB22252A) else Color(0xF2F7F9FC)
 

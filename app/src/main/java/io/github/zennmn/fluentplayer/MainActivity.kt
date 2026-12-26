@@ -346,12 +346,7 @@ private fun FluentPlayerApp(viewModel: PlayerViewModel = viewModel()) {
 
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
             val windowInfo = resolveFluentWindowInfo(maxWidth.value, maxHeight.value)
-            FluentMicaBackground(
-                miuixFlowEnabled = state.miuixFlowBackgroundEnabled,
-                miuixFlowFollowCover = state.miuixFlowFollowCover,
-                coverSeedColor = state.artworkSeedColor,
-                isWide = windowInfo.isWide,
-            ) {
+            FluentMicaBackground {
                 CompositionLocalProvider(
                     LocalFluentWindowInfo provides windowInfo,
                     LocalMotionCurvePreset provides state.motionCurvePreset,
