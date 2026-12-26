@@ -15,5 +15,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "FluentPlayer"
-include(":lyrics", ":app")
+rootProject.name = "FluentLyric"
+include(":lyrics", ":app", ":exporter")

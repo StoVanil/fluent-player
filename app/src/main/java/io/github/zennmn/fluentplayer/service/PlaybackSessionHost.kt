@@ -75,7 +75,7 @@ fun computeRemainingSleepTimerMs(deadlineElapsedMs: Long, nowElapsedMs: Long): L
  */
 @OptIn(UnstableApi::class)
 object PlaybackSessionHost {
-    private const val ACTION_SLEEP_TIMER_FIRED = "io.github.zennmn.fluentplayer.ACTION_SLEEP_TIMER_FIRED"
+    private const val ACTION_SLEEP_TIMER_FIRED = "github.StoVanil.FluentLyric.ACTION_SLEEP_TIMER_FIRED"
     private const val SLEEP_TIMER_REQUEST_CODE = 0x51EE
     private val mainHandler = Handler(Looper.getMainLooper())
     val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)

@@ -232,6 +232,7 @@ object GitHubUpdateManager {
             val lower = asset.name.lowercase()
             lower.endsWith(".apk") &&
                 !lower.contains("androidtest") &&
+                !lower.contains("exporter") &&
                 asset.downloadUrl.isNotBlank()
         }
         if (candidates.isEmpty()) return null
@@ -241,8 +242,9 @@ object GitHubUpdateManager {
                 {
                     val lower = it.name.lowercase()
                     when {
-                        lower.contains("release") -> 3
-                        lower.contains("universal") -> 2
+                        lower.contains("fluentlyric") -> 3
+                        lower.contains("release") -> 2
+                        lower.contains("universal") -> 1
                         lower.contains("fluentplayer") -> 1
                         else -> 0
                     }
@@ -381,7 +383,7 @@ object GitHubUpdateManager {
 
         val sanitizedBase = fileName
             .replace(Regex("[^A-Za-z0-9._-]"), "_")
-            .ifBlank { "FluentPlayer-update.apk" }
+            .ifBlank { "FluentLyric-update.apk" }
         val finalName = if (sanitizedBase.lowercase().endsWith(".apk")) sanitizedBase else "$sanitizedBase.apk"
         val partFile = File(updatesDir, "$finalName.part")
         val finalFile = File(updatesDir, finalName)
@@ -467,7 +469,7 @@ object GitHubUpdateManager {
             instanceFollowRedirects = true
             setRequestProperty("Accept", "application/vnd.github+json")
             setRequestProperty("X-GitHub-Api-Version", "2022-11-28")
-            setRequestProperty("User-Agent", "FluentPlayer/${BuildConfig.VERSION_NAME}")
+            setRequestProperty("User-Agent", "FluentLyric/${BuildConfig.VERSION_NAME}")
         }
         return try {
             val code = conn.responseCode
@@ -492,7 +494,7 @@ object GitHubUpdateManager {
                 connectTimeout = 15_000
                 readTimeout = 30_000
                 instanceFollowRedirects = false
-                setRequestProperty("User-Agent", "FluentPlayer/${BuildConfig.VERSION_NAME}")
+                setRequestProperty("User-Agent", "FluentLyric/${BuildConfig.VERSION_NAME}")
             }
             val code = conn.responseCode
             if (code in listOf(301, 302, 303, 307, 308)) {

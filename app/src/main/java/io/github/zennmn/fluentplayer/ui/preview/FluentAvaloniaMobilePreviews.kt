@@ -121,7 +121,7 @@ fun Preview1_SettingsBasicAndComboBox() {
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     FluentInfoBar(
-                        message = "FluentLyric是开源免费的软件，仓库地址在 https://github.com/StoVanil/fluent-player。请勿轻信任何付费代装版本。",
+                        message = "FluentLyric是开源免费的软件，仓库地址在 https://github.com/StoVanil/FluentLyric。请勿轻信任何付费代装版本。",
                         onDismiss = {},
                     )
                     FluentSectionHeader(title = "行为", icon = FluentIcons.Flash)
@@ -227,7 +227,7 @@ fun Preview2_GlobalOverlaySidebar() {
                     modifier = Modifier.padding(14.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    FluentInfoBar(message = "FluentLyric是开源免费的软件，仓库地址在 https://github.com/StoVanil/fluent-player。", onDismiss = {})
+                    FluentInfoBar(message = "FluentLyric是开源免费的软件，仓库地址在 https://github.com/StoVanil/FluentLyric。", onDismiss = {})
                     FluentSettingsCard(
                         title = "启用抬高标题栏",
                         description = "关闭后使用收起样式",

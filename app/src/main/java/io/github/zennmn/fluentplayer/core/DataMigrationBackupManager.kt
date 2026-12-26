@@ -1,6 +1,7 @@
 package io.github.zennmn.fluentplayer.core
 
 import android.content.Context
+import android.content.SharedPreferences
 import android.net.Uri
 import android.os.Environment
 import io.github.zennmn.fluentplayer.core.ncm.NcmClient
@@ -14,9 +15,12 @@ import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.floatOrNull
+import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
@@ -38,13 +42,77 @@ data class MigrationImportSummary(
     val restoredStats: Boolean,
     val restoredQueue: Boolean,
     val copiedAudioFiles: Int,
+    val restoredPlayerPrefs: Boolean = false,
+    val restoredViperDsp: Boolean = false,
+    val restoredScriptSources: Boolean = false,
+    val restoredHeroBanner: Boolean = false,
 )
 
 /**
- * Pure JVM ZIP & path-rewriting helpers (unit-testable without Android runtime).
+ * Typed representation of a `SharedPreferences` entry for lossless cross-package JSON backup.
+ */
+sealed class TypedPrefValue {
+    data class BoolVal(val value: Boolean) : TypedPrefValue()
+    data class IntVal(val value: Int) : TypedPrefValue()
+    data class LongVal(val value: Long) : TypedPrefValue()
+    data class FloatVal(val value: Float) : TypedPrefValue()
+    data class StringVal(val value: String) : TypedPrefValue()
+    data class StringSetVal(val value: Set<String>) : TypedPrefValue()
+}
+
+/**
+ * Pure JVM ZIP, SharedPreferences codec, & path-rewriting helpers (unit-testable without Android runtime).
  */
 object MigrationBackupCodec {
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
+
+    fun encodePrefsMap(all: Map<String, *>): String {
+        val root = buildJsonObject {
+            for ((key, raw) in all) {
+                when (raw) {
+                    is Boolean -> put(key, buildJsonObject { put("t", "bool"); put("v", raw) })
+                    is Int -> put(key, buildJsonObject { put("t", "int"); put("v", raw) })
+                    is Long -> put(key, buildJsonObject { put("t", "long"); put("v", raw) })
+                    is Float -> if (raw.isFinite()) {
+                        put(key, buildJsonObject { put("t", "float"); put("v", raw.toDouble()) })
+                    }
+                    is String -> put(key, buildJsonObject { put("t", "string"); put("v", raw) })
+                    is Set<*> -> {
+                        val strings = raw.mapNotNull { it as? String }
+                        put(key, buildJsonObject {
+                            put("t", "set")
+                            put("v", buildJsonArray { strings.forEach { add(JsonPrimitive(it)) } })
+                        })
+                    }
+                }
+            }
+        }
+        return root.toString()
+    }
+
+    fun decodePrefsEntries(rawJson: String): Map<String, TypedPrefValue> {
+        if (rawJson.isBlank()) return emptyMap()
+        val root = runCatching { json.parseToJsonElement(rawJson).jsonObject }.getOrNull() ?: return emptyMap()
+        val out = LinkedHashMap<String, TypedPrefValue>()
+        for ((key, elem) in root) {
+            val obj = elem as? JsonObject ?: continue
+            val type = (obj["t"] as? JsonPrimitive)?.contentOrNull ?: continue
+            val valueElem = obj["v"] ?: continue
+            val parsed: TypedPrefValue? = when (type) {
+                "bool" -> (valueElem as? JsonPrimitive)?.booleanOrNull?.let { TypedPrefValue.BoolVal(it) }
+                "int" -> (valueElem as? JsonPrimitive)?.intOrNull?.let { TypedPrefValue.IntVal(it) }
+                "long" -> (valueElem as? JsonPrimitive)?.longOrNull?.let { TypedPrefValue.LongVal(it) }
+                "float" -> (valueElem as? JsonPrimitive)?.floatOrNull?.let { TypedPrefValue.FloatVal(it) }
+                "string" -> (valueElem as? JsonPrimitive)?.contentOrNull?.let { TypedPrefValue.StringVal(it) }
+                "set" -> (valueElem as? JsonArray)?.mapNotNull {
+                    (it as? JsonPrimitive)?.contentOrNull
+                }?.toSet()?.let { TypedPrefValue.StringSetVal(it) }
+                else -> null
+            }
+            if (parsed != null) out[key] = parsed
+        }
+        return out
+    }
 
     fun rewriteDownloadedRecordsForDir(rawJson: String, targetDownloadsDir: File): String {
         if (rawJson.isBlank()) return "[]"
@@ -136,10 +204,11 @@ object MigrationBackupCodec {
 }
 
 /**
- * Exports/imports user data across signing-key transitions (including legacy debug -> release key).
- * Copies audio files from `FluentDownloads` rather than moving them so the source install remains intact.
+ * Exports/imports full user data (format v2, backward-compatible with v1) across package-name
+ * and signing-key transitions (including legacy `io.github.zennmn.fluentplayer` -> `github.StoVanil.FluentLyric`).
  */
 object DataMigrationBackupManager {
+    const val FORMAT_VERSION = 2
     private const val MIGRATION_FLAG_FILE = "migration_state.flag"
     private const val ENTRY_MANIFEST = "manifest.json"
     private const val ENTRY_SESSION = "ncm_session.json"
@@ -147,6 +216,10 @@ object DataMigrationBackupManager {
     private const val ENTRY_DOWNLOADS_INDEX = "downloaded_songs.json"
     private const val ENTRY_LISTENING_STATS = "listening_stats.json"
     private const val ENTRY_PLAYBACK_QUEUE = "last_playback_state.json"
+    private const val ENTRY_PLAYER_PREFS = "fluent_player_prefs.json"
+    private const val ENTRY_VIPER_PREFS = "fluent_viper_dsp.json"
+    private const val ENTRY_SCRIPT_SOURCES = "script_sources.json"
+    private const val ENTRY_HERO_BANNER = "hero_banner_custom.jpg"
     private const val ENTRY_DOWNLOADS_PREFIX = "downloads/"
 
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
@@ -172,6 +245,30 @@ object DataMigrationBackupManager {
         runCatching {
             migrationFlagFile(context).writeText("handled:${System.currentTimeMillis()}", Charsets.UTF_8)
         }
+    }
+
+    private fun applyDecodedPrefs(
+        prefs: SharedPreferences,
+        entries: Map<String, TypedPrefValue>,
+        stringOverrides: Map<String, String> = emptyMap(),
+        skipKeys: Set<String> = emptySet(),
+    ) {
+        val editor = prefs.edit()
+        for ((k, v) in entries) {
+            if (k in skipKeys) continue
+            when (v) {
+                is TypedPrefValue.BoolVal -> editor.putBoolean(k, v.value)
+                is TypedPrefValue.IntVal -> editor.putInt(k, v.value)
+                is TypedPrefValue.LongVal -> editor.putLong(k, v.value)
+                is TypedPrefValue.FloatVal -> editor.putFloat(k, v.value)
+                is TypedPrefValue.StringVal -> editor.putString(k, stringOverrides[k] ?: v.value)
+                is TypedPrefValue.StringSetVal -> editor.putStringSet(k, v.value)
+            }
+        }
+        for ((k, v) in stringOverrides) {
+            if (k !in skipKeys) editor.putString(k, v)
+        }
+        editor.apply()
     }
 
     suspend fun exportBackupZip(context: Context, ncmClient: NcmClient): Result<File> =
@@ -201,11 +298,25 @@ object DataMigrationBackupManager {
                     sessionFile.writeText(sessionJson.toString(), Charsets.UTF_8)
                     entries.add(ENTRY_SESSION to sessionFile)
 
+                    val playerPrefs = context.getSharedPreferences("fluent_player_prefs", Context.MODE_PRIVATE)
+                    val playerPrefsFile = File(stagingDir, ENTRY_PLAYER_PREFS)
+                    playerPrefsFile.writeText(MigrationBackupCodec.encodePrefsMap(playerPrefs.all), Charsets.UTF_8)
+                    entries.add(ENTRY_PLAYER_PREFS to playerPrefsFile)
+
+                    val viperPrefs = context.getSharedPreferences("fluent_viper_dsp", Context.MODE_PRIVATE)
+                    if (viperPrefs.all.isNotEmpty()) {
+                        val viperPrefsFile = File(stagingDir, ENTRY_VIPER_PREFS)
+                        viperPrefsFile.writeText(MigrationBackupCodec.encodePrefsMap(viperPrefs.all), Charsets.UTF_8)
+                        entries.add(ENTRY_VIPER_PREFS to viperPrefsFile)
+                    }
+
                     val directFiles = listOf(
                         ENTRY_LOCAL_ACCOUNT,
                         ENTRY_DOWNLOADS_INDEX,
                         ENTRY_LISTENING_STATS,
                         ENTRY_PLAYBACK_QUEUE,
+                        ENTRY_SCRIPT_SOURCES,
+                        ENTRY_HERO_BANNER,
                     )
                     for (name in directFiles) {
                         val src = File(context.filesDir, name)
@@ -226,7 +337,7 @@ object DataMigrationBackupManager {
 
                     val manifestFile = File(stagingDir, ENTRY_MANIFEST)
                     val manifestJson = buildJsonObject {
-                        put("formatVersion", 1)
+                        put("formatVersion", FORMAT_VERSION)
                         put("exportedAtMs", System.currentTimeMillis())
                         put("packageName", context.packageName)
                         put("audioCount", copiedAudioCount)
@@ -293,6 +404,42 @@ object DataMigrationBackupManager {
                 val restoredAccount = copyIfExists(File(staging, ENTRY_LOCAL_ACCOUNT), File(context.filesDir, ENTRY_LOCAL_ACCOUNT))
                 val restoredStats = copyIfExists(File(staging, ENTRY_LISTENING_STATS), File(context.filesDir, ENTRY_LISTENING_STATS))
                 val restoredQueue = copyIfExists(File(staging, ENTRY_PLAYBACK_QUEUE), File(context.filesDir, ENTRY_PLAYBACK_QUEUE))
+                val restoredScripts = copyIfExists(File(staging, ENTRY_SCRIPT_SOURCES), File(context.filesDir, ENTRY_SCRIPT_SOURCES))
+                val targetHeroFile = File(context.filesDir, ENTRY_HERO_BANNER)
+                val restoredHero = copyIfExists(File(staging, ENTRY_HERO_BANNER), targetHeroFile)
+
+                var restoredPlayerPrefs = false
+                val stagedPlayerPrefs = File(staging, ENTRY_PLAYER_PREFS)
+                if (stagedPlayerPrefs.exists()) {
+                    val entries = MigrationBackupCodec.decodePrefsEntries(stagedPlayerPrefs.readText(Charsets.UTF_8))
+                    if (entries.isNotEmpty()) {
+                        val overrides = LinkedHashMap<String, String>()
+                        if (restoredHero) {
+                            overrides["hero_custom_image_path"] = targetHeroFile.absolutePath
+                        }
+                        val oldRepo = (entries["update_github_repo"] as? TypedPrefValue.StringVal)?.value
+                        if (oldRepo.equals("StoVanil/fluent-player", ignoreCase = true)) {
+                            overrides["update_github_repo"] = "StoVanil/FluentLyric"
+                        }
+                        val skipKeys = buildSet {
+                            if (!restoredHero) add("hero_custom_image_path")
+                        }
+                        val targetPrefs = context.getSharedPreferences("fluent_player_prefs", Context.MODE_PRIVATE)
+                        applyDecodedPrefs(targetPrefs, entries, stringOverrides = overrides, skipKeys = skipKeys)
+                        restoredPlayerPrefs = true
+                    }
+                }
+
+                var restoredViper = false
+                val stagedViperPrefs = File(staging, ENTRY_VIPER_PREFS)
+                if (stagedViperPrefs.exists()) {
+                    val entries = MigrationBackupCodec.decodePrefsEntries(stagedViperPrefs.readText(Charsets.UTF_8))
+                    if (entries.isNotEmpty()) {
+                        val viperPrefs = context.getSharedPreferences("fluent_viper_dsp", Context.MODE_PRIVATE)
+                        applyDecodedPrefs(viperPrefs, entries)
+                        restoredViper = true
+                    }
+                }
 
                 val targetDlDir = downloadsDir(context)
                 var copiedAudio = 0
@@ -323,6 +470,10 @@ object DataMigrationBackupManager {
                     restoredStats = restoredStats,
                     restoredQueue = restoredQueue,
                     copiedAudioFiles = copiedAudio,
+                    restoredPlayerPrefs = restoredPlayerPrefs,
+                    restoredViperDsp = restoredViper,
+                    restoredScriptSources = restoredScripts,
+                    restoredHeroBanner = restoredHero,
                 )
             } finally {
                 runCatching { staging.deleteRecursively() }

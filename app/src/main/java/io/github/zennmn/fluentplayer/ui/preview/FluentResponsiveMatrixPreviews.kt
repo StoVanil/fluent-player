@@ -585,7 +585,7 @@ fun Preview11_SettingsAndAboutAllFormFactors() {
                             modifier = Modifier.weight(1f).fillMaxHeight().verticalScroll(rememberScrollState()),
                             verticalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
-                            FluentInfoBar("FluentLyric是开源免费的软件（AGPL-3.0-only），仓库地址：https://github.com/StoVanil/fluent-player。", onDismiss = {})
+                            FluentInfoBar("FluentLyric是开源免费的软件（AGPL-3.0-only），仓库地址：https://github.com/StoVanil/FluentLyric。", onDismiss = {})
                             FluentAboutPageContent("2.0.0", 20, {}, {}, {}, {}, {})
                         }
                     }

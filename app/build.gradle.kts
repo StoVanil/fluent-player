@@ -41,13 +41,13 @@ android {
     buildToolsVersion = "37.0.0"
 
     defaultConfig {
-        applicationId = "io.github.zennmn.fluentplayer"
+        applicationId = "github.StoVanil.FluentLyric"
         minSdk = 26
         targetSdk = 35
         versionCode = 20
         versionName = "2.0.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        buildConfigField("String", "GITHUB_REPO", "\"StoVanil/fluent-player\"")
+        buildConfigField("String", "GITHUB_REPO", "\"StoVanil/FluentLyric\"")
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64")
         }

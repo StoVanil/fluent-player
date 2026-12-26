@@ -426,7 +426,13 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             appUpdate = AppUpdateState(
                 autoCheckOnStartup = prefs.getBoolean("update_auto_check", false),
                 githubRepo = prefs.getString("update_github_repo", BuildConfig.GITHUB_REPO)
-                    ?.let { GitHubUpdateManager.normalizeGitHubRepo(it) }
+                    ?.let { raw ->
+                        val norm = GitHubUpdateManager.normalizeGitHubRepo(raw)
+                        if (norm.equals("StoVanil/fluent-player", ignoreCase = true)) {
+                            prefs.edit().putString("update_github_repo", BuildConfig.GITHUB_REPO).apply()
+                            BuildConfig.GITHUB_REPO
+                        } else norm
+                    }
                     ?: BuildConfig.GITHUB_REPO,
                 mirrorPreset = GitHubMirrorPreset.entries.firstOrNull {
                     it.id == prefs.getString("update_mirror_preset", GitHubMirrorPreset.DIRECT.id)
@@ -4407,7 +4413,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             showToast(msg)
             return
         }
-        val fileName = release.apkName ?: "FluentPlayer-${release.tagName}.apk"
+        val fileName = release.apkName ?: "FluentLyric-${release.tagName}.apk"
         val expectedSha = GitHubUpdateManager.extractExpectedSha256(release.body, release.apkName)
         val extraHosts = if (current.mirrorPreset == GitHubMirrorPreset.CUSTOM) {
             setOfNotNull(GitHubUpdateManager.extractHost(current.customMirrorPrefix))

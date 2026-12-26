@@ -1,4 +1,4 @@
-# Fluent 音乐（Fluent Player）
+# FluentLyric
 
 基于 **Jetpack Compose** 与 **Microsoft Fluent 2** 设计语言的 Android 音乐播放器，集成 **LyricKt** 原生逐字歌词渲染、网易云音乐（内置协议直连 / 自建 `ncm-server`）、**ViPER4Android** 实时 PCM 音效引擎以及 **GitHub Releases** 应用内自动更新。
 
@@ -26,17 +26,18 @@
 
 ## 下载与更新
 
-- 前往本仓库 **[Releases](https://github.com/StoVanil/fluent-player/releases)** 页面下载最新版 `FluentPlayer-v*.apk`。
+- 前往本仓库 **[Releases](https://github.com/StoVanil/FluentLyric/releases)** 页面下载最新版 `FluentLyric-v*.apk`。
 - 安装后可在 **设置 → 关于与更新** 中：
   - 手动检查或开启/关闭启动自动检查更新；
   - 切换 GitHub 下载加速源或自定义镜像前缀；
-  - 自定义或重置更新源仓库（默认 `StoVanil/fluent-player`）。
+  - 自定义或重置更新源仓库（默认 `StoVanil/FluentLyric`）。
 
 ## 目录结构
 
 ```text
-fluent-player/
+FluentLyric/
 ├── app/                     # Android 主应用（Compose Fluent 2 UI、Media3、网易云、ViPER DSP、GitHub 更新）
+├── exporter/                # 旧版 Debug 签名覆盖导出工具（io.github.zennmn.fluentplayer → zip 迁移包）
 ├── lyrics/                  # LyricKt 原生逐字歌词渲染模块
 ├── gradle/                  # Gradle Wrapper 配置
 ├── licenses/                # 附加许可证文本
@@ -58,8 +59,8 @@ fluent-player/
 校验示例：
 
 ```bash
-sha256sum FluentPlayer-v*.apk
-apksigner verify --verbose --print-certs FluentPlayer-v*.apk
+sha256sum FluentLyric-v*.apk
+apksigner verify --verbose --print-certs FluentLyric-v*.apk
 ```
 
 > 从旧版（`v1.11.1` 及更早 Debug 签名）升级时，应用会拦截覆盖安装并引导导出迁移备份 zip；卸载旧版并安装正式签名版后，首次启动可一键导入恢复登录态、本地收藏、收听统计、播放队列与已下载歌曲。
@@ -92,7 +93,7 @@ Windows PowerShell：
 
 ## 自动化发版（GitHub Actions）
 
-推送 `v*` 标签（例如 `v1.12.0`）后，[`.github/workflows/release.yml`](.github/workflows/release.yml) 会使用 GitHub Actions Secrets 中的统一签名密钥执行 `:app:testDebugUnitTest` 与 `:app:assembleRelease`，通过 `apksigner` 校验签名与计算 `SHA-256`，并将结果写入 GitHub Release 正文（`body_path`），附带 `FluentPlayer-<tag>.apk`。
+推送 `v*` 标签（例如 `v1.12.0`）后，[`.github/workflows/release.yml`](.github/workflows/release.yml) 会使用 GitHub Actions Secrets 中的统一签名密钥执行 `:app:testDebugUnitTest` 与 `:app:assembleRelease`，通过 `apksigner` 校验签名与计算 `SHA-256`，并将结果写入 GitHub Release 正文（`body_path`），附带 `FluentLyric-<tag>.apk`。
 
 ## 开源协议与致谢
 

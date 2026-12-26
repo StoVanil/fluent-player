@@ -63,9 +63,9 @@ jobs:
         shell: bash
         run: |
           if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
-            ASSET_NAME="FluentPlayer-${GITHUB_REF_NAME}.apk"
+            ASSET_NAME="FluentLyric-${GITHUB_REF_NAME}.apk"
           else
-            ASSET_NAME="FluentPlayer-dev.apk"
+            ASSET_NAME="FluentLyric-dev.apk"
           fi
           cp app/build/outputs/apk/release/app-release.apk "${ASSET_NAME}"
           echo "ASSET_NAME=${ASSET_NAME}" >> "${GITHUB_ENV}"
