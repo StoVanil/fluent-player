@@ -38,6 +38,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -119,13 +120,38 @@ fun NeteaseScreen(
     val density = LocalDensity.current
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var headerHeightPx by remember { mutableIntStateOf(0) }
+    var expandedHeaderHeightPx by remember(subTab, state.ncmSelectedPlaylist != null, state.heroDefaultCollapsed, state.heroTitleBarEnabled) {
+        mutableIntStateOf(0)
+    }
+    val recommendListState = rememberLazyListState()
     var playlistLocateSignal by remember { mutableIntStateOf(0) }
     var manuallyCollapsed by rememberSaveable(state.heroDefaultCollapsed) { mutableStateOf(state.heroDefaultCollapsed) }
     var heroStatsSlideIdx by rememberSaveable { mutableIntStateOf(0) }
     val ncmHazeState = rememberHazeState()
 
+    val recommendCollapseRangePx = with(density) { 180.dp.toPx() }
+    val recommendCollapseProgress by remember(recommendCollapseRangePx) {
+        derivedStateOf {
+            if (recommendListState.firstVisibleItemIndex > 0) 1f
+            else (recommendListState.firstVisibleItemScrollOffset / recommendCollapseRangePx).coerceIn(0f, 1f)
+        }
+    }
+    val activeArtistForHeader = state.ncmSelectedArtist
+    val activeAlbumForHeader = state.ncmSelectedAlbum
+    val inDetailForHeader = activeArtistForHeader != null || activeAlbumForHeader != null || state.ncmSelectedPlaylist != null
+    val activeHeroCollapse = when {
+        manuallyCollapsed || inDetailForHeader || subTab == 1 -> 1f
+        subTab == 0 -> recommendCollapseProgress
+        else -> 0f
+    }
+
     val hPad = if (windowInfo.isWide) 20.dp else 16.dp
-    val headerTopPad = with(density) { headerHeightPx.toDp() } + 8.dp
+    val stableTopPx = if (subTab == 0 && !manuallyCollapsed && !inDetailForHeader && state.heroTitleBarEnabled && expandedHeaderHeightPx > 0) {
+        expandedHeaderHeightPx
+    } else {
+        headerHeightPx
+    }
+    val headerTopPad = with(density) { stableTopPx.toDp() } + 8.dp
     val listBottomPad = bottomInsetPadding.calculateBottomPadding() + 14.dp
     val songCols = when {
         state.songListDoubleColumn -> if (windowInfo.libraryColumns >= 3) windowInfo.libraryColumns else 2
@@ -250,6 +276,7 @@ fun NeteaseScreen(
                         onOpenDownloads = onOpenDownloads,
                         onToggleFavorite = { viewModel.toggleLocalFavorite(it) },
                         onOpenLogin = onOpenLogin,
+                        listState = recommendListState,
                     )
                 }
 
@@ -741,7 +768,7 @@ fun NeteaseScreen(
                 heroEnabled = state.heroTitleBarEnabled,
                 bannerMode = state.heroBannerMode,
                 bannerBitmap = heroBannerBitmap,
-                collapseProgress = if (manuallyCollapsed || inDetail || subTab == 1) 1f else 0f,
+                collapseProgress = activeHeroCollapse,
                 showBackButton = inDetail,
                 onNavigationClick = {
                     when {
@@ -822,8 +849,8 @@ fun NeteaseScreen(
                     } else {
                         FluentBadge(
                             text = state.ncmAccount.nickname.take(6),
-                            containerColor = if (state.heroTitleBarEnabled && !manuallyCollapsed && !inDetail && subTab != 1) Color.White.copy(alpha = 0.22f) else colors.controlFill,
-                            contentColor = if (state.heroTitleBarEnabled && !manuallyCollapsed && !inDetail && subTab != 1) Color.White else colors.textPrimary,
+                            containerColor = if (state.heroTitleBarEnabled && activeHeroCollapse < 0.55f) Color.White.copy(alpha = 0.22f) else colors.controlFill,
+                            contentColor = if (state.heroTitleBarEnabled && activeHeroCollapse < 0.55f) Color.White else colors.textPrimary,
                             modifier = Modifier.clickable { viewModel.openNcmUser(state.ncmAccount.uid) },
                         )
                     }
@@ -831,7 +858,12 @@ fun NeteaseScreen(
                 bottomBarContent = ncmHeaderBottomContent,
                 modifier = Modifier
                     .align(Alignment.TopCenter)
-                    .onSizeChanged { headerHeightPx = it.height },
+                    .onSizeChanged {
+                        headerHeightPx = it.height
+                        if (activeHeroCollapse < 0.02f || expandedHeaderHeightPx == 0) {
+                            expandedHeaderHeightPx = it.height
+                        }
+                    },
             )
         } else {
             FluentAcrylicSurface(

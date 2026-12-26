@@ -60,6 +60,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.shadow
@@ -156,6 +157,8 @@ fun FluentWinUiTopBar(
     showBottomDivider: Boolean = false,
     onToggleCollapse: (() -> Unit)? = null,
     isCollapsed: Boolean = false,
+    stickyTitle: String? = null,
+    stickyTitleHandoffProgress: Float = 0f,
     trailingActions: @Composable RowScope.() -> Unit = {},
 ) {
     val colors = FluentTheme.colors
@@ -210,32 +213,58 @@ fun FluentWinUiTopBar(
                 )
             }
 
-            // Breadcrumb: 父页面标题名称 > 子标题页面名称
-            Row(
-                modifier = Modifier.weight(1f),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            // Breadcrumb <-> Compact Sticky Title seamless handoff (100% reversible)
+            val handoff = stickyTitleHandoffProgress.coerceIn(0f, 1f)
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .clipToBounds(),
+                contentAlignment = Alignment.CenterStart,
             ) {
-                FluentText(
-                    text = parentTitle,
-                    style = FluentTheme.typography.bodyStrong.copy(fontSize = 13.5.sp),
-                    color = if (!childTitle.isNullOrBlank()) fgSecondary else fgPrimary,
-                    maxLines = 1,
-                )
-                if (!childTitle.isNullOrBlank()) {
-                    FluentIcon(
-                        imageVector = FluentIcons.ChevronRight,
-                        contentDescription = null,
-                        tint = fgSecondary.copy(alpha = 0.72f),
-                        modifier = Modifier.size(12.dp),
-                    )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .graphicsLayer {
+                            alpha = if (stickyTitle != null) (1f - handoff * 1.18f).coerceIn(0f, 1f) else 1f
+                            translationY = if (stickyTitle != null) -10.dp.toPx() * handoff else 0f
+                        },
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
                     FluentText(
-                        text = childTitle,
+                        text = parentTitle,
                         style = FluentTheme.typography.bodyStrong.copy(fontSize = 13.5.sp),
+                        color = if (!childTitle.isNullOrBlank()) fgSecondary else fgPrimary,
+                        maxLines = 1,
+                    )
+                    if (!childTitle.isNullOrBlank()) {
+                        FluentIcon(
+                            imageVector = FluentIcons.ChevronRight,
+                            contentDescription = null,
+                            tint = fgSecondary.copy(alpha = 0.72f),
+                            modifier = Modifier.size(12.dp),
+                        )
+                        FluentText(
+                            text = childTitle,
+                            style = FluentTheme.typography.bodyStrong.copy(fontSize = 13.5.sp),
+                            color = fgPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                    }
+                }
+                if (stickyTitle != null && handoff > 0.01f) {
+                    FluentText(
+                        text = stickyTitle,
+                        style = FluentTheme.typography.bodyStrong.copy(fontSize = 15.5.sp, fontWeight = FontWeight.SemiBold),
                         color = fgPrimary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false),
+                        modifier = Modifier.graphicsLayer {
+                            alpha = handoff
+                            translationY = 18.dp.toPx() * (1f - handoff)
+                        },
                     )
                 }
             }
@@ -428,9 +457,12 @@ fun FluentCollapsingHeroHeader(
     val bannerHeight = lerp(208.dp, 0.dp, effectiveProgress)
     val bannerAlpha = (1f - effectiveProgress * 1.15f).coerceIn(0f, 1f)
     val showDarkTopChrome = heroEnabled && effectiveProgress < 0.55f
-    val topBarBg = Color.Transparent
-    val titleFontSize = lerp(30.sp, 25.sp, effectiveProgress)
-    val titleTopGap = if (heroEnabled) lerp(if (heroOverlayContent != null) 144.dp else 132.dp, 4.dp, effectiveProgress) else 4.dp
+    val titleHandoff = if (heroEnabled) computeHeroTitleHandoff(effectiveProgress) else 0f
+    val topBarBg = if (effectiveProgress > 0.55f) {
+        colors.flyoutSurface.copy(alpha = ((effectiveProgress - 0.55f) / 0.45f).coerceIn(0f, 0.94f))
+    } else Color.Transparent
+    val titleFontSize = lerp(30.sp, 22.sp, effectiveProgress)
+    val titleTopGap = if (heroEnabled) lerp(if (heroOverlayContent != null) 144.dp else 132.dp, 0.dp, effectiveProgress) else 4.dp
 
     Column(modifier = modifier.fillMaxWidth()) {
         Box(modifier = Modifier.fillMaxWidth()) {
@@ -563,32 +595,41 @@ fun FluentCollapsingHeroHeader(
                     showBottomDivider = effectiveProgress >= 0.98f && bottomBarContent == null,
                     onToggleCollapse = if (heroEnabled) onToggleCollapse else null,
                     isCollapsed = isManuallyCollapsed || effectiveProgress >= 0.9f,
+                    stickyTitle = if (heroEnabled) title else null,
+                    stickyTitleHandoffProgress = titleHandoff,
                     trailingActions = trailingActions,
                 )
 
                 Spacer(Modifier.height(titleTopGap))
 
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))
-                        .padding(horizontal = 16.dp, vertical = if (effectiveProgress >= 0.9f) 6.dp else 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    FluentText(
-                        text = title,
-                        style = FluentTheme.typography.display.copy(
-                            fontSize = titleFontSize,
-                            lineHeight = titleFontSize * 1.24f,
-                            fontWeight = FontWeight.SemiBold,
-                        ),
-                        color = colors.textPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false),
-                    )
-                    titleBadges()
+                val bodyTitleAlpha = if (heroEnabled) (1f - titleHandoff * 1.25f).coerceIn(0f, 1f) else 1f
+                if (bodyTitleAlpha > 0.01f) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))
+                            .graphicsLayer {
+                                alpha = bodyTitleAlpha
+                                translationY = -12.dp.toPx() * titleHandoff
+                            }
+                            .padding(horizontal = 16.dp, vertical = lerp(4.dp, 0.dp, titleHandoff)),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        FluentText(
+                            text = title,
+                            style = FluentTheme.typography.display.copy(
+                                fontSize = titleFontSize,
+                                lineHeight = titleFontSize * 1.24f,
+                                fontWeight = FontWeight.SemiBold,
+                            ),
+                            color = colors.textPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                        titleBadges()
+                    }
                 }
             }
         }

@@ -1,23 +1,29 @@
 package io.github.zennmn.fluentplayer.ui.screens
 
 import android.graphics.Bitmap
+import android.os.Build
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -27,9 +33,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -39,36 +45,48 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.BlurredEdgeTreatment
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
-import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import kotlin.math.roundToInt
+import androidx.compose.ui.zIndex
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import io.github.zennmn.fluentplayer.core.ArtworkImageLoader
 import io.github.zennmn.fluentplayer.core.ncm.NcmAlbum
 import io.github.zennmn.fluentplayer.core.ncm.NcmAlbumDetail
@@ -90,9 +108,8 @@ import io.github.zennmn.fluentplayer.ui.components.FluentStandardButton
 import io.github.zennmn.fluentplayer.ui.components.FluentSubtleIconButton
 import io.github.zennmn.fluentplayer.ui.components.FluentText
 import io.github.zennmn.fluentplayer.ui.components.LocalMotionCurvePreset
-import io.github.zennmn.fluentplayer.ui.components.MorphRect
+import io.github.zennmn.fluentplayer.ui.components.computeXProfileHeaderMetrics
 import io.github.zennmn.fluentplayer.ui.components.fluentCardReveal
-import io.github.zennmn.fluentplayer.ui.components.lerpMorphRect
 import io.github.zennmn.fluentplayer.ui.components.profile
 import io.github.zennmn.fluentplayer.ui.components.rememberListScrollVelocity
 import io.github.zennmn.fluentplayer.ui.theme.FluentIcons
@@ -140,12 +157,16 @@ fun NcmEntityFullScreenScaffold(
     colorSchemeModeIndex: Int = 0,
     previewBitmap: Bitmap? = null,
     initialShowcaseMode: Boolean = false,
+    stickySubtitle: String = "",
+    onRefresh: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
     tabContent: androidx.compose.foundation.lazy.LazyListScope.() -> Unit,
 ) {
     BackHandler(onBack = onBack)
     val context = LocalContext.current
     val inPreview = LocalInspectionMode.current
+    val density = LocalDensity.current
+    val scope = rememberCoroutineScope()
     var heroBitmap by remember(heroImageUrl, previewBitmap) { mutableStateOf(previewBitmap) }
     var avatarBitmap by remember(avatarUrl, previewBitmap) { mutableStateOf(previewBitmap) }
     var seedColor by remember(heroImageUrl, avatarUrl, previewBitmap) {
@@ -172,12 +193,106 @@ fun NcmEntityFullScreenScaffold(
 
     var showcaseMode by remember(title, initialShowcaseMode) { mutableStateOf(initialShowcaseMode) }
     val listState = rememberLazyListState()
-    val collapseProgress by remember {
-        derivedStateOf {
-            if (listState.firstVisibleItemIndex > 0) 1f
-            else (listState.firstVisibleItemScrollOffset / 240f).coerceIn(0f, 1f)
+    val pullOffset = remember { Animatable(0f) }
+    var isPullRefreshing by remember { mutableStateOf(false) }
+
+    val statusBarTopDp = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    val baseBannerHeightDp = statusBarTopDp + 150.dp
+    val stickyBarHeightDp = statusBarTopDp + 56.dp
+    val avatarSizeDp = 82.dp
+    val avatarOverlapDp = 34.dp
+    val baseBannerHeightPx = with(density) { baseBannerHeightDp.toPx() }
+    val stickyBarHeightPx = with(density) { stickyBarHeightDp.toPx() }
+    val maxPullPx = with(density) { 160.dp.toPx() }
+    val refreshThresholdPx = with(density) { 68.dp.toPx() }
+    val postStickyBlurRangePx = with(density) { 120.dp.toPx() }
+    val stickyTitleSlidePx = with(density) { 26.dp.toPx() }
+
+    var headerItemHeightPx by remember { mutableFloatStateOf(baseBannerHeightPx + with(density) { 140.dp.toPx() }) }
+    var mainTitleTopInItem0Px by remember {
+        mutableFloatStateOf(baseBannerHeightPx + with(density) { 62.dp.toPx() })
+    }
+    var mainTitleHeightPx by remember { mutableFloatStateOf(with(density) { 32.dp.toPx() }) }
+
+    val nestedScrollConnection = remember(listState, maxPullPx, refreshThresholdPx, onRefresh) {
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                if (pullOffset.value > 0f && available.y < 0f) {
+                    val consumedY = maxOf(available.y, -pullOffset.value)
+                    val next = (pullOffset.value + consumedY).coerceIn(0f, maxPullPx)
+                    scope.launch { pullOffset.snapTo(next) }
+                    return Offset(0f, consumedY)
+                }
+                return Offset.Zero
+            }
+
+            override fun onPostScroll(
+                consumed: Offset,
+                available: Offset,
+                source: NestedScrollSource,
+            ): Offset {
+                if (
+                    source == NestedScrollSource.UserInput &&
+                    available.y > 0f &&
+                    listState.firstVisibleItemIndex == 0 &&
+                    listState.firstVisibleItemScrollOffset == 0
+                ) {
+                    val resistance = 1f - (pullOffset.value / (maxPullPx * 1.45f)).coerceIn(0f, 0.72f)
+                    val next = (pullOffset.value + available.y * 0.58f * resistance).coerceIn(0f, maxPullPx)
+                    scope.launch { pullOffset.snapTo(next) }
+                    return Offset(0f, available.y)
+                }
+                return Offset.Zero
+            }
+
+            override suspend fun onPreFling(available: Velocity): Velocity {
+                if (pullOffset.value > 0f) {
+                    val shouldRefresh = pullOffset.value >= refreshThresholdPx
+                    if (shouldRefresh) {
+                        isPullRefreshing = true
+                        onRefresh?.invoke()
+                        delay(420L)
+                        isPullRefreshing = false
+                    }
+                    pullOffset.animateTo(
+                        targetValue = 0f,
+                        animationSpec = spring(dampingRatio = 0.72f, stiffness = 360f),
+                    )
+                    return Velocity(0f, available.y)
+                }
+                return Velocity.Zero
+            }
         }
     }
+
+    val scrollOffsetPx = if (listState.firstVisibleItemIndex > 0) {
+        headerItemHeightPx + 1000f
+    } else {
+        listState.firstVisibleItemScrollOffset.toFloat()
+    }
+    val bannerCollapseRangePx = (baseBannerHeightPx - stickyBarHeightPx).coerceAtLeast(1f)
+    val titleHandoffStartPx = (mainTitleTopInItem0Px - stickyBarHeightPx).coerceAtLeast(bannerCollapseRangePx * 0.85f)
+    val titleHandoffEndPx = titleHandoffStartPx + mainTitleHeightPx.coerceAtLeast(with(density) { 28.dp.toPx() })
+    val metrics = computeXProfileHeaderMetrics(
+        scrollOffsetPx = scrollOffsetPx,
+        pullOffsetPx = pullOffset.value,
+        baseBannerHeightPx = baseBannerHeightPx,
+        stickyBarHeightPx = stickyBarHeightPx,
+        maxPullPx = maxPullPx,
+        refreshThresholdPx = refreshThresholdPx,
+        postStickyBlurRangePx = postStickyBlurRangePx,
+        titleHandoffStartPx = titleHandoffStartPx,
+        titleHandoffEndPx = titleHandoffEndPx,
+        stickyTitleSlidePx = stickyTitleSlidePx,
+    )
+
+    val infiniteTransition = rememberInfiniteTransition(label = "xProfilePullSpin")
+    val spinAngle by infiniteTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(tween(720, easing = LinearEasing), RepeatMode.Restart),
+        label = "xProfilePullSpinAngle",
+    )
 
     FluentTheme(
         colorSchemeModeIndex = colorSchemeModeIndex,
@@ -186,155 +301,471 @@ fun NcmEntityFullScreenScaffold(
         micaTintEnabled = true,
     ) {
         val colors = FluentTheme.colors
-        val motionProfile = LocalMotionCurvePreset.current.profile()
         val navBottomPad = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
         val resolvedAccent = seedColor ?: colors.accent
+        val heroBitmapDisplay = heroBitmap ?: avatarBitmap
+        val showcaseBitmapDisplay = avatarBitmap ?: heroBitmap
+        val avShape = if (entityShape == EntityShape.CIRCLE) CircleShape else RoundedCornerShape(16.dp)
 
-        FluentMicaBackground(modifier = modifier.fillMaxSize()) {
-            LazyColumn(
-                state = listState,
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(bottom = navBottomPad + 28.dp),
-            ) {
-                item(key = "entity_hero") {
-                    val density = LocalDensity.current
-                    val showcaseProgress by animateFloatAsState(
-                        targetValue = if (showcaseMode) 1f else 0f,
-                        animationSpec = motionProfile.spatialSpring(visibilityThreshold = 0.001f),
-                        label = "entityShowcaseMorph",
-                    )
-                    val spClamped = showcaseProgress.coerceIn(0f, 1f)
-                    val containerHeightDp = (276f + (356f - 276f) * spClamped).dp
-                    val heroBitmapDisplay = heroBitmap ?: avatarBitmap
-                    val showcaseBitmapDisplay = avatarBitmap ?: heroBitmap
+        FluentMicaBackground(
+            modifier = modifier
+                .fillMaxSize()
+                .nestedScroll(nestedScrollConnection),
+        ) {
+            Box(modifier = Modifier.fillMaxSize()) {
+                // Layer 1 / 2b: Banner (stretches on pull-down, locks sticky at bar height, flips Z-index ABOVE avatar at sticky edge)
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .fillMaxWidth()
+                        .height(with(density) { metrics.bannerHeightPx.toDp() })
+                        .zIndex(if (metrics.isBannerOnTop) 2f else 0.5f)
+                        .graphicsLayer { translationY = metrics.bannerOffsetYPx }
+                        .clipToBounds(),
+                ) {
+                    val blurMod = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && metrics.bannerBlurDp > 0.35f) {
+                        Modifier.blur(metrics.bannerBlurDp.dp, BlurredEdgeTreatment.Rectangle)
+                    } else Modifier
 
-                    BoxWithConstraints(
+                    Box(
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .height(containerHeightDp)
+                            .fillMaxSize()
+                            .graphicsLayer {
+                                scaleX = metrics.bannerScale
+                                scaleY = metrics.bannerScale
+                                transformOrigin = TransformOrigin(0.5f, 0f)
+                            }
+                            .then(blurMod)
                             .background(
-                                Brush.verticalGradient(
+                                Brush.linearGradient(
                                     listOf(
-                                        lerp(colors.micaBase, resolvedAccent, if (colors.isDark) 0.42f else 0.24f),
-                                        colors.micaBase,
+                                        lerp(Color(0xFF1A2232), resolvedAccent, 0.62f),
+                                        lerp(Color(0xFF0E1420), resolvedAccent, 0.28f),
                                     ),
+                                ),
+                            ),
+                    ) {
+                        if (heroBitmapDisplay != null) {
+                            Image(
+                                bitmap = heroBitmapDisplay.asImageBitmap(),
+                                contentDescription = null,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        }
+                    }
+
+                    // Dynamic dark scrim guaranteeing foreground legibility on pull-down & post-sticky scroll
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(
+                                Color.Black.copy(
+                                    alpha = if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+                                        (metrics.bannerScrimAlpha + (metrics.bannerBlurDp / 20f) * 0.22f).coerceIn(0f, 0.85f)
+                                    } else {
+                                        metrics.bannerScrimAlpha
+                                    },
+                                ),
+                            ),
+                    )
+                }
+
+                // Layer 2a: Scrollable profile body (zIndex = 1f -> above banner before sticky, behind banner after sticky!)
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .zIndex(1f),
+                    contentPadding = PaddingValues(bottom = navBottomPad + 28.dp),
+                ) {
+                    item(key = "entity_x_profile_header") {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .onGloballyPositioned { coords ->
+                                    headerItemHeightPx = coords.size.height.toFloat()
+                                },
+                        ) {
+                            // Clear window revealing the stretched/scrolling Banner behind
+                            Spacer(
+                                Modifier.height(
+                                    (baseBannerHeightDp - avatarOverlapDp) +
+                                        with(density) { pullOffset.value.toDp() },
                                 ),
                             )
-                            .clickable { showcaseMode = !showcaseMode },
-                    ) {
-                        val fullWPx = with(density) { maxWidth.toPx() }
-                        val heroHPx = with(density) { 276.dp.toPx() }
-                        val cardSizePx = with(density) { 200.dp.toPx() }
-                        val fullRect = MorphRect(
-                            left = 0f,
-                            top = 0f,
-                            width = fullWPx,
-                            height = heroHPx,
-                            cornerDp = 0f,
-                        )
-                        val targetCornerDp = if (entityShape == EntityShape.CIRCLE) 100f else 18f
-                        val cardRect = MorphRect(
-                            left = (fullWPx - cardSizePx) * 0.5f,
-                            top = with(density) { 78.dp.toPx() },
-                            width = cardSizePx,
-                            height = cardSizePx,
-                            cornerDp = targetCornerDp,
-                        )
-                        val activeRect = lerpMorphRect(fullRect, cardRect, showcaseProgress)
-                        val activeCorner = activeRect.cornerDp.dp
 
-                        // Single continuous morphing artwork (full-bleed hero ↔ centered circle/rect showcase card)
-                        Box(
-                            modifier = Modifier
-                                .offset { IntOffset(activeRect.left.roundToInt(), activeRect.top.roundToInt()) }
-                                .size(
-                                    width = with(density) { activeRect.width.toDp() },
-                                    height = with(density) { activeRect.height.toDp() },
-                                )
-                                .shadow(
-                                    elevation = (20f * spClamped).dp,
-                                    shape = RoundedCornerShape(activeCorner),
-                                    ambientColor = resolvedAccent.copy(alpha = 0.45f),
-                                    spotColor = resolvedAccent.copy(alpha = 0.45f),
-                                )
-                                .clip(RoundedCornerShape(activeCorner))
-                                .background(
-                                    Brush.linearGradient(
-                                        listOf(
-                                            lerp(Color(0xFF1A2232), resolvedAccent, 0.55f),
-                                            lerp(Color(0xFF0E1420), resolvedAccent, 0.25f),
-                                        ),
-                                    ),
-                                )
-                                .border(
-                                    width = (2f * spClamped).dp,
-                                    color = Color.White.copy(alpha = 0.35f * spClamped),
-                                    shape = RoundedCornerShape(activeCorner),
-                                ),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            val bmp = if (spClamped > 0.5f) showcaseBitmapDisplay else heroBitmapDisplay
-                            if (bmp != null) {
-                                Image(
-                                    bitmap = bmp.asImageBitmap(),
-                                    contentDescription = title,
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier.fillMaxSize(),
-                                )
-                            } else {
-                                FluentIcon(
-                                    imageVector = if (entityShape == EntityShape.CIRCLE) FluentIcons.MusicNote else FluentIcons.Album,
-                                    contentDescription = null,
-                                    tint = colors.accent,
-                                    modifier = Modifier.size((42f + 22f * spClamped).dp),
-                                )
-                            }
-                            if (spClamped < 0.99f) {
+                            // Avatar + Right-side action buttons row (X iOS layout)
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp),
+                            ) {
+                                // Solid Mica backing starting just below the overlap midline so body text stays crisp
                                 Box(
                                     modifier = Modifier
-                                        .fillMaxSize()
-                                        .graphicsLayer { alpha = 1f - spClamped }
-                                        .background(
-                                            Brush.verticalGradient(
-                                                colorStops = arrayOf(
-                                                    0.0f to Color.Black.copy(alpha = 0.28f),
-                                                    0.55f to Color.Black.copy(alpha = 0.20f),
-                                                    1.0f to colors.micaBase.copy(alpha = 0.98f),
-                                                ),
-                                            ),
-                                        ),
+                                        .align(Alignment.BottomCenter)
+                                        .fillMaxWidth()
+                                        .height(avatarSizeDp - avatarOverlapDp)
+                                        .background(colors.micaBase),
                                 )
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.Bottom,
+                                ) {
+                                    // Overlapping circular/rounded-rect avatar anchored at bottom-left, shrinking 1.0 -> 0.65
+                                    Box(
+                                        modifier = Modifier
+                                            .size(avatarSizeDp)
+                                            .graphicsLayer {
+                                                scaleX = metrics.avatarScale
+                                                scaleY = metrics.avatarScale
+                                                transformOrigin = TransformOrigin(0f, 1f)
+                                            }
+                                            .shadow(8.dp, avShape)
+                                            .clip(avShape)
+                                            .background(colors.accentContainer)
+                                            .border(4.dp, colors.micaBase, avShape)
+                                            .clickable { showcaseMode = true },
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        if (showcaseBitmapDisplay != null) {
+                                            Image(
+                                                bitmap = showcaseBitmapDisplay.asImageBitmap(),
+                                                contentDescription = "点击查看封面大图",
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier.fillMaxSize(),
+                                            )
+                                        } else {
+                                            FluentIcon(
+                                                imageVector = if (entityShape == EntityShape.CIRCLE) FluentIcons.MusicNote else FluentIcons.Album,
+                                                contentDescription = null,
+                                                tint = colors.accent,
+                                                modifier = Modifier.size(34.dp),
+                                            )
+                                        }
+                                    }
+
+                                    Spacer(Modifier.weight(1f))
+
+                                    Row(
+                                        modifier = Modifier.padding(bottom = 4.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        FluentStandardButton(
+                                            onClick = onToggleFollow,
+                                            backgroundColor = if (isFollowed) colors.accentContainer else colors.controlFill,
+                                            borderColor = if (isFollowed) colors.accent.copy(alpha = 0.5f) else colors.controlStroke,
+                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 7.dp),
+                                        ) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                            ) {
+                                                FluentIcon(
+                                                    imageVector = if (isFollowed) FluentIcons.HeartFilled else FluentIcons.Heart,
+                                                    contentDescription = null,
+                                                    tint = if (isFollowed) colors.accent else colors.textPrimary,
+                                                    modifier = Modifier.size(14.dp),
+                                                )
+                                                FluentText(
+                                                    text = if (isFollowed) followedLabel else followLabel,
+                                                    style = FluentTheme.typography.caption,
+                                                    color = if (isFollowed) colors.accent else colors.textPrimary,
+                                                )
+                                            }
+                                        }
+                                        FluentAccentButton(
+                                            onClick = onPlayAll,
+                                            enabled = playAllEnabled,
+                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 7.dp),
+                                        ) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                            ) {
+                                                FluentIcon(
+                                                    imageVector = FluentIcons.Play,
+                                                    contentDescription = null,
+                                                    tint = colors.onAccent,
+                                                    modifier = Modifier.size(13.dp),
+                                                )
+                                                FluentText("播放全部", style = FluentTheme.typography.caption, color = colors.onAccent)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            // Main profile title & subtitle block (solid mica backing, measured for exact handoff)
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(colors.micaBase)
+                                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                FluentText(
+                                    text = title,
+                                    style = FluentTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold, fontSize = 24.sp),
+                                    color = colors.textPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.onGloballyPositioned { coords ->
+                                        mainTitleTopInItem0Px = coords.positionInParent().y +
+                                            with(density) { (baseBannerHeightDp - avatarOverlapDp + avatarSizeDp + 10.dp).toPx() }
+                                        mainTitleHeightPx = coords.size.height.toFloat()
+                                    },
+                                )
+                                if (subtitle.isNotBlank()) {
+                                    FluentText(
+                                        text = subtitle,
+                                        style = FluentTheme.typography.caption,
+                                        color = colors.textSecondary,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // Latest / Featured Song Card directly below profile info
+                    if (featuredSong != null) {
+                        item(key = "featured_song") {
+                            FluentCard(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 6.dp),
+                                onClick = { onPlayFeaturedSong(featuredSong) },
+                                contentPadding = PaddingValues(12.dp),
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                ) {
+                                    NcmArtworkThumbnail(
+                                        url = featuredSong.artworkUrl,
+                                        size = 52.dp,
+                                        cornerRadius = 8.dp,
+                                        lowRes = false,
+                                    )
+                                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        FluentBadge(featuredSongLabel)
+                                        FluentText(
+                                            text = featuredSong.name,
+                                            style = FluentTheme.typography.bodyStrong,
+                                            color = colors.textPrimary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        FluentText(
+                                            text = listOfNotNull(
+                                                featuredSong.artists.takeIf { it.isNotBlank() },
+                                                featuredSong.album.takeIf { it.isNotBlank() },
+                                            ).joinToString(" · "),
+                                            style = FluentTheme.typography.caption,
+                                            color = colors.textSecondary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .size(38.dp)
+                                            .clip(CircleShape)
+                                            .background(colors.accent),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        FluentIcon(
+                                            imageVector = FluentIcons.Play,
+                                            contentDescription = "播放",
+                                            tint = colors.onAccent,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Tabs row
+                    item(key = "tabs_and_actions") {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 8.dp),
+                        ) {
+                            FluentPivotTabs(
+                                tabs = tabs,
+                                selectedIndex = selectedTab,
+                                onSelect = onSelectTab,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+                    }
+
+                    tabContent()
+                }
+
+                // Layer 3: ALWAYS-ON-TOP fixed floating top bar (zIndex = 3f)
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .fillMaxWidth()
+                        .zIndex(3f)
+                        .statusBarsPadding()
+                        .height(56.dp)
+                        .padding(horizontal = 12.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxSize(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        // Fixed circular dark translucent Back button
+                        Box(
+                            modifier = Modifier
+                                .size(36.dp)
+                                .clip(CircleShape)
+                                .background(Color.Black.copy(alpha = 0.44f), CircleShape)
+                                .clickable(onClick = onBack),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            FluentIcon(
+                                imageVector = FluentIcons.ArrowLeft,
+                                contentDescription = "返回",
+                                tint = Color.White,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+
+                        // Sticky compact title (slides up from bottom edge in lockstep with body title disappearing)
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clipToBounds(),
+                            contentAlignment = Alignment.CenterStart,
+                        ) {
+                            if (metrics.titleHandoffProgress > 0.01f) {
+                                Column(
+                                    modifier = Modifier.graphicsLayer {
+                                        alpha = metrics.titleHandoffProgress
+                                        translationY = metrics.stickyTitleTranslationYPx
+                                    },
+                                ) {
+                                    FluentText(
+                                        text = title,
+                                        style = FluentTheme.typography.bodyStrong.copy(fontSize = 15.5.sp, fontWeight = FontWeight.Bold),
+                                        color = Color.White,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    val subLine = stickySubtitle.ifBlank { subtitle }
+                                    if (subLine.isNotBlank()) {
+                                        FluentText(
+                                            text = subLine,
+                                            style = FluentTheme.typography.badge.copy(fontSize = 11.sp),
+                                            color = Color.White.copy(alpha = 0.80f),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                }
                             }
                         }
 
-                        // Small overlapping avatar badge visible in full-bleed mode (fades out cleanly as hero shrinks into card)
-                        if (spClamped < 0.96f) {
-                            val avShape = if (entityShape == EntityShape.CIRCLE) CircleShape else RoundedCornerShape(12.dp)
+                        // Fixed circular dark translucent Right action button
+                        Box(
+                            modifier = Modifier
+                                .size(36.dp)
+                                .clip(CircleShape)
+                                .background(Color.Black.copy(alpha = 0.44f), CircleShape)
+                                .clickable(enabled = playAllEnabled, onClick = onPlayAll),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            FluentIcon(
+                                imageVector = FluentIcons.Play,
+                                contentDescription = "播放全部",
+                                tint = Color.White.copy(alpha = if (playAllEnabled) 1f else 0.45f),
+                                modifier = Modifier.size(17.dp),
+                            )
+                        }
+                    }
+
+                    // Pull-down centered circular loading indicator pill
+                    val spinnerAlpha = if (isPullRefreshing) 1f else metrics.pullIndicatorAlpha
+                    if (spinnerAlpha > 0.02f) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.Center)
+                                .size(34.dp)
+                                .graphicsLayer { alpha = spinnerAlpha }
+                                .clip(CircleShape)
+                                .background(Color.Black.copy(alpha = 0.56f), CircleShape),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            val drawAngle = if (isPullRefreshing || metrics.pullIndicatorSpinning) spinAngle else spinnerAlpha * 240f
+                            Canvas(modifier = Modifier.size(18.dp)) {
+                                drawArc(
+                                    color = Color.White.copy(alpha = 0.28f),
+                                    startAngle = 0f,
+                                    sweepAngle = 360f,
+                                    useCenter = false,
+                                    style = Stroke(width = 2.2.dp.toPx(), cap = StrokeCap.Round),
+                                    size = Size(size.width, size.height),
+                                )
+                                drawArc(
+                                    color = Color.White,
+                                    startAngle = drawAngle,
+                                    sweepAngle = 110f,
+                                    useCenter = false,
+                                    style = Stroke(width = 2.2.dp.toPx(), cap = StrokeCap.Round),
+                                    size = Size(size.width, size.height),
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Optional centered card preview lightbox when tapping the avatar
+                AnimatedVisibility(
+                    visible = showcaseMode,
+                    enter = fadeIn(tween(200)),
+                    exit = fadeOut(tween(180)),
+                    modifier = Modifier.zIndex(4f),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(Color.Black.copy(alpha = 0.78f))
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                onClick = { showcaseMode = false },
+                            ),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(14.dp),
+                        ) {
                             Box(
                                 modifier = Modifier
-                                    .offset {
-                                        IntOffset(
-                                            with(density) { 18.dp.toPx() }.roundToInt(),
-                                            with(density) { 190.dp.toPx() }.roundToInt(),
-                                        )
-                                    }
-                                    .size(72.dp)
-                                    .graphicsLayer {
-                                        alpha = (1f - spClamped * 1.4f).coerceIn(0f, 1f)
-                                        val s = 1f - 0.16f * spClamped
-                                        scaleX = s
-                                        scaleY = s
-                                    }
-                                    .shadow(10.dp, avShape)
+                                    .size(230.dp)
+                                    .shadow(24.dp, avShape)
                                     .clip(avShape)
                                     .background(colors.accentContainer)
-                                    .border(2.dp, Color.White.copy(alpha = 0.65f), avShape),
+                                    .border(2.dp, Color.White.copy(alpha = 0.4f), avShape),
                                 contentAlignment = Alignment.Center,
                             ) {
                                 if (showcaseBitmapDisplay != null) {
                                     Image(
                                         bitmap = showcaseBitmapDisplay.asImageBitmap(),
-                                        contentDescription = "点击切换封面展示",
+                                        contentDescription = title,
                                         contentScale = ContentScale.Crop,
                                         modifier = Modifier.fillMaxSize(),
                                     )
@@ -343,242 +774,22 @@ fun NcmEntityFullScreenScaffold(
                                         imageVector = if (entityShape == EntityShape.CIRCLE) FluentIcons.MusicNote else FluentIcons.Album,
                                         contentDescription = null,
                                         tint = colors.accent,
-                                        modifier = Modifier.size(30.dp),
+                                        modifier = Modifier.size(64.dp),
                                     )
                                 }
                             }
-                        }
-
-                        // Top breadcrumb bar (smoothly swaps chrome tint from white-on-hero to adaptive-on-mica)
-                        val barTextColor = lerp(Color.White.copy(alpha = 0.92f), colors.textSecondary, spClamped)
-                        val barBtnBg = lerp(Color.Black.copy(alpha = 0.30f), colors.controlFill, spClamped)
-                        val barBtnTint = lerp(Color.White, colors.textPrimary, spClamped)
-                        Row(
-                            modifier = Modifier
-                                .align(Alignment.TopCenter)
-                                .fillMaxWidth()
-                                .statusBarsPadding()
-                                .padding(horizontal = 14.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            FluentSubtleIconButton(
-                                onClick = onBack,
-                                imageVector = FluentIcons.ArrowLeft,
-                                contentDescription = "返回",
-                                tint = barBtnTint,
-                                containerColor = barBtnBg,
-                                size = 36.dp,
-                                iconSize = 18.dp,
-                            )
-                            FluentText(
-                                text = "$parentLabel > $childLabel",
-                                style = FluentTheme.typography.bodyStrong,
-                                color = barTextColor,
-                                modifier = Modifier.weight(1f),
-                            )
-                            if (spClamped > 0.1f) {
-                                Box(modifier = Modifier.graphicsLayer { alpha = spClamped }) {
-                                    FluentBadge(
-                                        text = "点击恢复铺满头图",
-                                        containerColor = colors.controlFill,
-                                        contentColor = colors.textSecondary,
-                                    )
-                                }
-                            }
-                        }
-
-                        // Continuously interpolated Title & Subtitle (left-beside-avatar → centered below card)
-                        val textStartDp = (104f + (20f - 104f) * spClamped).dp
-                        val textEndDp = 20.dp
-                        val textTopDp = (198f + (292f - 198f) * spClamped).dp
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(start = textStartDp, end = textEndDp, top = textTopDp),
-                            horizontalAlignment = if (spClamped > 0.55f) Alignment.CenterHorizontally else Alignment.Start,
-                            verticalArrangement = Arrangement.spacedBy(3.dp),
-                        ) {
                             FluentText(
                                 text = title,
-                                style = FluentTheme.typography.titleLarge.copy(
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = (24f + (22f - 24f) * spClamped).sp,
-                                    textAlign = if (spClamped > 0.55f) TextAlign.Center else TextAlign.Start,
-                                ),
-                                color = colors.textPrimary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
+                                style = FluentTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold, textAlign = TextAlign.Center),
+                                color = Color.White,
                             )
-                            if (subtitle.isNotBlank()) {
-                                FluentText(
-                                    text = subtitle,
-                                    style = FluentTheme.typography.caption.copy(
-                                        textAlign = if (spClamped > 0.55f) TextAlign.Center else TextAlign.Start,
-                                    ),
-                                    color = colors.textSecondary,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
+                            FluentBadge(
+                                text = "点击任意处关闭",
+                                containerColor = Color.White.copy(alpha = 0.16f),
+                                contentColor = Color.White.copy(alpha = 0.90f),
+                            )
                         }
                     }
-                }
-
-                // Latest / Featured Song Card directly below Hero
-                if (featuredSong != null) {
-                    item(key = "featured_song") {
-                        FluentCard(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 6.dp),
-                            onClick = { onPlayFeaturedSong(featuredSong) },
-                            contentPadding = PaddingValues(12.dp),
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            ) {
-                                NcmArtworkThumbnail(
-                                    url = featuredSong.artworkUrl,
-                                    size = 52.dp,
-                                    cornerRadius = 8.dp,
-                                    lowRes = false,
-                                )
-                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                    FluentBadge(featuredSongLabel)
-                                    FluentText(
-                                        text = featuredSong.name,
-                                        style = FluentTheme.typography.bodyStrong,
-                                        color = colors.textPrimary,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                    FluentText(
-                                        text = listOfNotNull(
-                                            featuredSong.artists.takeIf { it.isNotBlank() },
-                                            featuredSong.album.takeIf { it.isNotBlank() },
-                                        ).joinToString(" · "),
-                                        style = FluentTheme.typography.caption,
-                                        color = colors.textSecondary,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
-                                Box(
-                                    modifier = Modifier
-                                        .size(38.dp)
-                                        .clip(CircleShape)
-                                        .background(colors.accent),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    FluentIcon(
-                                        imageVector = FluentIcons.Play,
-                                        contentDescription = "播放",
-                                        tint = colors.onAccent,
-                                        modifier = Modifier.size(18.dp),
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-
-                // Tabs + Right-side Follow & Play All actions
-                item(key = "tabs_and_actions") {
-                    FlowRow(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 8.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        FluentPivotTabs(
-                            tabs = tabs,
-                            selectedIndex = selectedTab,
-                            onSelect = onSelectTab,
-                            modifier = Modifier.weight(1f).fillMaxWidth(0.56f),
-                        )
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            FluentStandardButton(
-                                onClick = onToggleFollow,
-                                backgroundColor = if (isFollowed) colors.accentContainer else colors.controlFill,
-                                borderColor = if (isFollowed) colors.accent.copy(alpha = 0.5f) else colors.controlStroke,
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 7.dp),
-                            ) {
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    FluentIcon(
-                                        imageVector = if (isFollowed) FluentIcons.HeartFilled else FluentIcons.Heart,
-                                        contentDescription = null,
-                                        tint = if (isFollowed) colors.accent else colors.textPrimary,
-                                        modifier = Modifier.size(14.dp),
-                                    )
-                                    FluentText(
-                                        text = if (isFollowed) followedLabel else followLabel,
-                                        style = FluentTheme.typography.caption,
-                                        color = if (isFollowed) colors.accent else colors.textPrimary,
-                                    )
-                                }
-                            }
-                            FluentAccentButton(
-                                onClick = onPlayAll,
-                                enabled = playAllEnabled,
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 7.dp),
-                            ) {
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    FluentIcon(
-                                        imageVector = FluentIcons.Play,
-                                        contentDescription = null,
-                                        tint = colors.onAccent,
-                                        modifier = Modifier.size(13.dp),
-                                    )
-                                    FluentText("播放全部", style = FluentTheme.typography.caption, color = colors.onAccent)
-                                }
-                            }
-                        }
-                    }
-                }
-
-                tabContent()
-            }
-
-            // Collapsed floating breadcrumb bar when scrolled past hero
-            val topAlpha by animateFloatAsState(
-                targetValue = if (collapseProgress > 0.72f && !showcaseMode) 1f else 0f,
-                label = "collapsedEntityHeaderAlpha",
-            )
-            if (topAlpha > 0.02f) {
-                Row(
-                    modifier = Modifier
-                        .align(Alignment.TopCenter)
-                        .fillMaxWidth()
-                        .graphicsLayer { alpha = topAlpha }
-                        .background(colors.flyoutSurface.copy(alpha = 0.94f))
-                        .statusBarsPadding()
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    FluentSubtleIconButton(
-                        onClick = onBack,
-                        imageVector = FluentIcons.ArrowLeft,
-                        contentDescription = "返回",
-                        tint = colors.textPrimary,
-                        size = 34.dp,
-                        iconSize = 18.dp,
-                    )
-                    FluentText(
-                        text = "$parentLabel > $title",
-                        style = FluentTheme.typography.bodyStrong,
-                        color = colors.textPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
-                    )
                 }
             }
         }
@@ -638,6 +849,7 @@ fun ArtistDetailScreen(
         colorSchemeModeIndex = colorSchemeModeIndex,
         previewBitmap = previewBitmap,
         initialShowcaseMode = initialShowcaseMode,
+        stickySubtitle = "${detail.artist.musicSize} 首单曲 · ${detail.artist.albumSize} 张专辑",
         modifier = modifier,
     ) {
         when (selectedTab) {
@@ -761,6 +973,7 @@ fun AlbumDetailScreen(
         colorSchemeModeIndex = colorSchemeModeIndex,
         previewBitmap = previewBitmap,
         initialShowcaseMode = initialShowcaseMode,
+        stickySubtitle = "${detail.songs.size} 首曲目",
         modifier = modifier,
     ) {
         when (selectedTab) {
@@ -894,6 +1107,7 @@ fun UserDetailScreen(
         colorSchemeModeIndex = colorSchemeModeIndex,
         previewBitmap = previewBitmap,
         initialShowcaseMode = initialShowcaseMode,
+        stickySubtitle = "${detail.playlists.size} 个歌单",
         modifier = modifier,
     ) {
         when (selectedTab) {

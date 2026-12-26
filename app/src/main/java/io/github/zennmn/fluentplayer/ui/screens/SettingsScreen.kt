@@ -253,10 +253,14 @@ fun SettingsScreen(
 
     // Phone portrait: global WinUI 3 / FluentAvalonia shell with collapsible Figure 4 <-> Figure 5 hero header
     var manualCollapsed by remember(selectedCategory, state.heroDefaultCollapsed) { mutableStateOf(state.heroDefaultCollapsed) }
+    val rootListState = androidx.compose.foundation.lazy.rememberLazyListState()
     val detailScrollState = rememberScrollState()
     val scrollCollapse = if (selectedCategory != null) {
         (detailScrollState.value / 180f).coerceIn(0f, 1f)
-    } else 0f
+    } else {
+        if (rootListState.firstVisibleItemIndex > 0) 1f
+        else (rootListState.firstVisibleItemScrollOffset / 180f).coerceIn(0f, 1f)
+    }
     val activeCollapseProgress = if (manualCollapsed) 1f else scrollCollapse
 
     Column(modifier = modifier.fillMaxSize()) {
@@ -306,6 +310,7 @@ fun SettingsScreen(
         ) { activeCat ->
             if (activeCat == null) {
                 LazyColumn(
+                    state = rootListState,
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(top = 8.dp, bottom = bottomPad),
                     verticalArrangement = Arrangement.spacedBy(8.dp),

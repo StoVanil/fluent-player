@@ -90,6 +90,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
@@ -140,6 +141,7 @@ import io.github.zennmn.fluentplayer.ui.components.fluentCrossfadeTransition
 import io.github.zennmn.fluentplayer.ui.components.fluentPressSpringScale
 import io.github.zennmn.fluentplayer.ui.components.fluentTabSlideTransition
 import io.github.zennmn.fluentplayer.ui.components.lerpMorphRect
+import io.github.zennmn.fluentplayer.ui.components.normalizeRootRectToLocal
 import io.github.zennmn.fluentplayer.ui.components.profile
 import io.github.zennmn.fluentplayer.ui.components.rememberAnimatedSliderFraction
 import io.github.zennmn.fluentplayer.ui.theme.FluentIcons
@@ -184,6 +186,9 @@ fun NowPlayingDrawer(
     onOpenArtist: () -> Unit = {},
     onOpenAlbum: () -> Unit = {},
     miniArtworkRect: Rect? = null,
+    miniTitleRect: Rect? = null,
+    miniTitleColor: Color = Color.White,
+    miniSubtitleColor: Color = Color.White.copy(alpha = 0.72f),
     externalDragOffsetPx: Float = 0f,
     isExternalDragging: Boolean = false,
     externalReleaseVelocityY: Float = 0f,
@@ -343,7 +348,12 @@ fun NowPlayingDrawer(
         }
     }
 
-    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+    var drawerOriginInRoot by remember { mutableStateOf(Offset.Zero) }
+    BoxWithConstraints(
+        modifier = Modifier
+            .fillMaxSize()
+            .onGloballyPositioned { drawerOriginInRoot = it.positionInRoot() },
+    ) {
         val containerW = maxWidth
         val containerH = maxHeight
         val screenHeightPx = with(density) { containerH.toPx() }.coerceAtLeast(1f)
@@ -432,23 +442,37 @@ fun NowPlayingDrawer(
         val topShiftPx = with(density) { 8.dp.toPx() }
         val bottomShiftPx = with(density) { 12.dp.toPx() }
         val drawerCornerDp = (22f * (1f - expandProgress)).dp
-        var activeCoverRootRect by remember { mutableStateOf<Rect?>(null) }
-        var activeCoverCornerDp by remember { mutableFloatStateOf(12f) }
-        val hideMorphArtwork = miniArtworkRect != null && expandProgress in 0.01f..0.97f
+        var activeCoverLocalMorph by remember { mutableStateOf<MorphRect?>(null) }
+        var activeTitleLocalMorph by remember { mutableStateOf<MorphRect?>(null) }
+        var activeTitleSp by remember { mutableFloatStateOf(22f) }
+        var activeArtistSp by remember { mutableFloatStateOf(14f) }
+        val hideMorphArtwork = miniArtworkRect != null && expandProgress in 0.005f..0.985f
         val updateCoverRect: (Rect, Float) -> Unit = { rect, corner ->
             if (rect.width > 1f && rect.height > 1f) {
-                if (expandProgress >= 0.96f) {
-                    activeCoverRootRect = rect
-                    activeCoverCornerDp = corner
-                } else if (activeCoverRootRect == null) {
-                    activeCoverRootRect = Rect(
-                        rect.left,
-                        rect.top - effectiveOffsetY,
-                        rect.right,
-                        rect.bottom - effectiveOffsetY,
-                    )
-                    activeCoverCornerDp = corner
+                val local = normalizeRootRectToLocal(
+                    left = rect.left,
+                    top = rect.top,
+                    right = rect.right,
+                    bottom = rect.bottom,
+                    containerOriginX = drawerOriginInRoot.x,
+                    containerOriginY = drawerOriginInRoot.y + effectiveOffsetY,
+                    cornerDp = corner,
+                )
+                if (expandProgress >= 0.96f || activeCoverLocalMorph == null) {
+                    activeCoverLocalMorph = local
                 }
+            }
+        }
+        val updateCoverMorphDirect: (MorphRect) -> Unit = { morph ->
+            if (morph.width > 1f && morph.height > 1f) {
+                activeCoverLocalMorph = morph
+            }
+        }
+        val updateTitleMorphDirect: (MorphRect, Float, Float) -> Unit = { morph, tSp, aSp ->
+            if (morph.width > 1f && morph.height > 1f) {
+                activeTitleLocalMorph = morph
+                activeTitleSp = tSp
+                activeArtistSp = aSp
             }
         }
 
@@ -461,9 +485,6 @@ fun NowPlayingDrawer(
                 .clip(RoundedCornerShape(topStart = drawerCornerDp, topEnd = drawerCornerDp))
                 .graphicsLayer {
                     alpha = backdropAlpha.coerceAtLeast(0.18f)
-                    val s = 0.96f + 0.04f * expandProgress
-                    scaleX = s
-                    scaleY = s
                 },
         ) {
             // Live blur source driven by the 3 configurable playback background engines
@@ -804,6 +825,8 @@ fun NowPlayingDrawer(
                         onCopyLyricLine = { primary, trans -> viewModel.copyLyricLine(context, primary, trans) },
                         hideCoverForMorph = hideMorphArtwork,
                         onCoverBoundsChanged = updateCoverRect,
+                        onCoverMorphChanged = updateCoverMorphDirect,
+                        onTitleMorphChanged = updateTitleMorphDirect,
                         modifier = Modifier
                             .fillMaxSize()
                             .pullDownToDismiss(onPullDrag, onPullRelease),
@@ -834,7 +857,7 @@ fun NowPlayingDrawer(
                         label = "classicSharedArtScale",
                     )
 
-                    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                                    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
                         val fullW = maxWidth
                         val fullH = maxHeight
                         val fullWPx = with(density) { fullW.toPx() }
@@ -863,6 +886,23 @@ fun NowPlayingDrawer(
                             cornerDp = 6f,
                         )
                         val currentCoverRect = lerpMorphRect(albumRect, lyricsRect, tabMorph)
+                        val metaLeftPx = with(density) { (24f + (78f - 24f) * tabMorph).dp.toPx() }
+                        val metaRightPx = with(density) { (24f + (26f - 24f) * tabMorphClamped).dp.toPx() }
+                        val metaTopPx = with(density) {
+                            (albumMetaTopDp.value + ((topReserveDp + 10.dp).value - albumMetaTopDp.value) * tabMorph).dp.toPx()
+                        }
+                        val metaWidthPx = (fullWPx - metaLeftPx - metaRightPx).coerceAtLeast(120f)
+                        val metaHeightPx = with(density) { (58f - 14f * tabMorphClamped).dp.toPx() }
+                        val titleSizeSpFloat = 22f + (15f - 22f) * tabMorphClamped
+                        val artistSizeSpFloat = 14f + (12f - 14f) * tabMorphClamped
+                        LaunchedEffect(currentCoverRect, metaLeftPx, metaTopPx, metaWidthPx, metaHeightPx, titleSizeSpFloat, artistSizeSpFloat) {
+                            updateCoverMorphDirect(currentCoverRect)
+                            updateTitleMorphDirect(
+                                MorphRect(metaLeftPx, metaTopPx, metaWidthPx, metaHeightPx, 0f),
+                                titleSizeSpFloat,
+                                artistSizeSpFloat,
+                            )
+                        }
 
                         // Layer A: Lyrics surface glides up smoothly and strictly honors measured control bounds
                         if (tabMorphClamped > 0.01f) {
@@ -952,16 +992,11 @@ fun NowPlayingDrawer(
                         }
 
                         // Layer C: SINGLE shared Track Metadata + Actions morphing from below-cover to inside Lyrics Header
-                        val metaAlpha = 1f - tabMorphClamped + tabMorphClamped * chromeAlpha
+                        val metaAlpha = (if (hideMorphArtwork && miniTitleRect != null) 0f else 1f) * (1f - tabMorphClamped + tabMorphClamped * chromeAlpha)
                         if (metaAlpha > 0.01f) {
-                            val metaLeftPx = with(density) { (24f + (78f - 24f) * tabMorph).dp.toPx() }
-                            val metaRightPx = with(density) { (24f + (26f - 24f) * tabMorphClamped).dp.toPx() }
-                            val metaTopPx = with(density) {
-                                (albumMetaTopDp.value + ((topReserveDp + 10.dp).value - albumMetaTopDp.value) * tabMorph).dp.toPx()
-                            }
-                            val metaWidthDp = with(density) { (fullWPx - metaLeftPx - metaRightPx).coerceAtLeast(120f).toDp() }
-                            val titleSizeSp = (22f + (15f - 22f) * tabMorphClamped).sp
-                            val artistSizeSp = (14f + (12f - 14f) * tabMorphClamped).sp
+                            val metaWidthDp = with(density) { metaWidthPx.toDp() }
+                            val titleSizeSp = titleSizeSpFloat.sp
+                            val artistSizeSp = artistSizeSpFloat.sp
                             Box(
                                 modifier = Modifier
                                     .offset { IntOffset(metaLeftPx.roundToInt(), metaTopPx.roundToInt()) }
@@ -1194,54 +1229,92 @@ fun NowPlayingDrawer(
             }
         }
 
-        // Continuous shared-element artwork flying between MiniPlayer thumbnail and NowPlaying cover
-        if (hideMorphArtwork && artwork != null && miniArtworkRect != null) {
+        // Continuous pixel-exact shared-element Cover + Title flying between MiniPlayer & NowPlaying
+        if (hideMorphArtwork && miniArtworkRect != null) {
             val fallbackSizePx = with(density) { minOf(containerW * 0.68f, containerH * 0.34f).toPx() }
             val fallbackLeft = (with(density) { containerW.toPx() } - fallbackSizePx) * 0.5f
             val fallbackTop = with(density) { 128.dp.toPx() }
-            val targetRect = activeCoverRootRect ?: Rect(
-                fallbackLeft,
-                fallbackTop,
-                fallbackLeft + fallbackSizePx,
-                fallbackTop + fallbackSizePx,
-            )
-            val startMorph = MorphRect(
+            val startCover = normalizeRootRectToLocal(
                 left = miniArtworkRect.left,
                 top = miniArtworkRect.top,
-                width = miniArtworkRect.width,
-                height = miniArtworkRect.height,
+                right = miniArtworkRect.right,
+                bottom = miniArtworkRect.bottom,
+                containerOriginX = drawerOriginInRoot.x,
+                containerOriginY = drawerOriginInRoot.y,
                 cornerDp = 6f,
             )
-            val endMorph = MorphRect(
-                left = targetRect.left,
-                top = targetRect.top,
-                width = targetRect.width,
-                height = targetRect.height,
-                cornerDp = activeCoverCornerDp,
+            val endCover = activeCoverLocalMorph ?: MorphRect(
+                left = fallbackLeft,
+                top = fallbackTop,
+                width = fallbackSizePx,
+                height = fallbackSizePx,
+                cornerDp = 12f,
             )
-            val flying = lerpMorphRect(startMorph, endMorph, expandProgress)
-            val cornerDp = flying.cornerDp.dp
-            Box(
-                modifier = Modifier
-                    .offset { IntOffset(flying.left.roundToInt(), flying.top.roundToInt()) }
-                    .size(
-                        width = with(density) { flying.width.toDp() },
-                        height = with(density) { flying.height.toDp() },
+            val flyingCover = lerpMorphRect(startCover, endCover, expandProgress)
+            val cornerDp = flyingCover.cornerDp.dp
+            if (artwork != null) {
+                Box(
+                    modifier = Modifier
+                        .offset { IntOffset(flyingCover.left.roundToInt(), flyingCover.top.roundToInt()) }
+                        .size(
+                            width = with(density) { flyingCover.width.toDp() },
+                            height = with(density) { flyingCover.height.toDp() },
+                        )
+                        .shadow(
+                            elevation = (14f * expandProgress).dp,
+                            shape = RoundedCornerShape(cornerDp),
+                            ambientColor = seed.copy(alpha = 0.42f),
+                            spotColor = seed.copy(alpha = 0.42f),
+                        )
+                        .clip(RoundedCornerShape(cornerDp)),
+                ) {
+                    Image(
+                        bitmap = artwork.asImageBitmap(),
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
                     )
-                    .shadow(
-                        elevation = (12f * expandProgress).dp,
-                        shape = RoundedCornerShape(cornerDp),
-                        ambientColor = seed.copy(alpha = 0.42f),
-                        spotColor = seed.copy(alpha = 0.42f),
-                    )
-                    .clip(RoundedCornerShape(cornerDp)),
-            ) {
-                Image(
-                    bitmap = artwork.asImageBitmap(),
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize(),
+                }
+            }
+
+            // Flying Title + Artist synced directly with Cover expansion
+            val targetTitle = activeTitleLocalMorph
+            if (miniTitleRect != null && targetTitle != null && currentTrack != null) {
+                val startTitle = normalizeRootRectToLocal(
+                    left = miniTitleRect.left,
+                    top = miniTitleRect.top,
+                    right = miniTitleRect.right,
+                    bottom = miniTitleRect.bottom,
+                    containerOriginX = drawerOriginInRoot.x,
+                    containerOriginY = drawerOriginInRoot.y,
+                    cornerDp = 0f,
                 )
+                val flyingTitle = lerpMorphRect(startTitle, targetTitle, expandProgress)
+                val tSp = (14f + (activeTitleSp - 14f) * expandProgress).sp
+                val aSp = (12f + (activeArtistSp - 12f) * expandProgress).sp
+                val tColor = lerp(miniTitleColor, Color.White, expandProgress.coerceIn(0f, 1f))
+                val aColor = lerp(miniSubtitleColor, Color.White.copy(alpha = 0.78f), expandProgress.coerceIn(0f, 1f))
+                Column(
+                    modifier = Modifier
+                        .offset { IntOffset(flyingTitle.left.roundToInt(), flyingTitle.top.roundToInt()) }
+                        .width(with(density) { flyingTitle.width.toDp() }),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    FluentText(
+                        text = currentTrack.displayTitle,
+                        style = FluentTheme.typography.bodyStrong.copy(fontSize = tSp),
+                        color = tColor,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    FluentText(
+                        text = currentTrack.displayArtist,
+                        style = FluentTheme.typography.caption.copy(fontSize = aSp),
+                        color = aColor,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
         }
         }

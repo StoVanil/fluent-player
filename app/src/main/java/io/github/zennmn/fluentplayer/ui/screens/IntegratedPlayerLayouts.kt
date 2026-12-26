@@ -41,6 +41,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -133,6 +134,8 @@ fun IntegratedPortraitPlayerBody(
     onCopyLyricLine: (String, String) -> Unit,
     hideCoverForMorph: Boolean = false,
     onCoverBoundsChanged: ((Rect, Float) -> Unit)? = null,
+    onCoverMorphChanged: ((MorphRect) -> Unit)? = null,
+    onTitleMorphChanged: ((MorphRect, Float, Float) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val curvePreset = LocalMotionCurvePreset.current
@@ -215,6 +218,21 @@ fun IntegratedPortraitPlayerBody(
             cornerDp = 8f,
         )
         val currentRect = lerpMorphRect(minimalRect, integratedRect, styleMorph)
+        val startPadDp = 24f + (80f - 24f) * styleMorphClamped
+        val endPadDp = 24f + (22f - 24f) * styleMorphClamped
+        val titleSizeSpFloat = 22f + (16f - 22f) * styleMorphClamped
+        val artistSizeSpFloat = 14f + (12f - 14f) * styleMorphClamped
+        LaunchedEffect(currentRect, fullWPx, metaTopPx, startPadDp, endPadDp, titleSizeSpFloat, artistSizeSpFloat) {
+            onCoverMorphChanged?.invoke(currentRect)
+            val mLeft = with(density) { startPadDp.dp.toPx() }
+            val mRight = with(density) { (endPadDp + 44f).dp.toPx() }
+            val mWidth = (fullWPx - mLeft - mRight).coerceAtLeast(100f)
+            onTitleMorphChanged?.invoke(
+                MorphRect(mLeft, metaTopPx + with(density) { 10.dp.toPx() }, mWidth, with(density) { 46.dp.toPx() }, 0f),
+                titleSizeSpFloat,
+                artistSizeSpFloat,
+            )
+        }
 
         // Layer 1: Lyrics surface smoothly glides up & fades in
         if (styleMorphClamped > 0.01f) {
@@ -300,10 +318,10 @@ fun IntegratedPortraitPlayerBody(
 
         // Layer 3: Single unified song metadata row (ZERO if/else jump; smoothly shifts right for incoming cover)
         if (chromeAlpha > 0.01f) {
-            val startPad = (24f + (80f - 24f) * styleMorphClamped).dp
-            val endPad = (24f + (22f - 24f) * styleMorphClamped).dp
-            val titleSizeSp = (22f + (16f - 22f) * styleMorphClamped).sp
-            val artistSizeSp = (14f + (12f - 14f) * styleMorphClamped).sp
+            val startPad = startPadDp.dp
+            val endPad = endPadDp.dp
+            val titleSizeSp = titleSizeSpFloat.sp
+            val artistSizeSp = artistSizeSpFloat.sp
             Row(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
@@ -317,6 +335,7 @@ fun IntegratedPortraitPlayerBody(
                 Column(
                     modifier = Modifier
                         .weight(1f)
+                        .graphicsLayer { alpha = if (hideCoverForMorph) 0f else 1f }
                         .clickable {
                             if (layoutStyle == PlayerLayoutStyle.LYRICS_INTEGRATED) {
                                 onSwitchLayout(PlayerLayoutStyle.MINIMAL_COVER)

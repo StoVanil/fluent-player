@@ -20,12 +20,17 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import kotlinx.coroutines.android.awaitFrame
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
@@ -381,11 +386,13 @@ private fun FluentPlayerApp(
     var showViperSheet by remember { mutableStateOf(false) }
     var showQualitySheet by remember { mutableStateOf(false) }
     var miniArtworkRect by remember { mutableStateOf<Rect?>(null) }
+    var miniTitleRect by remember { mutableStateOf<Rect?>(null) }
     var miniDragOffsetPx by remember { mutableFloatStateOf(0f) }
     var isMiniDragging by remember { mutableStateOf(false) }
     var miniReleaseVelocityY by remember { mutableFloatStateOf(0f) }
     var miniReleaseNonce by remember { mutableIntStateOf(0) }
     var playerExpandProgress by remember { mutableFloatStateOf(0f) }
+    var openedDetailBehindPlayer by remember { mutableStateOf(false) }
     var showListeningStatsSheet by remember { mutableStateOf(false) }
     var showSleepTimerSheet by remember { mutableStateOf(false) }
     var showDownloadManageSheet by remember { mutableStateOf(false) }
@@ -565,8 +572,9 @@ private fun FluentPlayerApp(
                                         viewModel = viewModel,
                                         hazeState = mainHazeState,
                                         blurTarget = mainBlurTarget,
-                                        hideArtwork = playerExpandProgress in 0.01f..0.97f,
+                                        hideArtwork = playerExpandProgress in 0.005f..0.985f,
                                         onArtworkBoundsChanged = { miniArtworkRect = it },
+                                        onTitleBoundsChanged = { miniTitleRect = it },
                                         onExpand = { isPlayerExpanded = true },
                                         onOpenQueue = { showQueueSheet = true },
                                         onOpenOnlineLyrics = { showOnlineLyricsSheet = true },
@@ -658,8 +666,9 @@ private fun FluentPlayerApp(
                                             state = state,
                                             hazeState = mainHazeState,
                                             blurTarget = mainBlurTarget,
-                                            hideArtwork = playerExpandProgress in 0.01f..0.97f,
+                                            hideArtwork = playerExpandProgress in 0.005f..0.985f,
                                             onArtworkBoundsChanged = { miniArtworkRect = it },
+                                            onTitleBoundsChanged = { miniTitleRect = it },
                                             onExpand = { isPlayerExpanded = true },
                                             onTogglePlayPause = { viewModel.togglePlayPause() },
                                             onSkipNext = { viewModel.skipNext() },
@@ -764,7 +773,7 @@ private fun FluentPlayerApp(
                                         state = state,
                                         hazeState = mainHazeState,
                                         blurTarget = mainBlurTarget,
-                                        hideArtwork = playerExpandProgress in 0.01f..0.97f,
+                                        hideArtwork = playerExpandProgress in 0.005f..0.985f,
                                         containerAlpha = (1f - (playerExpandProgress * 2.2f).coerceIn(0f, 1f)),
                                         onExpand = { isPlayerExpanded = true },
                                         onTogglePlayPause = { viewModel.togglePlayPause() },
@@ -772,6 +781,7 @@ private fun FluentPlayerApp(
                                         onSkipPrevious = { viewModel.skipPrevious() },
                                         onOpenQueue = { showQueueSheet = true },
                                         onArtworkBoundsChanged = { miniArtworkRect = it },
+                                        onTitleBoundsChanged = { miniTitleRect = it },
                                         onVerticalSwipeDrag = { dy ->
                                             isMiniDragging = true
                                             miniDragOffsetPx = (miniDragOffsetPx + dy).coerceAtMost(0f)
@@ -898,7 +908,8 @@ private fun FluentPlayerApp(
                         }
                     }
 
-                    // Full-screen Artist / Album / User Hero Detail Pages with WinUI 3 drill transition
+                    // Full-screen Artist / Album / User Hero Detail Pages:
+                    // When opened while NowPlaying is visible, mount IMMEDIATELY behind it and smoothly collapse NowPlaying!
                     val selArtist = state.ncmSelectedArtist
                     val selAlbum = state.ncmSelectedAlbum
                     val selUser = state.ncmSelectedUser
@@ -908,13 +919,42 @@ private fun FluentPlayerApp(
                         selUser != null -> ActiveEntityDetail.User(selUser)
                         else -> null
                     }
+                    val activeDetailKey = when (activeEntityDetail) {
+                        is ActiveEntityDetail.Artist -> "artist_${activeEntityDetail.data.artist.id}"
+                        is ActiveEntityDetail.Album -> "album_${activeEntityDetail.data.album.id}"
+                        is ActiveEntityDetail.User -> "user_${activeEntityDetail.data.uid}"
+                        null -> null
+                    }
+                    LaunchedEffect(activeDetailKey) {
+                        if (activeDetailKey != null && isPlayerExpanded) {
+                            openedDetailBehindPlayer = true
+                            awaitFrame()
+                            isPlayerExpanded = false
+                        } else if (activeDetailKey == null) {
+                            openedDetailBehindPlayer = false
+                        }
+                    }
+                    val detailMotionProfile = state.motionCurvePreset.profile()
                     AnimatedContent(
                         targetState = activeEntityDetail,
                         transitionSpec = {
-                            fluentDrillTransition(
-                                drillingIn = targetState != null,
-                                preset = state.motionCurvePreset,
-                            )
+                            if (openedDetailBehindPlayer && targetState != null) {
+                                EnterTransition.None togetherWith ExitTransition.None
+                            } else if (targetState != null) {
+                                (
+                                    slideInHorizontally(
+                                        animationSpec = detailMotionProfile.spatialSpring(),
+                                        initialOffsetX = { it },
+                                    ) + fadeIn(tween(detailMotionProfile.enterDurationMs))
+                                    ) togetherWith fadeOut(tween(120))
+                            } else {
+                                fadeIn(tween(120)) togetherWith (
+                                    slideOutHorizontally(
+                                        animationSpec = tween(detailMotionProfile.exitDurationMs, easing = detailMotionProfile.exit),
+                                        targetOffsetX = { it },
+                                    ) + fadeOut(tween(detailMotionProfile.exitDurationMs))
+                                    )
+                            }
                         },
                         contentKey = { detail ->
                             when (detail) {
@@ -1026,7 +1066,6 @@ private fun FluentPlayerApp(
                         onOpenArtist = {
                             currentTrack?.let { tr ->
                                 viewModel.openArtistFromTrack(tr) {
-                                    isPlayerExpanded = false
                                     selectedTab = 1
                                 }
                             }
@@ -1034,12 +1073,14 @@ private fun FluentPlayerApp(
                         onOpenAlbum = {
                             currentTrack?.let { tr ->
                                 viewModel.openAlbumFromTrack(tr) {
-                                    isPlayerExpanded = false
                                     selectedTab = 1
                                 }
                             }
                         },
                         miniArtworkRect = miniArtworkRect,
+                        miniTitleRect = miniTitleRect,
+                        miniTitleColor = FluentTheme.colors.textPrimary,
+                        miniSubtitleColor = FluentTheme.colors.textSecondary,
                         externalDragOffsetPx = miniDragOffsetPx,
                         isExternalDragging = isMiniDragging,
                         externalReleaseVelocityY = miniReleaseVelocityY,
@@ -1174,7 +1215,6 @@ private fun FluentPlayerApp(
                         onOpenArtist = {
                             currentTrack?.let { tr ->
                                 viewModel.openArtistFromTrack(tr) {
-                                    isPlayerExpanded = false
                                     selectedTab = 1
                                 }
                             }
@@ -1182,7 +1222,6 @@ private fun FluentPlayerApp(
                         onOpenAlbum = {
                             currentTrack?.let { tr ->
                                 viewModel.openAlbumFromTrack(tr) {
-                                    isPlayerExpanded = false
                                     selectedTab = 1
                                 }
                             }
@@ -1493,6 +1532,7 @@ private fun FluentDesktopTransportBar(
     blurTarget: BlurTarget? = null,
     hideArtwork: Boolean = false,
     onArtworkBoundsChanged: ((Rect) -> Unit)? = null,
+    onTitleBoundsChanged: ((Rect) -> Unit)? = null,
     onExpand: () -> Unit,
     onOpenQueue: () -> Unit,
     onOpenOnlineLyrics: () -> Unit,
@@ -1578,7 +1618,14 @@ private fun FluentDesktopTransportBar(
                     }
                 }
                 Spacer(Modifier.width(12.dp))
-                Column(modifier = Modifier.weight(1f)) {
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .onGloballyPositioned { coords ->
+                            if (!hideArtwork) onTitleBoundsChanged?.invoke(coords.boundsInRoot())
+                        }
+                        .graphicsLayer { alpha = if (hideArtwork) 0f else 1f },
+                ) {
                     FluentText(
                         text = track.displayTitle,
                         style = FluentTheme.typography.subtitle,
@@ -1746,6 +1793,7 @@ private fun FluentCompactLandscapeBar(
     blurTarget: BlurTarget? = null,
     hideArtwork: Boolean = false,
     onArtworkBoundsChanged: ((Rect) -> Unit)? = null,
+    onTitleBoundsChanged: ((Rect) -> Unit)? = null,
     onExpand: () -> Unit,
     onTogglePlayPause: () -> Unit,
     onSkipNext: () -> Unit,
@@ -1839,7 +1887,14 @@ private fun FluentCompactLandscapeBar(
                     )
                 }
             }
-            Column(modifier = Modifier.weight(1f)) {
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .onGloballyPositioned { coords ->
+                        if (!hideArtwork) onTitleBoundsChanged?.invoke(coords.boundsInRoot())
+                    }
+                    .graphicsLayer { alpha = if (hideArtwork) 0f else 1f },
+            ) {
                 FluentText(
                     text = track.displayTitle,
                     style = FluentTheme.typography.bodyStrong,
@@ -1930,6 +1985,7 @@ private fun FluentMiniPlayerBar(
     onSkipPrevious: () -> Unit,
     onOpenQueue: () -> Unit,
     onArtworkBoundsChanged: ((Rect) -> Unit)? = null,
+    onTitleBoundsChanged: ((Rect) -> Unit)? = null,
     onVerticalSwipeDrag: ((Float) -> Unit)? = null,
     onVerticalSwipeRelease: ((Float) -> Unit)? = null,
     modifier: Modifier = Modifier,
@@ -2065,7 +2121,9 @@ private fun FluentMiniPlayerBar(
                     modifier = Modifier
                         .size(42.dp)
                         .onGloballyPositioned { coords ->
-                            onArtworkBoundsChanged?.invoke(coords.boundsInRoot())
+                            if (!hideArtwork && !isPressed && containerAlpha > 0.99f) {
+                                onArtworkBoundsChanged?.invoke(coords.boundsInRoot())
+                            }
                         }
                         .graphicsLayer { alpha = if (hideArtwork) 0f else 1f }
                         .clip(RoundedCornerShape(FluentTheme.shapes.controlRadius))
@@ -2092,7 +2150,14 @@ private fun FluentMiniPlayerBar(
                 }
                 Spacer(Modifier.width(10.dp))
                 Column(
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier
+                        .weight(1f)
+                        .onGloballyPositioned { coords ->
+                            if (!hideArtwork && !isPressed && containerAlpha > 0.99f) {
+                                onTitleBoundsChanged?.invoke(coords.boundsInRoot())
+                            }
+                        }
+                        .graphicsLayer { alpha = if (hideArtwork) 0f else 1f },
                     verticalArrangement = Arrangement.spacedBy(1.dp),
                 ) {
                     FluentText(

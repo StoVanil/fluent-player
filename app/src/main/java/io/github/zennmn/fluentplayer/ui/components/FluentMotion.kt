@@ -291,6 +291,101 @@ fun lerpMorphRect(start: MorphRect, end: MorphRect, fraction: Float): MorphRect 
 )
 
 /**
+ * Converts root-space bounds into a container's local coordinate space so shared-element
+ * cover & title morph overlays align pixel-accurately regardless of window/inset origin.
+ */
+fun normalizeRootRectToLocal(
+    left: Float,
+    top: Float,
+    right: Float,
+    bottom: Float,
+    containerOriginX: Float,
+    containerOriginY: Float,
+    cornerDp: Float,
+): MorphRect = MorphRect(
+    left = left - containerOriginX,
+    top = top - containerOriginY,
+    width = (right - left).coerceAtLeast(1f),
+    height = (bottom - top).coerceAtLeast(1f),
+    cornerDp = cornerDp,
+)
+
+/**
+ * Seamless title handoff progress for collapsible hero headers:
+ * stays at 0f while the display title is clear below the banner, then glides 0 -> 1
+ * as the title crosses into the sticky top bar.
+ */
+fun computeHeroTitleHandoff(collapseProgress: Float): Float =
+    ((collapseProgress.coerceIn(0f, 1f) - 0.52f) / 0.48f).coerceIn(0f, 1f)
+
+/**
+ * Scroll-driven visual metrics for the X (Twitter) iOS-style profile header used on
+ * Artist, Album, and User detail screens. Every property is a pure continuous function
+ * of real-time scroll & pull-down offsets (fully reversible, zero triggered timers).
+ */
+data class XProfileHeaderMetrics(
+    val bannerHeightPx: Float,
+    val bannerOffsetYPx: Float,
+    val bannerScale: Float,
+    val bannerBlurDp: Float,
+    val bannerScrimAlpha: Float,
+    val isBannerOnTop: Boolean,
+    val avatarScale: Float,
+    val pullIndicatorAlpha: Float,
+    val pullIndicatorSpinning: Boolean,
+    val titleHandoffProgress: Float,
+    val stickyTitleTranslationYPx: Float,
+)
+
+fun computeXProfileHeaderMetrics(
+    scrollOffsetPx: Float,
+    pullOffsetPx: Float,
+    baseBannerHeightPx: Float,
+    stickyBarHeightPx: Float,
+    maxPullPx: Float,
+    refreshThresholdPx: Float,
+    postStickyBlurRangePx: Float,
+    titleHandoffStartPx: Float,
+    titleHandoffEndPx: Float,
+    stickyTitleSlidePx: Float,
+): XProfileHeaderMetrics {
+    val collapseRangePx = (baseBannerHeightPx - stickyBarHeightPx).coerceAtLeast(1f)
+    val safeScroll = scrollOffsetPx.coerceAtLeast(0f)
+    val safePull = pullOffsetPx.coerceAtLeast(0f)
+    val pullFrac = (safePull / maxPullPx.coerceAtLeast(1f)).coerceIn(0f, 1f)
+    val collapseFrac = (safeScroll / collapseRangePx).coerceIn(0f, 1f)
+    val postStickyFrac = ((safeScroll - collapseRangePx) / postStickyBlurRangePx.coerceAtLeast(1f)).coerceIn(0f, 1f)
+
+    val bannerHeightPx = baseBannerHeightPx + safePull
+    val bannerOffsetYPx = if (safePull > 0f) 0f else -minOf(safeScroll, collapseRangePx)
+    val bannerScale = 1f + pullFrac * 0.35f
+    val bannerBlurDp = maxOf(pullFrac * 20f, postStickyFrac * 18f)
+    val bannerScrimAlpha = (0.16f + pullFrac * 0.22f + postStickyFrac * 0.44f).coerceIn(0f, 0.78f)
+    val isBannerOnTop = safePull <= 0f && safeScroll >= collapseRangePx
+    val avatarScale = 1f - 0.35f * collapseFrac
+    val safeThreshold = refreshThresholdPx.coerceAtLeast(1f)
+    val pullIndicatorAlpha = ((safePull - safeThreshold * 0.35f) / (safeThreshold * 0.65f)).coerceIn(0f, 1f)
+    val pullIndicatorSpinning = safePull >= safeThreshold
+    val handoffSpan = (titleHandoffEndPx - titleHandoffStartPx).coerceAtLeast(1f)
+    val titleHandoffProgress = ((safeScroll - titleHandoffStartPx) / handoffSpan).coerceIn(0f, 1f)
+    val stickyTitleTranslationYPx = (1f - titleHandoffProgress) * stickyTitleSlidePx
+
+    return XProfileHeaderMetrics(
+        bannerHeightPx = bannerHeightPx,
+        bannerOffsetYPx = bannerOffsetYPx,
+        bannerScale = bannerScale,
+        bannerBlurDp = bannerBlurDp,
+        bannerScrimAlpha = bannerScrimAlpha,
+        isBannerOnTop = isBannerOnTop,
+        avatarScale = avatarScale,
+        pullIndicatorAlpha = pullIndicatorAlpha,
+        pullIndicatorSpinning = pullIndicatorSpinning,
+        titleHandoffProgress = titleHandoffProgress,
+        stickyTitleTranslationYPx = stickyTitleTranslationYPx,
+    )
+}
+
+/**
  * Directional tab/view transition driven by active curve preset.
  * Uses real physics `spring` with 14% horizontal travel on `CURVE_DEMO_SPRING`.
  */
