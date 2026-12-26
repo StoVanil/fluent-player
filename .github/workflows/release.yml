@@ -69,12 +69,40 @@ jobs:
           fi
           cp app/build/outputs/apk/release/app-release.apk "${ASSET_NAME}"
           echo "ASSET_NAME=${ASSET_NAME}" >> "${GITHUB_ENV}"
+          APK_BYTES=$(stat -c%s "${ASSET_NAME}")
+          APK_SHA256=$(sha256sum "${ASSET_NAME}" | awk '{print $1}')
+          DEX_BYTES=$(unzip -l "${ASSET_NAME}" | awk '/classes[0-9]*\.dex$/{sum+=$1} END{print sum+0}')
           echo "=== APK Signature Verification ==="
-          "${ANDROID_HOME}/build-tools/37.0.0/apksigner" verify --verbose --print-certs "${ASSET_NAME}"
+          CERT_OUT=$("${ANDROID_HOME}/build-tools/37.0.0/apksigner" verify --verbose --print-certs "${ASSET_NAME}")
+          echo "${CERT_OUT}"
           echo "=== APK Checksum ==="
-          sha256sum "${ASSET_NAME}"
+          echo "${APK_SHA256}  ${ASSET_NAME}"
+          echo "=== APK & DEX Sizes ==="
+          echo "APK_BYTES=${APK_BYTES}"
+          echo "DEX_UNCOMPRESSED_BYTES=${DEX_BYTES}"
           echo "=== Native Audio Libraries ==="
-          unzip -l "${ASSET_NAME}" | grep "libfluent_audio.so"
+          SO_LIST=$(unzip -l "${ASSET_NAME}" | grep "libfluent_audio.so")
+          echo "${SO_LIST}"
+
+          cat > release_body.md <<EOF
+          ## 校验信息（Release Verified）
+          - 资产文件：\`${ASSET_NAME}\`
+          - APK 大小：\`${APK_BYTES}\` bytes
+          - DEX 未压缩总大小：\`${DEX_BYTES}\` bytes
+          - SHA-256: \`${APK_SHA256}\`
+
+          ### 签名证书（\`apksigner verify --print-certs\`）
+          \`\`\`text
+          ${CERT_OUT}
+          \`\`\`
+
+          ### 原生音频库
+          \`\`\`text
+          ${SO_LIST}
+          \`\`\`
+
+          > 首次从旧版 Debug 签名切换至正式统一签名时，请先在「设置 → 播放与存储 → 数据迁移备份」导出 zip，卸载旧版后再安装本版本并一键导入恢复。
+          EOF
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
@@ -87,6 +115,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           name: Fluent 音乐 ${{ github.ref_name }}
+          body_path: release_body.md
           generate_release_notes: true
           files: ${{ env.ASSET_NAME }}
 

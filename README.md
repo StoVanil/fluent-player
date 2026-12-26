@@ -33,29 +33,54 @@ fluent-player/
 └── THIRD_PARTY_NOTICES.md   # 第三方组件与算法致谢
 ```
 
+## 校验（正式签名指纹）
+
+自 `v1.12.0` 起，所有 GitHub Releases 官方构建均使用统一正式签名证书（启用 V1/V2/V3 签名，R8 代码压缩与资源收缩）。每次发版会在 Release 正文附带 `SHA-256:` 与 `apksigner` 输出：
+
+- **证书主体（Owner）**：`CN=FluentLyric, OU=Star, O=StoVanil, C=CN`
+- **别名（Alias）**：`fluent-release`
+- **有效期**：`2026-12-26` 至 `2054-05-13`
+- **SHA-1**：`05:A4:ED:53:EF:1E:CC:43:D0:62:E9:93:33:31:76:84:1D:BD:69:E3`
+- **SHA-256**：`69:32:F7:55:76:F5:A5:19:49:54:ED:25:B2:A3:2D:1B:F3:2B:A8:BF:A2:BE:16:DB:9D:7F:58:E6:8F:76:35:2E`
+
+校验示例：
+
+```bash
+sha256sum FluentPlayer-v*.apk
+apksigner verify --verbose --print-certs FluentPlayer-v*.apk
+```
+
+> 从旧版（`v1.11.1` 及更早 Debug 签名）升级时，应用会拦截覆盖安装并引导导出迁移备份 zip；卸载旧版并安装正式签名版后，首次启动可一键导入恢复登录态、本地收藏、收听统计、播放队列与已下载歌曲。
+
 ## 本地构建
 
 环境要求：
 - JDK 21（或兼容的 JDK 17+）
 - Android SDK（`compileSdk 37` / `buildTools 37.0.0`，`minSdk 26`）
 
-运行单元测试并构建 Debug APK：
+运行单元测试：
 
 ```bash
-./gradlew :app:testDebugUnitTest :app:assembleDebug
+./gradlew :app:testDebugUnitTest
+```
+
+构建正式签名 Release APK（需配置环境变量 `ANDROID_KEYSTORE_PATH` / `ANDROID_KEYSTORE_PASSWORD` / `ANDROID_KEY_ALIAS` / `ANDROID_KEY_PASSWORD` 或根目录 `keystore.properties`；未配置时构建会显式报错）：
+
+```bash
+./gradlew :app:testDebugUnitTest :app:assembleRelease
 ```
 
 Windows PowerShell：
 
 ```powershell
-.\gradlew.bat :app:testDebugUnitTest :app:assembleDebug
+.\gradlew.bat :app:testDebugUnitTest :app:assembleRelease
 ```
 
-生成的安装包位于 `app/build/outputs/apk/debug/app-debug.apk`。
+生成的安装包位于 `app/build/outputs/apk/release/app-release.apk`。
 
 ## 自动化发版（GitHub Actions）
 
-推送 `v*` 标签（例如 `v1.8.1`）后，[`.github/workflows/release.yml`](.github/workflows/release.yml) 会自动执行 `:app:testDebugUnitTest` 与 `:app:assembleDebug`，并创建对应的 GitHub Release 且附带 `FluentPlayer-<tag>.apk`，应用内即可检测到新版本更新。
+推送 `v*` 标签（例如 `v1.12.0`）后，[`.github/workflows/release.yml`](.github/workflows/release.yml) 会使用 GitHub Actions Secrets 中的统一签名密钥执行 `:app:testDebugUnitTest` 与 `:app:assembleRelease`，通过 `apksigner` 校验签名与计算 `SHA-256`，并将结果写入 GitHub Release 正文（`body_path`），附带 `FluentPlayer-<tag>.apk`。
 
 ## 开源协议与致谢
 

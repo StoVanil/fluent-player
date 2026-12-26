@@ -19,6 +19,8 @@ captures/
 *.jks
 *.keystore
 keystore.properties
+signing/
+*.pk8
 *.pem
 *.key
 .env

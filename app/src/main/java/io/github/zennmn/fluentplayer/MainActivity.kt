@@ -97,6 +97,8 @@ import io.github.zennmn.fluentplayer.ui.components.FluentListeningStatsSheet
 import io.github.zennmn.fluentplayer.ui.components.FluentSleepTimerSheet
 import io.github.zennmn.fluentplayer.ui.components.FluentSongCommentsSheet
 import io.github.zennmn.fluentplayer.ui.components.FluentSongWikiSheet
+import io.github.zennmn.fluentplayer.ui.components.FluentFirstLaunchMigrationDialog
+import io.github.zennmn.fluentplayer.ui.components.FluentSignatureMismatchDialog
 import io.github.zennmn.fluentplayer.ui.components.FluentUpdateDialog
 import io.github.zennmn.fluentplayer.ui.components.FluentAccentButton
 import io.github.zennmn.fluentplayer.ui.components.FluentAcrylicSurface
@@ -202,6 +204,18 @@ private fun FluentPlayerApp(viewModel: PlayerViewModel = viewModel()) {
         contract = ActivityResultContracts.OpenDocument(),
     ) { uri ->
         if (uri != null) viewModel.loadExternalLyrics(uri)
+    }
+
+    val exportBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/zip"),
+    ) { uri ->
+        if (uri != null) viewModel.exportMigrationBackupToUri(uri)
+    }
+
+    val importBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri != null) viewModel.importMigrationBackupFromUri(uri)
     }
 
     val notificationPermLauncher = rememberLauncherForActivityResult(
@@ -423,7 +437,9 @@ private fun FluentPlayerApp(viewModel: PlayerViewModel = viewModel()) {
                                             },
                                             onOpenDownloads = { showDownloadManageSheet = true },
                                             onOpenSleepTimer = { showSleepTimerSheet = true },
-                                            onRequestDownload = { song -> downloadTargetSong = song },
+    onRequestDownload = { song -> downloadTargetSong = song },
+                                            onExportBackup = { exportBackupLauncher.launch("FluentLyric-backup.zip") },
+                                            onImportBackup = { importBackupLauncher.launch(arrayOf("application/zip", "application/octet-stream", "*/*")) },
                                         )
                                     }
                                 }
@@ -505,7 +521,9 @@ private fun FluentPlayerApp(viewModel: PlayerViewModel = viewModel()) {
                                             },
                                             onOpenDownloads = { showDownloadManageSheet = true },
                                             onOpenSleepTimer = { showSleepTimerSheet = true },
-                                            onRequestDownload = { song -> downloadTargetSong = song },
+    onRequestDownload = { song -> downloadTargetSong = song },
+                                            onExportBackup = { exportBackupLauncher.launch("FluentLyric-backup.zip") },
+                                            onImportBackup = { importBackupLauncher.launch(arrayOf("application/zip", "application/octet-stream", "*/*")) },
                                         )
                                     }
                                     if (currentTrack != null) {
@@ -570,7 +588,9 @@ private fun FluentPlayerApp(viewModel: PlayerViewModel = viewModel()) {
                                         },
                                         onOpenDownloads = { showDownloadManageSheet = true },
                                         onOpenSleepTimer = { showSleepTimerSheet = true },
-                                        onRequestDownload = { song -> downloadTargetSong = song },
+onRequestDownload = { song -> downloadTargetSong = song },
+                                            onExportBackup = { exportBackupLauncher.launch("FluentLyric-backup.zip") },
+                                            onImportBackup = { importBackupLauncher.launch(arrayOf("application/zip", "application/octet-stream", "*/*")) },
                                         modifier = Modifier.fillMaxSize(),
                                     )
                                 }
@@ -870,6 +890,25 @@ private fun FluentPlayerApp(viewModel: PlayerViewModel = viewModel()) {
                         onOpenInBrowser = { url -> ApkUpdateInstaller.openExternalUrl(context, url) },
                     )
 
+                    FluentSignatureMismatchDialog(
+                        visible = state.appUpdate.showSignatureMismatchDialog,
+                        onDismiss = { viewModel.dismissSignatureMismatchDialog() },
+                        onExportBackup = {
+                            exportBackupLauncher.launch("FluentLyric-backup.zip")
+                        },
+                        onShareBackup = {
+                            viewModel.shareMigrationBackup(context)
+                        },
+                    )
+
+                    FluentFirstLaunchMigrationDialog(
+                        visible = state.showFirstLaunchMigrationPrompt && !state.appUpdate.showUpdateDialog && !state.appUpdate.showSignatureMismatchDialog,
+                        onImportBackup = {
+                            importBackupLauncher.launch(arrayOf("application/zip", "application/octet-stream", "*/*"))
+                        },
+                        onSkip = { viewModel.dismissFirstLaunchMigrationPrompt() },
+                    )
+
                     FluentLyricTuningSheet(
                         visible = showLyricTuningSheet,
                         state = state,
@@ -987,6 +1026,8 @@ private fun MainTabContent(
     onOpenDownloads: () -> Unit = {},
     onOpenSleepTimer: () -> Unit = {},
     onRequestDownload: (NcmSong) -> Unit = {},
+    onExportBackup: () -> Unit = {},
+    onImportBackup: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val curvePreset = LocalMotionCurvePreset.current
@@ -1038,6 +1079,8 @@ private fun MainTabContent(
                 onOpenDownloads = onOpenDownloads,
                 onOpenSleepTimer = onOpenSleepTimer,
                 onOpenListeningStats = onOpenStats,
+                onExportBackup = onExportBackup,
+                onImportBackup = onImportBackup,
             )
         }
     }

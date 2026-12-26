@@ -49,9 +49,9 @@ class NcmCryptoTest {
     }
 
     @Test
-    fun normalizeAudioUrl_preservesOriginalHttpScheme() {
+    fun normalizeAudioUrl_upgradesNeteaseHttpToHttps() {
         val orig = "  http://m802.music.126.net/test.mp3?vuutv=abc  "
-        assertEquals("http://m802.music.126.net/test.mp3?vuutv=abc", NcmClient.normalizeAudioUrl(orig))
+        assertEquals("https://m802.music.126.net/test.mp3?vuutv=abc", NcmClient.normalizeAudioUrl(orig))
     }
 
     @Test

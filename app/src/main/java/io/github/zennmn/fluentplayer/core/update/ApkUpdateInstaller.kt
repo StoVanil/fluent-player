@@ -2,25 +2,92 @@ package io.github.zennmn.fluentplayer.core.update
 
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageInfo
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import androidx.core.content.FileProvider
 import java.io.File
+import java.security.MessageDigest
 
 enum class InstallLaunchResult {
     LAUNCHED,
     NEEDS_UNKNOWN_SOURCES_PERMISSION,
+    SIGNATURE_MISMATCH,
     FILE_MISSING,
     FAILED,
 }
 
+fun doSignatureDigestsMatch(
+    installedDigests: Set<String>,
+    archiveDigests: Set<String>,
+): Boolean {
+    if (installedDigests.isEmpty() || archiveDigests.isEmpty()) return true
+    val normInstalled = installedDigests.map { it.lowercase() }.toSet()
+    val normArchive = archiveDigests.map { it.lowercase() }.toSet()
+    return normInstalled.intersect(normArchive).isNotEmpty()
+}
+
 object ApkUpdateInstaller {
+
+    fun sha256Hex(bytes: ByteArray): String =
+        MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+
+    @Suppress("DEPRECATION")
+    private fun extractCertDigests(pkgInfo: PackageInfo?): Set<String> {
+        if (pkgInfo == null) return emptySet()
+        val sigs = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val info = pkgInfo.signingInfo ?: return emptySet()
+            if (info.hasMultipleSigners()) info.apkContentsSigners else info.signingCertificateHistory
+        } else {
+            pkgInfo.signatures
+        } ?: return emptySet()
+        return sigs.map { sha256Hex(it.toByteArray()) }.toSet()
+    }
+
+    @Suppress("DEPRECATION")
+    fun readInstalledSigningDigests(context: Context): Set<String> = runCatching {
+        val pm = context.packageManager
+        val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            PackageManager.GET_SIGNING_CERTIFICATES
+        } else {
+            PackageManager.GET_SIGNATURES
+        }
+        val pkgInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            pm.getPackageInfo(context.packageName, PackageManager.PackageInfoFlags.of(flags.toLong()))
+        } else {
+            pm.getPackageInfo(context.packageName, flags)
+        }
+        extractCertDigests(pkgInfo)
+    }.getOrDefault(emptySet())
+
+    @Suppress("DEPRECATION")
+    fun readArchiveSigningDigests(context: Context, apkPath: String): Set<String> = runCatching {
+        val pm = context.packageManager
+        val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            PackageManager.GET_SIGNING_CERTIFICATES
+        } else {
+            PackageManager.GET_SIGNATURES
+        }
+        val pkgInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            pm.getPackageArchiveInfo(apkPath, PackageManager.PackageInfoFlags.of(flags.toLong()))
+        } else {
+            pm.getPackageArchiveInfo(apkPath, flags)
+        }
+        extractCertDigests(pkgInfo)
+    }.getOrDefault(emptySet())
 
     fun launchApkInstall(context: Context, apkPath: String): InstallLaunchResult {
         val file = File(apkPath)
         if (!file.exists() || !file.isFile) {
             return InstallLaunchResult.FILE_MISSING
+        }
+
+        val installedDigests = readInstalledSigningDigests(context)
+        val archiveDigests = readArchiveSigningDigests(context, file.absolutePath)
+        if (!doSignatureDigestsMatch(installedDigests, archiveDigests)) {
+            return InstallLaunchResult.SIGNATURE_MISMATCH
         }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&

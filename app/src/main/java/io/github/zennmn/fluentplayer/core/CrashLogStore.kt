@@ -25,6 +25,28 @@ fun truncateRollingLog(existing: String, maxChars: Int = 180_000): String {
     return "[...较早日志已自动截断...]\n" + existing.substring(cut)
 }
 
+/**
+ * Redacts sensitive tokens, cookies, authorization headers, and URL query strings
+ * (especially signed media parameters like `vuutv=`) before persisting logs to disk.
+ */
+fun sanitizeLogText(raw: String): String {
+    if (raw.isEmpty()) return raw
+    var out = raw
+    // Strip query string from http/https URLs while keeping scheme://host[:port]/path
+    out = out.replace(Regex("""(https?://[^\s"'<>?#]+)\?[^\s"'<>#)]*""")) { match ->
+        "${match.groupValues[1]}?[REDACTED]"
+    }
+    // Redact Cookie / Set-Cookie / Authorization header values
+    out = out.replace(Regex("""(?im)\b(Set-Cookie|Cookie|Authorization)\s*:\s*[^\r\n]+""")) { match ->
+        "${match.groupValues[1]}: [REDACTED]"
+    }
+    // Redact inline MUSIC_U / MUSIC_A / __csrf tokens
+    out = out.replace(Regex("""(?i)\b(MUSIC_U|MUSIC_A|__csrf)\s*=\s*[^;\s&"',)]+""")) { match ->
+        "${match.groupValues[1]}=[REDACTED]"
+    }
+    return out
+}
+
 fun formatCrashReport(
     timestamp: String,
     appVersion: String,
@@ -35,7 +57,7 @@ fun formatCrashReport(
 ): String {
     val sw = StringWriter()
     PrintWriter(sw).use { pw -> throwable.printStackTrace(pw) }
-    return buildString {
+    val raw = buildString {
         appendLine("=== Fluent 音乐 崩溃报告 ===")
         appendLine("时间: $timestamp")
         appendLine("版本: $appVersion")
@@ -51,6 +73,7 @@ fun formatCrashReport(
             appendLine(recentLogs.trimEnd())
         }
     }
+    return sanitizeLogText(raw)
 }
 
 /**
@@ -166,7 +189,7 @@ object CrashLogStore {
 
     private fun appendErrorInternal(dir: File, tag: String, message: String, throwable: Throwable?) {
         val file = File(dir, ERROR_LOG_FILE)
-        val entry = buildString {
+        val rawEntry = buildString {
             append("[${nowString()}] [$tag] $message")
             if (throwable != null) {
                 append(" | ${throwable::class.java.name}: ${throwable.message ?: ""}")
@@ -177,6 +200,7 @@ object CrashLogStore {
             }
             append('\n')
         }
+        val entry = sanitizeLogText(rawEntry)
         val existing = readFileSafe(file)
         val next = truncateRollingLog(existing + entry, MAX_LOG_CHARS)
         file.writeText(next)

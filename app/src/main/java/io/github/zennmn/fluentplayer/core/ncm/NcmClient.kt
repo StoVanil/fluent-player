@@ -24,9 +24,65 @@ import kotlinx.serialization.json.put
 import java.io.BufferedReader
 import java.io.InputStreamReader
 import java.net.HttpURLConnection
+import java.net.InetAddress
+import java.net.URI
 import java.net.URL
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
+
+private val IP_V4_REGEX = Regex("^(\\d{1,3})\\.(\\d{1,3})\\.(\\d{1,3})\\.(\\d{1,3})$")
+
+fun isPrivateOrLocalHost(rawHost: String): Boolean {
+    val host = rawHost.trim().trimStart('[').trimEnd(']').lowercase()
+    if (host.isEmpty()) return true
+    if (host == "localhost" || host == "0.0.0.0" || host == "::1" || host.endsWith(".local") || host.endsWith(".lan") || host.endsWith(".internal")) {
+        return true
+    }
+    if (host.startsWith("fc") || host.startsWith("fd") || host.startsWith("fe80:") || host.startsWith("fe90:") || host.startsWith("fea0:") || host.startsWith("feb0:")) {
+        if (host.contains(':')) return true
+    }
+    val ipv4Match = IP_V4_REGEX.matchEntire(host)
+    if (ipv4Match != null) {
+        val o1 = ipv4Match.groupValues[1].toIntOrNull() ?: return true
+        val o2 = ipv4Match.groupValues[2].toIntOrNull() ?: return true
+        if (o1 == 127 || o1 == 10 || o1 == 0) return true
+        if (o1 == 172 && o2 in 16..31) return true
+        if (o1 == 192 && o2 == 168) return true
+        if (o1 == 169 && o2 == 254) return true
+    }
+    return false
+}
+
+/**
+ * Validates user-configured external `ncm-server` base URL:
+ * - Requires HTTPS scheme (rejects cleartext HTTP and malformed URLs).
+ * - Rejects embedded userInfo (`user:pass@host`) and control characters.
+ * - Rejects loopback/private/LAN hosts unless [trustLan] is explicitly enabled.
+ * - Optionally enforces an explicit [allowedHosts] whitelist.
+ */
+fun validateExternalServerUrl(
+    rawUrl: String,
+    trustLan: Boolean,
+    allowedHosts: Set<String> = emptySet(),
+): Result<String> = runCatching {
+    val cleaned = rawUrl.trim().trimEnd('/')
+    require(cleaned.isNotEmpty()) { "请输入自建服务器地址" }
+    require(cleaned.none { it.isISOControl() || it.isWhitespace() }) { "服务器地址包含非法字符" }
+    val uri = URI(cleaned)
+    val scheme = uri.scheme?.lowercase().orEmpty()
+    require(scheme == "https") { "自建服务器必须使用 https:// 地址" }
+    require(uri.rawUserInfo.isNullOrEmpty()) { "服务器地址不得包含用户名或密码" }
+    val host = uri.host?.lowercase().orEmpty()
+    require(host.isNotEmpty()) { "服务器地址缺少有效域名或 IP" }
+    if (!trustLan && isPrivateOrLocalHost(host)) {
+        throw IllegalArgumentException("已阻止局域网/本机地址，如确需连接请在设置中开启「信任局域网自建服务器」")
+    }
+    if (allowedHosts.isNotEmpty()) {
+        val normalizedAllow = allowedHosts.map { it.trim().lowercase() }.toSet()
+        require(host in normalizedAllow) { "服务器域名 $host 不在允许列表内" }
+    }
+    cleaned
+}
 
 /**
  * Deduplicates track IDs while preserving exact playlist order, then splits into
@@ -63,7 +119,18 @@ fun chunkTrackIdsForDetail(
  */
 class NcmClient(context: Context) {
     private val prefs = context.getSharedPreferences("fluent_ncm_prefs", Context.MODE_PRIVATE)
+    private val secureCookies = SecureCookieStore(context, prefs)
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
+
+    data class SessionSnapshot(
+        val cookie: String,
+        val vipCookie: String,
+        val anonymousToken: String,
+        val sharedVipMode: Boolean,
+        val useExternalServer: Boolean,
+        val serverBaseUrl: String,
+        val trustLanServer: Boolean,
+    )
 
     companion object {
         private const val API_DOMAIN = "https://interface.music.163.com"
@@ -80,7 +147,16 @@ class NcmClient(context: Context) {
             else "$https?param=${sizePx}y${sizePx}"
         }
 
-        fun normalizeAudioUrl(raw: String): String = raw.trim()
+        fun normalizeAudioUrl(raw: String): String {
+            val trimmed = raw.trim()
+            if (trimmed.startsWith("http://", ignoreCase = true)) {
+                val host = runCatching { URI(trimmed).host?.lowercase().orEmpty() }.getOrDefault("")
+                if (host.endsWith("music.126.net") || host.endsWith("music.163.com")) {
+                    return "https://" + trimmed.substring(7)
+                }
+            }
+            return trimmed
+        }
     }
 
     private enum class CryptoMode { WEAPI, EAPI }
@@ -93,6 +169,10 @@ class NcmClient(context: Context) {
     var serverBaseUrl: String = prefs.getString("server_base_url", "").orEmpty()
         private set
 
+    @Volatile
+    var trustLanServer: Boolean = prefs.getBoolean("ncm_trust_lan_server", false)
+        private set
+
     private val deviceId: String = prefs.getString("device_id", null) ?: NcmCrypto.generateDeviceId().also {
         prefs.edit().putString("device_id", it).apply()
     }
@@ -101,17 +181,26 @@ class NcmClient(context: Context) {
     }
 
     @Volatile
-    private var cookieString: String = prefs.getString("cookie", "").orEmpty()
+    private var cookieString: String = secureCookies.getSecret(
+        SecureCookieStore.ENC_COOKIE_KEY,
+        SecureCookieStore.LEGACY_COOKIE_KEY,
+    )
 
     @Volatile
-    private var vipCookieString: String = prefs.getString("vip_audio_cookie", "").orEmpty()
+    private var vipCookieString: String = secureCookies.getSecret(
+        SecureCookieStore.ENC_VIP_COOKIE_KEY,
+        SecureCookieStore.LEGACY_VIP_COOKIE_KEY,
+    )
 
     @Volatile
     var sharedVipMode: Boolean = prefs.getBoolean("shared_vip_mode", false)
         private set
 
     @Volatile
-    private var anonymousToken: String = prefs.getString("anonymous_token", "").orEmpty()
+    private var anonymousToken: String = secureCookies.getSecret(
+        SecureCookieStore.ENC_ANON_TOKEN_KEY,
+        SecureCookieStore.LEGACY_ANON_TOKEN_KEY,
+    )
 
     /** When true, personal MUSIC_U cookie is stripped from requests without clearing saved login. */
     @Volatile
@@ -126,24 +215,66 @@ class NcmClient(context: Context) {
         prefs.edit().putBoolean("shared_vip_mode", enabled).apply()
     }
 
-    fun updateServerConfig(useExternal: Boolean, baseUrl: String) {
-        val cleanUrl = baseUrl.trim().trimEnd('/')
+    fun updateServerConfig(
+        useExternal: Boolean,
+        baseUrl: String,
+        trustLan: Boolean = trustLanServer,
+    ): Result<Unit> {
+        val cleanUrl = if (useExternal && baseUrl.trim().isNotEmpty()) {
+            val validated = validateExternalServerUrl(baseUrl, trustLan = trustLan)
+            if (validated.isFailure) return Result.failure(validated.exceptionOrNull()!!)
+            validated.getOrThrow()
+        } else {
+            baseUrl.trim().trimEnd('/')
+        }
+        trustLanServer = trustLan
         useExternalServer = useExternal && cleanUrl.isNotEmpty()
         serverBaseUrl = cleanUrl
         prefs.edit()
             .putBoolean("use_external_server", useExternalServer)
             .putString("server_base_url", serverBaseUrl)
+            .putBoolean("ncm_trust_lan_server", trustLanServer)
             .apply()
+        return Result.success(Unit)
     }
 
     fun setRawCookie(raw: String) {
         cookieString = normalizeRawCookie(raw)
-        prefs.edit().putString("cookie", cookieString).apply()
+        secureCookies.setSecret(
+            SecureCookieStore.ENC_COOKIE_KEY,
+            SecureCookieStore.LEGACY_COOKIE_KEY,
+            cookieString,
+        )
     }
 
     fun setVipRawCookie(raw: String) {
         vipCookieString = normalizeRawCookie(raw)
-        prefs.edit().putString("vip_audio_cookie", vipCookieString).apply()
+        secureCookies.setSecret(
+            SecureCookieStore.ENC_VIP_COOKIE_KEY,
+            SecureCookieStore.LEGACY_VIP_COOKIE_KEY,
+            vipCookieString,
+        )
+    }
+
+    fun exportSessionSnapshot(): SessionSnapshot = SessionSnapshot(
+        cookie = cookieString,
+        vipCookie = vipCookieString,
+        anonymousToken = anonymousToken,
+        sharedVipMode = sharedVipMode,
+        useExternalServer = useExternalServer,
+        serverBaseUrl = serverBaseUrl,
+        trustLanServer = trustLanServer,
+    )
+
+    fun importSessionSnapshot(snapshot: SessionSnapshot) {
+        cookieString = snapshot.cookie
+        vipCookieString = snapshot.vipCookie
+        anonymousToken = snapshot.anonymousToken
+        secureCookies.setSecret(SecureCookieStore.ENC_COOKIE_KEY, SecureCookieStore.LEGACY_COOKIE_KEY, cookieString)
+        secureCookies.setSecret(SecureCookieStore.ENC_VIP_COOKIE_KEY, SecureCookieStore.LEGACY_VIP_COOKIE_KEY, vipCookieString)
+        secureCookies.setSecret(SecureCookieStore.ENC_ANON_TOKEN_KEY, SecureCookieStore.LEGACY_ANON_TOKEN_KEY, anonymousToken)
+        setSharedVipMode(snapshot.sharedVipMode)
+        updateServerConfig(snapshot.useExternalServer, snapshot.serverBaseUrl, snapshot.trustLanServer)
     }
 
     private fun normalizeRawCookie(raw: String): String {
@@ -158,12 +289,12 @@ class NcmClient(context: Context) {
 
     fun clearSession() {
         cookieString = ""
-        prefs.edit().remove("cookie").apply()
+        secureCookies.setSecret(SecureCookieStore.ENC_COOKIE_KEY, SecureCookieStore.LEGACY_COOKIE_KEY, "")
     }
 
     fun clearVipSession() {
         vipCookieString = ""
-        prefs.edit().remove("vip_audio_cookie").apply()
+        secureCookies.setSecret(SecureCookieStore.ENC_VIP_COOKIE_KEY, SecureCookieStore.LEGACY_VIP_COOKIE_KEY, "")
     }
 
     suspend fun ensureAnonymousIfNeeded() = withContext(Dispatchers.IO) {
@@ -183,7 +314,11 @@ class NcmClient(context: Context) {
             val musicA = parsed["MUSIC_A"]
             if (!musicA.isNullOrBlank()) {
                 anonymousToken = musicA
-                prefs.edit().putString("anonymous_token", musicA).apply()
+                secureCookies.setSecret(
+                    SecureCookieStore.ENC_ANON_TOKEN_KEY,
+                    SecureCookieStore.LEGACY_ANON_TOKEN_KEY,
+                    musicA,
+                )
             }
         }
     }
@@ -238,10 +373,18 @@ class NcmClient(context: Context) {
             if (mergedCookie.isNotBlank()) {
                 if (saveToVip) {
                     vipCookieString = mergedCookie
-                    prefs.edit().putString("vip_audio_cookie", vipCookieString).apply()
+                    secureCookies.setSecret(
+                        SecureCookieStore.ENC_VIP_COOKIE_KEY,
+                        SecureCookieStore.LEGACY_VIP_COOKIE_KEY,
+                        vipCookieString,
+                    )
                 } else {
                     cookieString = mergedCookie
-                    prefs.edit().putString("cookie", cookieString).apply()
+                    secureCookies.setSecret(
+                        SecureCookieStore.ENC_COOKIE_KEY,
+                        SecureCookieStore.LEGACY_COOKIE_KEY,
+                        cookieString,
+                    )
                 }
             }
         }
@@ -437,10 +580,18 @@ class NcmClient(context: Context) {
         }
         if (saveToVip) {
             vipCookieString = mergedCookie
-            prefs.edit().putString("vip_audio_cookie", vipCookieString).apply()
+            secureCookies.setSecret(
+                SecureCookieStore.ENC_VIP_COOKIE_KEY,
+                SecureCookieStore.LEGACY_VIP_COOKIE_KEY,
+                vipCookieString,
+            )
         } else {
             cookieString = mergedCookie
-            prefs.edit().putString("cookie", cookieString).apply()
+            secureCookies.setSecret(
+                SecureCookieStore.ENC_COOKIE_KEY,
+                SecureCookieStore.LEGACY_COOKIE_KEY,
+                cookieString,
+            )
         }
         val account = getLoginStatusForCookie(overrideCookie = mergedCookie)
             ?: res.body["profile"]?.jsonObject?.let { profile ->
@@ -1177,6 +1328,8 @@ class NcmClient(context: Context) {
         isAudioUrlRequest: Boolean = false,
         overrideCookie: String? = null,
     ): RawResponse {
+        val validatedBase = validateExternalServerUrl(serverBaseUrl, trustLan = trustLanServer)
+            .getOrElse { throw IllegalStateException(it.message ?: "自建服务器地址未通过安全校验", it) }
         val merged = LinkedHashMap<String, String>(params)
         val selectedCookie = if (overrideCookie != null) {
             overrideCookie.trim().ifEmpty { null }
@@ -1189,20 +1342,23 @@ class NcmClient(context: Context) {
                 vipCookie = vipCookieString,
             )
         }
-        if (selectedCookie != null) {
-            merged["cookie"] = selectedCookie
-        } else if (incognitoMode && anonymousToken.isNotBlank()) {
-            merged["cookie"] = "MUSIC_A=$anonymousToken; os=pc; appver=3.1.17.204416"
+        val requestCookie = when {
+            selectedCookie != null -> selectedCookie
+            incognitoMode && anonymousToken.isNotBlank() -> "MUSIC_A=$anonymousToken; os=pc; appver=3.1.17.204416"
+            else -> null
         }
         val query = merged.entries.joinToString("&") { (k, v) ->
             "${URLEncoder.encode(k, "UTF-8")}=${URLEncoder.encode(v, "UTF-8")}"
         }
-        val urlStr = if (query.isNotEmpty()) "$serverBaseUrl$path?$query" else "$serverBaseUrl$path"
+        val urlStr = if (query.isNotEmpty()) "$validatedBase$path?$query" else "$validatedBase$path"
         val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
             connectTimeout = 10_000
             readTimeout = 15_000
             setRequestProperty("Accept", "application/json")
+            if (!requestCookie.isNullOrBlank()) {
+                setRequestProperty("Cookie", requestCookie)
+            }
         }
         return readResponse(conn)
     }

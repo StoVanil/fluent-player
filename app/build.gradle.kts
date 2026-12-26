@@ -25,6 +25,16 @@ val hasReleaseSigning = releaseKeystoreFile != null &&
     !releaseKeyAlias.isNullOrBlank() &&
     !releaseKeyPassword.isNullOrBlank()
 
+val isReleasePackageRequested = gradle.startParameter.taskNames.any { taskName ->
+    val lower = taskName.lowercase()
+    lower.contains("assemblerelease") ||
+        lower.contains("bundlerelease") ||
+        lower.contains("packagerelease")
+}
+if (isReleasePackageRequested && !hasReleaseSigning) {
+    error("release keystore not configured")
+}
+
 android {
     namespace = "io.github.zennmn.fluentplayer"
     compileSdk = 37
@@ -80,15 +90,16 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro",
+            )
             if (hasReleaseSigning) {
                 signingConfig = signingConfigs.getByName("release")
             }
         }
-    }
-
-    lint {
-        checkReleaseBuilds = false
     }
 }
 

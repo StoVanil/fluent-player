@@ -133,6 +133,8 @@ fun SettingsScreen(
     onOpenDownloads: () -> Unit = {},
     onOpenSleepTimer: () -> Unit = {},
     onOpenListeningStats: () -> Unit = {},
+    onExportBackup: () -> Unit = {},
+    onImportBackup: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val colors = FluentTheme.colors
@@ -222,6 +224,8 @@ fun SettingsScreen(
                         onOpenDownloads = onOpenDownloads,
                         onOpenSleepTimer = onOpenSleepTimer,
                         onOpenListeningStats = onOpenListeningStats,
+                        onExportBackup = onExportBackup,
+                        onImportBackup = onImportBackup,
                     )
                 }
             }
@@ -323,6 +327,8 @@ fun SettingsScreen(
                             onOpenDownloads = onOpenDownloads,
                             onOpenSleepTimer = onOpenSleepTimer,
                             onOpenListeningStats = onOpenListeningStats,
+                            onExportBackup = onExportBackup,
+                            onImportBackup = onImportBackup,
                         )
                     }
                 }
@@ -426,6 +432,8 @@ private fun SettingsCategoryDetail(
     onOpenDownloads: () -> Unit,
     onOpenSleepTimer: () -> Unit,
     onOpenListeningStats: () -> Unit,
+    onExportBackup: () -> Unit,
+    onImportBackup: () -> Unit,
 ) {
     when (category) {
         SettingsCategory.APPEARANCE -> AppearanceSection(
@@ -452,6 +460,8 @@ private fun SettingsCategoryDetail(
             onOpenDownloads = onOpenDownloads,
             onOpenSleepTimer = onOpenSleepTimer,
             onOpenListeningStats = onOpenListeningStats,
+            onExportBackup = onExportBackup,
+            onImportBackup = onImportBackup,
         )
         SettingsCategory.ABOUT -> AboutSection(
             state = state,
@@ -1359,6 +1369,8 @@ private fun PlaybackStorageSection(
     onOpenDownloads: () -> Unit,
     onOpenSleepTimer: () -> Unit,
     onOpenListeningStats: () -> Unit,
+    onExportBackup: () -> Unit,
+    onImportBackup: () -> Unit,
 ) {
     val colors = FluentTheme.colors
     val usage = state.storageUsage
@@ -1587,6 +1599,41 @@ private fun PlaybackStorageSection(
                 }
             }
         }
+
+        FluentCard(
+            modifier = Modifier.fillMaxWidth(),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    FluentText("数据迁移备份", style = FluentTheme.typography.bodyStrong, color = colors.textPrimary)
+                    FluentText(
+                        text = "导出或恢复登录态、本地歌单、收听统计、播放队列及已下载歌曲副本（签名切换重装前推荐导出）",
+                        style = FluentTheme.typography.caption,
+                        color = colors.textSecondary,
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    FluentAccentButton(
+                        onClick = onExportBackup,
+                        modifier = Modifier.weight(1f),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                    ) {
+                        FluentText("导出备份 zip", style = FluentTheme.typography.caption, color = colors.onAccent, maxLines = 1, softWrap = false)
+                    }
+                    FluentStandardButton(
+                        onClick = onImportBackup,
+                        modifier = Modifier.weight(1f),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                    ) {
+                        FluentText("导入备份 zip", style = FluentTheme.typography.caption, color = colors.textPrimary, maxLines = 1, softWrap = false)
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -1726,27 +1773,35 @@ private fun NeteaseSection(
                 exit = shrinkVertically(tween(motionProfile.exitDurationMs, easing = motionProfile.exit)) +
                     fadeOut(tween(motionProfile.exitDurationMs, easing = motionProfile.exit)),
             ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    FluentTextField(
-                        value = serverInput,
-                        onValueChange = { serverInput = it },
-                        placeholder = "http://192.168.1.10:3000",
-                        leadingIcon = FluentIcons.Info,
-                        modifier = Modifier.weight(1f),
-                    )
-                    FluentAccentButton(
-                        onClick = { viewModel.setNcmServerConfig(true, serverInput) },
-                        enabled = serverInput.isNotBlank(),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 9.dp),
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        FluentText("保存", style = FluentTheme.typography.caption, color = colors.onAccent)
+                        FluentTextField(
+                            value = serverInput,
+                            onValueChange = { serverInput = it },
+                            placeholder = "https://ncm.example.com",
+                            leadingIcon = FluentIcons.Info,
+                            modifier = Modifier.weight(1f),
+                        )
+                        FluentAccentButton(
+                            onClick = { viewModel.setNcmServerConfig(true, serverInput, state.ncmTrustLanServer) },
+                            enabled = serverInput.isNotBlank(),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 9.dp),
+                        ) {
+                            FluentText("保存", style = FluentTheme.typography.caption, color = colors.onAccent)
+                        }
                     }
+                    SwitchSettingRow(
+                        title = "信任局域网自建服务器",
+                        subtitle = "默认拦截内网/本机地址；开启后仍强制使用 HTTPS",
+                        checked = state.ncmTrustLanServer,
+                        onCheckedChange = { viewModel.setNcmTrustLanServer(it) },
+                    )
                 }
             }
         }

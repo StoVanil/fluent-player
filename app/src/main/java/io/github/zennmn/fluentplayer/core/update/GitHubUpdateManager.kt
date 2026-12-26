@@ -14,9 +14,11 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.longOrNull
 import java.io.File
+import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
+import java.security.MessageDigest
 import kotlin.coroutines.coroutineContext
 
 enum class GitHubMirrorPreset(
@@ -70,21 +72,80 @@ data class AppUpdateState(
     val totalBytes: Long = 0L,
     val errorMessage: String? = null,
     val lastCheckedAtMs: Long = 0L,
-    val autoCheckOnStartup: Boolean = true,
+    val autoCheckOnStartup: Boolean = false,
     val githubRepo: String = BuildConfig.GITHUB_REPO,
     val mirrorPreset: GitHubMirrorPreset = GitHubMirrorPreset.DIRECT,
     val customMirrorPrefix: String = "",
     val skippedVersionTag: String = "",
     val showUpdateDialog: Boolean = false,
+    val showSignatureMismatchDialog: Boolean = false,
 )
 
 object GitHubUpdateManager {
 
     private val repoRegex = Regex("^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
+    private val sha256HexRegex = Regex("^[0-9a-fA-F]{64}$")
+    private val sha256LineRegex = Regex("""(?im)SHA-?256\s*[:：]\s*`?([0-9a-fA-F]{64})`?""")
     private val json = Json { ignoreUnknownKeys = true }
     private const val MIN_VALID_APK_BYTES = 100L * 1024L
     private const val MAX_REDIRECTS = 5
     private const val PROGRESS_NOTIFY_INTERVAL_MS = 120L
+
+    val ALLOWED_UPDATE_HOSTS: Set<String> = setOf(
+        "github.com",
+        "api.github.com",
+        "objects.githubusercontent.com",
+        "release-assets.githubusercontent.com",
+        "github-releases.githubusercontent.com",
+        "codeload.github.com",
+        "ghfast.top",
+        "ghproxy.net",
+    )
+
+    fun validateUpdateUrl(
+        urlStr: String,
+        extraAllowedHosts: Set<String> = emptySet(),
+    ): Result<URL> = runCatching {
+        val url = URL(urlStr.trim())
+        val protocol = url.protocol.lowercase()
+        require(protocol == "https") { "更新地址必须使用 HTTPS 协议：$protocol" }
+        val host = url.host.lowercase()
+        require(host.isNotEmpty()) { "更新地址缺少有效域名" }
+        val allowed = ALLOWED_UPDATE_HOSTS + extraAllowedHosts.map { it.trim().lowercase() }.filter { it.isNotEmpty() }
+        require(host in allowed) { "已拦截非白名单更新域名：$host" }
+        url
+    }
+
+    fun extractHost(urlStr: String): String? =
+        runCatching { URL(urlStr.trim()).host?.lowercase()?.takeIf { it.isNotEmpty() } }.getOrNull()
+
+    fun extractExpectedSha256(releaseBody: String, assetName: String? = null): String? {
+        if (releaseBody.isBlank()) return null
+        if (!assetName.isNullOrBlank()) {
+            val escaped = Regex.escape(assetName)
+            val assetMatch = Regex("""(?im)$escaped.*?\b([0-9a-fA-F]{64})\b|\b([0-9a-fA-F]{64})\b\s+\*?$escaped""")
+                .find(releaseBody)
+            if (assetMatch != null) {
+                val hash = assetMatch.groupValues[1].ifEmpty { assetMatch.groupValues[2] }
+                if (sha256HexRegex.matches(hash)) return hash.lowercase()
+            }
+        }
+        val lineMatch = sha256LineRegex.find(releaseBody) ?: return null
+        return lineMatch.groupValues[1].lowercase()
+    }
+
+    fun computeFileSha256(file: File): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        val buffer = ByteArray(16 * 1024)
+        FileInputStream(file).use { input ->
+            while (true) {
+                val read = input.read(buffer)
+                if (read == -1) break
+                digest.update(buffer, 0, read)
+            }
+        }
+        return digest.digest().joinToString("") { "%02x".format(it) }
+    }
 
     fun normalizeGitHubRepo(input: String): String? {
         var value = input.trim()
@@ -259,6 +320,9 @@ object GitHubUpdateManager {
             else -> mirrorPreset.prefix
         }
         if (rawPrefix.isEmpty()) return trimmedUrl
+        if (!rawPrefix.startsWith("https://", ignoreCase = true)) {
+            throw IllegalArgumentException("自定义镜像必须使用 https:// 前缀")
+        }
         val normalizedPrefix = if (rawPrefix.endsWith("/")) rawPrefix else "$rawPrefix/"
         return if (trimmedUrl.startsWith(normalizedPrefix)) trimmedUrl else "$normalizedPrefix$trimmedUrl"
     }
@@ -303,6 +367,8 @@ object GitHubUpdateManager {
         downloadUrl: String,
         fileName: String,
         expectedSize: Long,
+        expectedSha256: String? = null,
+        extraAllowedHosts: Set<String> = emptySet(),
         onProgress: (downloaded: Long, total: Long) -> Unit,
     ): Result<File> = withContext(Dispatchers.IO) {
         val updatesDir = File(context.cacheDir, "updates")
@@ -322,7 +388,7 @@ object GitHubUpdateManager {
 
         var conn: HttpURLConnection? = null
         try {
-            conn = openWithRedirects(downloadUrl)
+            conn = openWithRedirects(downloadUrl, extraAllowedHosts)
             val code = conn.responseCode
             if (code !in 200..299) {
                 return@withContext Result.failure(
@@ -359,6 +425,17 @@ object GitHubUpdateManager {
                 return@withContext Result.failure(
                     IllegalStateException("下载的文件不是有效的 APK 安装包，请切换加速源或使用浏览器下载"),
                 )
+            }
+
+            val normalizedExpectedSha = expectedSha256?.trim()?.lowercase()?.takeIf { sha256HexRegex.matches(it) }
+            if (normalizedExpectedSha != null) {
+                val actualSha = computeFileSha256(partFile)
+                if (actualSha != normalizedExpectedSha) {
+                    runCatching { partFile.delete() }
+                    return@withContext Result.failure(
+                        IllegalStateException("APK SHA-256 校验失败，已删除文件，请切换直连源重试"),
+                    )
+                }
             }
 
             if (finalFile.exists()) finalFile.delete()
@@ -402,10 +479,15 @@ object GitHubUpdateManager {
         }
     }
 
-    private fun openWithRedirects(startUrl: String): HttpURLConnection {
+    private fun openWithRedirects(
+        startUrl: String,
+        extraAllowedHosts: Set<String> = emptySet(),
+    ): HttpURLConnection {
         var currentUrl = startUrl
         repeat(MAX_REDIRECTS + 1) {
-            val conn = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
+            val validated = validateUpdateUrl(currentUrl, extraAllowedHosts)
+                .getOrElse { throw IllegalStateException(it.message ?: "更新下载地址未通过安全校验", it) }
+            val conn = (validated.openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
                 connectTimeout = 15_000
                 readTimeout = 30_000
@@ -419,7 +501,10 @@ object GitHubUpdateManager {
                 if (location.isNullOrBlank()) {
                     throw IllegalStateException("重定向地址为空")
                 }
-                currentUrl = URL(URL(currentUrl), location).toString()
+                val nextUrl = URL(validated, location).toString()
+                validateUpdateUrl(nextUrl, extraAllowedHosts)
+                    .getOrElse { throw IllegalStateException("重定向地址被拦截：${it.message}", it) }
+                currentUrl = nextUrl
             } else {
                 return conn
             }

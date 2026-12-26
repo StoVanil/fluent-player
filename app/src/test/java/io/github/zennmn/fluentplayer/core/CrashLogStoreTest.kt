@@ -39,4 +39,23 @@ class CrashLogStoreTest {
         assertTrue(truncated.contains("entry-49-payload"))
         assertFalse(truncated.contains("entry-0-payload"))
     }
+
+    @Test
+    fun sanitizeLogText_redactsQuerySecretsCookiesAndAuthHeaders() {
+        val raw = """
+            Failed GET https://m801.music.126.net/abc/song.mp3?vuutv=SECRET123&e=99999
+            Cookie: MUSIC_U=super_secret_cookie; __csrf=deadbeef
+            Set-Cookie: MUSIC_A=anon_secret; Path=/
+            Authorization: Bearer top_secret_token
+            inline MUSIC_U=inline_val; __csrf=csrf_val
+        """.trimIndent()
+        val clean = sanitizeLogText(raw)
+        assertTrue(clean.contains("https://m801.music.126.net/abc/song.mp3?[REDACTED]"))
+        assertFalse(clean.contains("SECRET123"))
+        assertFalse(clean.contains("super_secret_cookie"))
+        assertFalse(clean.contains("anon_secret"))
+        assertFalse(clean.contains("top_secret_token"))
+        assertFalse(clean.contains("inline_val"))
+        assertFalse(clean.contains("csrf_val"))
+    }
 }

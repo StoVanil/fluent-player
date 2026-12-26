@@ -127,4 +127,39 @@ class GitHubUpdateManagerTest {
         val nonGithub = "https://cdn.example.com/app.apk"
         assertEquals(nonGithub, GitHubUpdateManager.buildDownloadUrl(nonGithub, GitHubMirrorPreset.GH_FAST, ""))
     }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun buildDownloadUrl_rejectsHttpCustomMirror() {
+        val url = "https://github.com/StoVanil/fluent-player/releases/download/v1.12.0/FluentPlayer-v1.12.0.apk"
+        GitHubUpdateManager.buildDownloadUrl(url, GitHubMirrorPreset.CUSTOM, "http://insecure.mirror.example.com")
+    }
+
+    @Test
+    fun validateUpdateUrl_enforcesHttpsAndWhitelist() {
+        assertTrue(GitHubUpdateManager.validateUpdateUrl("https://github.com/StoVanil/fluent-player/releases").isSuccess)
+        assertTrue(GitHubUpdateManager.validateUpdateUrl("https://objects.githubusercontent.com/file.apk").isSuccess)
+        assertTrue(GitHubUpdateManager.validateUpdateUrl("http://github.com/file.apk").isFailure)
+        assertTrue(GitHubUpdateManager.validateUpdateUrl("https://evil.example.com/file.apk").isFailure)
+        assertTrue(
+            GitHubUpdateManager.validateUpdateUrl(
+                "https://custom-mirror.example.com/file.apk",
+                extraAllowedHosts = setOf("custom-mirror.example.com"),
+            ).isSuccess,
+        )
+    }
+
+    @Test
+    fun extractExpectedSha256_parsesReleaseBodyFormats() {
+        val hash = "280b9e5fd23f3814d49f58178e68819f9c994fbc629becc3795da7b6d3da350b"
+        val body1 = "## Checksum\n- SHA-256: `$hash`\n"
+        assertEquals(hash, GitHubUpdateManager.extractExpectedSha256(body1, "FluentPlayer-v1.12.0.apk"))
+
+        val body2 = "SHA256: ${hash.uppercase()}"
+        assertEquals(hash, GitHubUpdateManager.extractExpectedSha256(body2))
+
+        val body3 = "$hash  FluentPlayer-v1.12.0.apk"
+        assertEquals(hash, GitHubUpdateManager.extractExpectedSha256(body3, "FluentPlayer-v1.12.0.apk"))
+
+        assertNull(GitHubUpdateManager.extractExpectedSha256("no checksum here"))
+    }
 }

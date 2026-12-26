@@ -79,6 +79,7 @@ import io.github.zennmn.fluentplayer.core.AudioTagReader
 import io.github.zennmn.fluentplayer.core.CachedOnlineLyric
 import io.github.zennmn.fluentplayer.core.CjkSemanticLayout
 import io.github.zennmn.fluentplayer.core.CrashLogStore
+import io.github.zennmn.fluentplayer.core.DataMigrationBackupManager
 import io.github.zennmn.fluentplayer.core.LyricDocumentLoader
 import io.github.zennmn.fluentplayer.core.LyricFileDecoder
 import io.github.zennmn.fluentplayer.core.LyricMatchTarget
@@ -190,6 +191,8 @@ data class PlayerUiState(
     val incognitoLikedSongIds: Set<Long> = emptySet(),
     val ncmUseExternalServer: Boolean = false,
     val ncmServerUrl: String = "",
+    val ncmTrustLanServer: Boolean = false,
+    val showFirstLaunchMigrationPrompt: Boolean = false,
     val ncmAudioQuality: NcmAudioQuality = NcmAudioQuality.EXHIGH,
     val ncmSearchResults: List<NcmSong> = emptyList(),
     val ncmSearchType: NcmSearchType = NcmSearchType.SONG,
@@ -332,11 +335,13 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             localHistory = localAccountStore.loadHistory(),
             ncmUseExternalServer = ncmClient.useExternalServer,
             ncmServerUrl = ncmClient.serverBaseUrl,
+            ncmTrustLanServer = ncmClient.trustLanServer,
+            showFirstLaunchMigrationPrompt = DataMigrationBackupManager.shouldShowFirstLaunchPrompt(application, ncmClient),
             ncmAudioQuality = NcmAudioQuality.entries.firstOrNull {
                 it.level == prefs.getString("ncm_quality", NcmAudioQuality.EXHIGH.level)
             } ?: NcmAudioQuality.EXHIGH,
             appUpdate = AppUpdateState(
-                autoCheckOnStartup = prefs.getBoolean("update_auto_check", true),
+                autoCheckOnStartup = prefs.getBoolean("update_auto_check", false),
                 githubRepo = prefs.getString("update_github_repo", BuildConfig.GITHUB_REPO)
                     ?.let { GitHubUpdateManager.normalizeGitHubRepo(it) }
                     ?: BuildConfig.GITHUB_REPO,
@@ -3142,12 +3147,22 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         showToast("网易云音质已设为：${quality.label}")
     }
 
-    fun setNcmServerConfig(useExternal: Boolean, serverUrl: String) {
-        ncmClient.updateServerConfig(useExternal, serverUrl)
+    fun setNcmServerConfig(
+        useExternal: Boolean,
+        serverUrl: String,
+        trustLan: Boolean = _uiState.value.ncmTrustLanServer,
+    ) {
+        val result = ncmClient.updateServerConfig(useExternal, serverUrl, trustLan)
+        if (result.isFailure) {
+            val msg = result.exceptionOrNull()?.message ?: "自建服务器地址无效"
+            showToast(msg)
+            return
+        }
         _uiState.update {
             it.copy(
                 ncmUseExternalServer = ncmClient.useExternalServer,
                 ncmServerUrl = ncmClient.serverBaseUrl,
+                ncmTrustLanServer = ncmClient.trustLanServer,
             )
         }
         showToast(
@@ -3155,10 +3170,116 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             else "已切换至内置 ncm-api-rs 直连模式",
         )
         refreshNcmSession()
-        if (_uiState.value.appUpdate.autoCheckOnStartup) {
-            viewModelScope.launch {
-                delay(2_500L)
-                checkForAppUpdate(manual = false)
+    }
+
+    fun setNcmTrustLanServer(trustLan: Boolean) {
+        ncmClient.updateServerConfig(
+            useExternal = false,
+            baseUrl = ncmClient.serverBaseUrl,
+            trustLan = trustLan,
+        )
+        _uiState.update {
+            it.copy(
+                ncmTrustLanServer = trustLan,
+                ncmUseExternalServer = if (trustLan) it.ncmUseExternalServer else false,
+            )
+        }
+        showToast(
+            if (trustLan) "已允许局域网 HTTPS 自建服务器"
+            else "已关闭局域网自建服务器信任",
+        )
+    }
+
+    fun dismissFirstLaunchMigrationPrompt() {
+        DataMigrationBackupManager.markFirstLaunchPromptHandled(getApplication())
+        _uiState.update { it.copy(showFirstLaunchMigrationPrompt = false) }
+    }
+
+    fun exportMigrationBackupToUri(destUri: Uri) {
+        val ctx = getApplication<Application>()
+        viewModelScope.launch {
+            val zipRes = DataMigrationBackupManager.exportBackupZip(ctx, ncmClient)
+            zipRes.onSuccess { zipFile ->
+                val copyRes = DataMigrationBackupManager.copyFileToUri(ctx, zipFile, destUri)
+                copyRes.onSuccess {
+                    showToast("迁移备份已导出（含登录态、歌单、统计、队列与已下载歌曲副本）")
+                }.onFailure { err ->
+                    CrashLogStore.recordError("Migration", "写入备份文件失败", err)
+                    showToast("导出失败：${err.message ?: "无法写入目标文件"}")
+                }
+            }.onFailure { err ->
+                CrashLogStore.recordError("Migration", "打包迁移备份失败", err)
+                showToast("导出失败：${err.message ?: "打包异常"}")
+            }
+        }
+    }
+
+    fun shareMigrationBackup(context: Context) {
+        viewModelScope.launch {
+            val zipRes = DataMigrationBackupManager.exportBackupZip(context, ncmClient)
+            zipRes.onSuccess { zipFile ->
+                runCatching {
+                    val uri = androidx.core.content.FileProvider.getUriForFile(
+                        context,
+                        "${context.packageName}.fileprovider",
+                        zipFile,
+                    )
+                    val sendIntent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                        type = "application/zip"
+                        putExtra(android.content.Intent.EXTRA_STREAM, uri)
+                        addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    context.startActivity(android.content.Intent.createChooser(sendIntent, "导出 FluentLyric 迁移备份"))
+                }.onFailure { err ->
+                    CrashLogStore.recordError("Migration", "分享迁移备份失败", err)
+                    showToast("无法拉起分享：${err.message ?: "请改用保存备份文件"}")
+                }
+            }.onFailure { err ->
+                CrashLogStore.recordError("Migration", "生成迁移备份失败", err)
+                showToast("导出失败：${err.message ?: "打包异常"}")
+            }
+        }
+    }
+
+    fun importMigrationBackupFromUri(sourceUri: Uri) {
+        val ctx = getApplication<Application>()
+        viewModelScope.launch {
+            val res = DataMigrationBackupManager.importBackupFromUri(ctx, sourceUri, ncmClient)
+            res.onSuccess { summary ->
+                _uiState.update {
+                    it.copy(
+                        showFirstLaunchMigrationPrompt = false,
+                        localFavorites = localAccountStore.loadFavorites(),
+                        localHistory = localAccountStore.loadHistory(),
+                        listeningStats = listeningStatsStore.loadSnapshot(),
+                        downloadedSongs = downloadStore.loadCompleted(),
+                        sharedVipMode = ncmClient.sharedVipMode,
+                        ncmUseExternalServer = ncmClient.useExternalServer,
+                        ncmServerUrl = ncmClient.serverBaseUrl,
+                        ncmTrustLanServer = ncmClient.trustLanServer,
+                        storageUsage = downloadStore.computeStorageUsage(lyricRepo.cacheDirectory(), lyricRepo.cacheCount()),
+                    )
+                }
+                if (summary.restoredQueue) {
+                    playbackStateStore.load()?.let { saved ->
+                        val restoredQueue = saved.toQueueState()
+                        pendingRestorePositionMs = saved.positionMs.takeIf { it > 1_000L }
+                        _uiState.update {
+                            it.copy(
+                                queue = restoredQueue,
+                                positionMs = saved.positionMs,
+                                durationMs = saved.durationMs,
+                                playbackSpeed = saved.playbackSpeed,
+                            )
+                        }
+                    }
+                }
+                refreshNcmSession()
+                showToast("已恢复迁移备份（含 ${summary.copiedAudioFiles} 首本地下载歌曲）")
+            }.onFailure { err ->
+                CrashLogStore.recordError("Migration", "导入迁移备份失败", err)
+                showToast("导入失败：${err.message ?: "备份文件无效"}")
             }
         }
     }
@@ -3577,12 +3698,31 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             showToast("该版本未附带 APK 安装包，请打开浏览器查看")
             return
         }
-        val finalUrl = GitHubUpdateManager.buildDownloadUrl(
-            rawUrl = rawUrl,
-            mirrorPreset = current.mirrorPreset,
-            customPrefix = current.customMirrorPrefix,
-        )
+        val finalUrl = try {
+            GitHubUpdateManager.buildDownloadUrl(
+                rawUrl = rawUrl,
+                mirrorPreset = current.mirrorPreset,
+                customPrefix = current.customMirrorPrefix,
+            )
+        } catch (e: IllegalArgumentException) {
+            val msg = e.message ?: "镜像地址无效，必须使用 https:// 前缀"
+            _uiState.update { st ->
+                st.copy(
+                    appUpdate = st.appUpdate.copy(
+                        status = UpdateStatus.ERROR,
+                        errorMessage = msg,
+                        showUpdateDialog = true,
+                    ),
+                )
+            }
+            showToast(msg)
+            return
+        }
         val fileName = release.apkName ?: "FluentPlayer-${release.tagName}.apk"
+        val expectedSha = GitHubUpdateManager.extractExpectedSha256(release.body, release.apkName)
+        val extraHosts = if (current.mirrorPreset == GitHubMirrorPreset.CUSTOM) {
+            setOfNotNull(GitHubUpdateManager.extractHost(current.customMirrorPrefix))
+        } else emptySet()
 
         updateDownloadJob?.cancel()
         updateDownloadJob = viewModelScope.launch {
@@ -3603,6 +3743,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 downloadUrl = finalUrl,
                 fileName = fileName,
                 expectedSize = release.apkSizeBytes,
+                expectedSha256 = expectedSha,
+                extraAllowedHosts = extraHosts,
             ) { downloaded, total ->
                 val progress = if (total > 0L) (downloaded.toFloat() / total.toFloat()).coerceIn(0f, 1f) else 0f
                 _uiState.update { st ->
@@ -3683,6 +3825,16 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             InstallLaunchResult.LAUNCHED -> Unit
             InstallLaunchResult.NEEDS_UNKNOWN_SOURCES_PERMISSION ->
                 showToast("请开启“允许安装未知应用”后返回再次点击安装")
+            InstallLaunchResult.SIGNATURE_MISMATCH -> {
+                _uiState.update { st ->
+                    st.copy(
+                        appUpdate = st.appUpdate.copy(
+                            showUpdateDialog = false,
+                            showSignatureMismatchDialog = true,
+                        ),
+                    )
+                }
+            }
             InstallLaunchResult.FILE_MISSING -> {
                 _uiState.update { st ->
                     st.copy(
@@ -3695,6 +3847,12 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 showToast("安装包已失效，请重新下载")
             }
             InstallLaunchResult.FAILED -> showToast("无法拉起系统安装器，请尝试浏览器下载")
+        }
+    }
+
+    fun dismissSignatureMismatchDialog() {
+        _uiState.update { st ->
+            st.copy(appUpdate = st.appUpdate.copy(showSignatureMismatchDialog = false))
         }
     }
 

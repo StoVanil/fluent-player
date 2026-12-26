@@ -317,3 +317,141 @@ fun FluentUpdateDialog(
         },
     )
 }
+
+@Composable
+fun FluentSignatureMismatchDialog(
+    visible: Boolean,
+    onDismiss: () -> Unit,
+    onExportBackup: () -> Unit,
+    onShareBackup: () -> Unit,
+) {
+    val colors = FluentTheme.colors
+    FluentDialog(
+        visible = visible,
+        onDismiss = onDismiss,
+        title = "检测到签名变更",
+        content = {
+            FluentText(
+                text = "待安装的新版本使用了新的正式签名证书，与当前已安装版本不一致，系统无法直接覆盖安装。",
+                style = FluentTheme.typography.body,
+                color = colors.textPrimary,
+            )
+            FluentText(
+                text = "需卸载重装，请先导出数据（含登录态、本地收藏、收听统计、播放队列与已下载歌曲副本）。新版本安装后首次启动可一键导入恢复。",
+                style = FluentTheme.typography.caption,
+                color = colors.textSecondary,
+            )
+        },
+        actions = {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                FluentAccentButton(
+                    onClick = {
+                        onDismiss()
+                        onExportBackup()
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                ) {
+                    FluentText(
+                        text = "导出迁移备份（zip）",
+                        style = FluentTheme.typography.bodyStrong,
+                        color = colors.onAccent,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    FluentStandardButton(
+                        onClick = {
+                            onDismiss()
+                            onShareBackup()
+                        },
+                        modifier = Modifier.weight(1f),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                    ) {
+                        FluentText(
+                            text = "分享备份",
+                            style = FluentTheme.typography.caption,
+                            color = colors.textPrimary,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    }
+                    FluentStandardButton(
+                        onClick = onDismiss,
+                        modifier = Modifier.weight(1f),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                    ) {
+                        FluentText(
+                            text = "稍后处理",
+                            style = FluentTheme.typography.caption,
+                            color = colors.textSecondary,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    }
+                }
+            }
+        },
+    )
+}
+
+@Composable
+fun FluentFirstLaunchMigrationDialog(
+    visible: Boolean,
+    onImportBackup: () -> Unit,
+    onSkip: () -> Unit,
+) {
+    val colors = FluentTheme.colors
+    FluentDialog(
+        visible = visible,
+        onDismiss = onSkip,
+        title = "导入旧版数据",
+        content = {
+            FluentText(
+                text = "如果你是从旧版（Debug 签名）卸载重装，可选择之前导出的迁移备份 zip，一键恢复登录态、本地歌单、收听统计、播放队列与已下载歌曲。",
+                style = FluentTheme.typography.body,
+                color = colors.textPrimary,
+            )
+        },
+        actions = {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                FluentStandardButton(
+                    onClick = onSkip,
+                    modifier = Modifier.weight(1f),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 9.dp),
+                ) {
+                    FluentText(
+                        text = "全新开始",
+                        style = FluentTheme.typography.caption,
+                        color = colors.textSecondary,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                }
+                FluentAccentButton(
+                    onClick = onImportBackup,
+                    modifier = Modifier.weight(1f),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 9.dp),
+                ) {
+                    FluentText(
+                        text = "导入备份",
+                        style = FluentTheme.typography.bodyStrong,
+                        color = colors.onAccent,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                }
+            }
+        },
+    )
+}
