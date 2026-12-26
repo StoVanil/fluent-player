@@ -1,6 +1,9 @@
 package io.github.zennmn.fluentplayer.ui.theme
 
 import android.app.Activity
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material.ripple
@@ -311,12 +314,23 @@ fun FluentTheme(
         else -> MsThemeMode.Auto
     }
     val preset = FluentAccentPresets[accentPresetIndex.coerceIn(0, FluentAccentPresets.lastIndex)]
-    val lightAccent = if (useArtworkColor && artworkSeedColor != null) {
+    val targetLightAccent = if (useArtworkColor && artworkSeedColor != null) {
         if (artworkSeedColor.luminance() > 0.52f) lerp(artworkSeedColor, Color(0xFF142230), 0.42f) else artworkSeedColor
     } else preset.light
-    val darkAccent = if (useArtworkColor && artworkSeedColor != null) {
+    val targetDarkAccent = if (useArtworkColor && artworkSeedColor != null) {
         if (artworkSeedColor.luminance() < 0.36f) lerp(artworkSeedColor, Color.White, 0.40f) else artworkSeedColor
     } else preset.dark
+
+    val lightAccent = animateColorAsState(
+        targetValue = targetLightAccent,
+        animationSpec = tween(durationMillis = 520, easing = FastOutSlowInEasing),
+        label = "fluentLightAccent",
+    ).value
+    val darkAccent = animateColorAsState(
+        targetValue = targetDarkAccent,
+        animationSpec = tween(durationMillis = 520, easing = FastOutSlowInEasing),
+        label = "fluentDarkAccent",
+    ).value
 
     val colors = remember(isDark, lightAccent, darkAccent, micaTintEnabled) {
         buildFluentColors(

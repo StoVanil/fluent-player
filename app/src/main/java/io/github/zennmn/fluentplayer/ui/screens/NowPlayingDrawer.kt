@@ -3,6 +3,7 @@ package io.github.zennmn.fluentplayer.ui.screens
 import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
@@ -114,12 +115,14 @@ import io.github.zennmn.fluentplayer.ui.components.ImmersiveWhitePalette
 import io.github.zennmn.fluentplayer.ui.components.LocalBlurPipeline
 import io.github.zennmn.fluentplayer.ui.components.LocalMotionCurvePreset
 import io.github.zennmn.fluentplayer.ui.components.LyricsSurface
+import io.github.zennmn.fluentplayer.ui.components.MiuixFlowBackground
 import io.github.zennmn.fluentplayer.ui.components.PlayerControlsStyle
 import io.github.zennmn.fluentplayer.ui.components.PlayerLayoutStyle
 import io.github.zennmn.fluentplayer.ui.components.computeImmersiveWhitePalette
 import io.github.zennmn.fluentplayer.ui.components.fluentCrossfadeTransition
 import io.github.zennmn.fluentplayer.ui.components.fluentTabSlideTransition
 import io.github.zennmn.fluentplayer.ui.components.profile
+import io.github.zennmn.fluentplayer.ui.components.rememberAnimatedSliderFraction
 import io.github.zennmn.fluentplayer.ui.theme.FluentIcons
 import io.github.zennmn.fluentplayer.ui.theme.FluentTheme
 import io.github.zennmn.fluentplayer.ui.theme.LocalFluentWindowInfo
@@ -183,18 +186,31 @@ fun NowPlayingDrawer(
 
     val isAppleImmersive = state.playerControlsStyle == PlayerControlsStyle.MACOS_IMMERSIVE
     val rawAccent = FluentTheme.colors.accent
-    val playerAccent = if (rawAccent.luminance() < 0.36f) lerp(rawAccent, Color.White, 0.38f) else rawAccent
-    val playerAccentLight = lerp(playerAccent, Color.White, 0.34f)
-    val onPlayerAccent = if (playerAccent.luminance() > 0.46f) Color(0xFF0E131A) else Color.White
+    val targetPlayerAccent = if (rawAccent.luminance() < 0.36f) lerp(rawAccent, Color.White, 0.38f) else rawAccent
+    val targetPlayerAccentLight = lerp(targetPlayerAccent, Color.White, 0.34f)
+    val targetOnPlayerAccent = if (targetPlayerAccent.luminance() > 0.46f) Color(0xFF0E131A) else Color.White
 
-    val seed = state.artworkSeedColor ?: rawAccent
-    val darkBase = if (isAppleImmersive) lerp(Color(0xFF1A1F29), seed, 0.48f) else lerp(Color(0xFF141820), seed, 0.24f)
-    val accentGlow = lerp(seed, playerAccent, 0.35f)
-    val effectiveBackdropLuminance = remember(seed, isAppleImmersive) {
-        val raw = seed.luminance()
+    val targetSeed = state.artworkSeedColor ?: rawAccent
+    val targetDarkBase = if (isAppleImmersive) lerp(Color(0xFF1A1F29), targetSeed, 0.48f) else lerp(Color(0xFF141820), targetSeed, 0.24f)
+    val targetAccentGlow = lerp(targetSeed, targetPlayerAccent, 0.35f)
+    val targetEffectiveBackdropLuminance = remember(targetSeed, isAppleImmersive) {
+        val raw = targetSeed.luminance()
         if (isAppleImmersive) (raw * 0.85f + 0.12f).coerceIn(0.05f, 0.92f)
         else (raw * 0.45f + 0.08f).coerceIn(0.05f, 0.72f)
     }
+
+    val colorAnimSpec = tween<Color>(durationMillis = 560, easing = FastOutSlowInEasing)
+    val playerAccent by animateColorAsState(targetPlayerAccent, colorAnimSpec, label = "playerAccent")
+    val playerAccentLight by animateColorAsState(targetPlayerAccentLight, colorAnimSpec, label = "playerAccentLight")
+    val onPlayerAccent by animateColorAsState(targetOnPlayerAccent, colorAnimSpec, label = "onPlayerAccent")
+    val seed by animateColorAsState(targetSeed, colorAnimSpec, label = "playerSeed")
+    val darkBase by animateColorAsState(targetDarkBase, colorAnimSpec, label = "playerDarkBase")
+    val accentGlow by animateColorAsState(targetAccentGlow, colorAnimSpec, label = "playerAccentGlow")
+    val effectiveBackdropLuminance by animateFloatAsState(
+        targetValue = targetEffectiveBackdropLuminance,
+        animationSpec = tween(durationMillis = 520, easing = FastOutSlowInEasing),
+        label = "playerBackdropLum",
+    )
     val whitePalette = remember(effectiveBackdropLuminance) {
         computeImmersiveWhitePalette(effectiveBackdropLuminance)
     }
@@ -371,7 +387,7 @@ fun NowPlayingDrawer(
                 .offset { IntOffset(0, drawerOffsetY.value.roundToInt().coerceAtLeast(0)) }
                 .graphicsLayer { alpha = backdropAlpha.coerceAtLeast(0.18f) },
         ) {
-            // Live blur source (Haze RenderEffect or Dimezis BlurView 4 BlurTarget): ambient blurred artwork + glowing gradients
+            // Live blur source: animated Miuix OS3 flow aurora + crossfading blurred artwork
             FluentBlurSourceBox(
                 hazeState = playerHazeState,
                 onBlurTargetChanged = { playerBlurTarget = it },
@@ -379,25 +395,50 @@ fun NowPlayingDrawer(
                     .fillMaxSize()
                     .background(darkBase),
             ) {
-                if (artwork != null) {
-                    val blurPipeline = LocalBlurPipeline.current
-                    val blurMod = if (blurPipeline != BlurPipeline.OFF && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                        Modifier.blur(56.dp, edgeTreatment = BlurredEdgeTreatment.Rectangle)
-                    } else Modifier
-                    val artAlpha = if (blurPipeline == BlurPipeline.OFF) {
-                        if (isAppleImmersive) 0.24f else 0.16f
-                    } else {
-                        if (isAppleImmersive) 0.56f else 0.28f
-                    }
-                    Image(
-                        bitmap = artwork.asImageBitmap(),
-                        contentDescription = null,
-                        contentScale = ContentScale.Crop,
-                        alpha = artAlpha,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .then(blurMod),
+                if (state.miuixFlowBackgroundEnabled) {
+                    MiuixFlowBackground(
+                        isDark = true,
+                        surfaceColor = darkBase,
+                        isWide = windowInfo.isWide,
+                        followCoverColor = state.miuixFlowFollowCover,
+                        seedColor = seed,
+                        dynamicFlow = !state.lightweightMode,
+                        fullSize = true,
+                        alpha = if (artwork != null) 0.78f else 1f,
+                        modifier = Modifier.fillMaxSize(),
                     )
+                }
+                AnimatedContent(
+                    targetState = artwork,
+                    transitionSpec = {
+                        fadeIn(tween(520, easing = FastOutSlowInEasing)) togetherWith
+                            fadeOut(tween(520, easing = FastOutSlowInEasing))
+                    },
+                    modifier = Modifier.fillMaxSize(),
+                    label = "backdropArtworkCrossfade",
+                ) { activeArt ->
+                    if (activeArt != null) {
+                        val blurPipeline = LocalBlurPipeline.current
+                        val blurMod = if (blurPipeline != BlurPipeline.OFF && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                            Modifier.blur(56.dp, edgeTreatment = BlurredEdgeTreatment.Rectangle)
+                        } else Modifier
+                        val artAlpha = if (blurPipeline == BlurPipeline.OFF) {
+                            if (isAppleImmersive) 0.24f else 0.16f
+                        } else {
+                            if (isAppleImmersive) 0.48f else 0.26f
+                        }
+                        Image(
+                            bitmap = activeArt.asImageBitmap(),
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            alpha = artAlpha,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .then(blurMod),
+                        )
+                    } else {
+                        Spacer(Modifier.fillMaxSize())
+                    }
                 }
                 Box(
                     modifier = Modifier
@@ -1250,6 +1291,8 @@ private fun LyricsDockControls(
                 activeTrackColor = accentColor,
                 thumbOuterColor = Color(0xFF28303D),
                 thumbStrokeColor = Color.White.copy(alpha = 0.28f),
+                animateRewind = true,
+                trackKey = state.queue.currentTrack?.id,
             )
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -1398,6 +1441,7 @@ private fun AppleImmersiveWhiteControls(
                 valueRange = 0f..duration.toFloat(),
                 tintSeed = tintSeed,
                 palette = palette,
+                trackKey = state.queue.currentTrack?.id,
                 onValueChange = { viewModel.previewSeek(it.toLong()) },
                 onValueChangeFinished = { viewModel.seekTo(it.toLong()) },
             )
@@ -1602,12 +1646,25 @@ private fun AppleImmersiveSlider(
     palette: ImmersiveWhitePalette,
     onValueChange: (Float) -> Unit,
     onValueChangeFinished: (Float) -> Unit,
+    trackKey: Any? = null,
     modifier: Modifier = Modifier,
 ) {
     var dragging by remember { mutableStateOf(false) }
     var dragFraction by remember { mutableFloatStateOf(0f) }
     val span = (valueRange.endInclusive - valueRange.start).coerceAtLeast(1f)
-    val fraction = if (dragging) dragFraction else ((value - valueRange.start) / span).coerceIn(0f, 1f)
+    val fraction = rememberAnimatedSliderFraction(
+        value = value,
+        valueRange = valueRange,
+        isDragging = dragging,
+        dragFraction = dragFraction,
+        trackKey = trackKey,
+        enabled = true,
+    )
+    val animatedTint by animateColorAsState(
+        targetValue = tintSeed,
+        animationSpec = tween(durationMillis = 480, easing = FastOutSlowInEasing),
+        label = "appleSliderTint",
+    )
     val motionProfile = LocalMotionCurvePreset.current.profile()
     val trackHeight by animateDpAsState(
         targetValue = if (dragging) 8.dp else 5.dp,
@@ -1625,7 +1682,7 @@ private fun AppleImmersiveSlider(
     )
     val fillBrush = Brush.horizontalGradient(
         colors = listOf(
-            lerp(tintSeed, Color.White, 0.35f).copy(alpha = (palette.gradientStartAlpha + 0.35f).coerceIn(0.45f, 0.90f)),
+            lerp(animatedTint, Color.White, 0.35f).copy(alpha = (palette.gradientStartAlpha + 0.35f).coerceIn(0.45f, 0.90f)),
             Color.White.copy(alpha = palette.gradientEndAlpha.coerceIn(0.75f, 1f)),
         ),
     )
@@ -1964,6 +2021,7 @@ private fun AlbumViewBody(
                 onTap = onArtworkTap,
                 isFavorited = state.queue.currentTrack?.ncmSongId?.let { it in state.activeFavoriteSongIds } == true,
                 onDoubleTap = { viewModel.toggleCurrentTrackFavoriteFromCover() },
+                swipeBlurEnabled = state.coverSwipeBlurEnabled,
             )
 
             Spacer(Modifier.height(22.dp))
@@ -2223,6 +2281,8 @@ private fun TransportAndQuickActions(
                 activeTrackColor = accentColor,
                 thumbOuterColor = Color(0xFF28303D),
                 thumbStrokeColor = Color.White.copy(alpha = 0.30f),
+                animateRewind = true,
+                trackKey = state.queue.currentTrack?.id,
                 modifier = if (compact) Modifier.height(26.dp) else Modifier,
             )
             Row(

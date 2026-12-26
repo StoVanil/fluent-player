@@ -130,6 +130,9 @@ data class PlayerUiState(
     val accentPresetIndex: Int = 0,
     val micaTintEnabled: Boolean = true,
     val acrylicEnabled: Boolean = true,
+    val coverSwipeBlurEnabled: Boolean = true,
+    val miuixFlowBackgroundEnabled: Boolean = true,
+    val miuixFlowFollowCover: Boolean = true,
     val blurPipeline: BlurPipeline = BlurPipeline.RENDER_EFFECT,
     val audioOutputPipeline: AudioOutputPipeline = AudioOutputPipeline.AUDIO_TRACK,
     val aaudioExclusiveMode: Boolean = false,
@@ -272,6 +275,9 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         PlayerUiState(
             onlineLyricCacheCount = lyricRepo.cacheCount(),
             acrylicEnabled = prefs.getBoolean("acrylic_enabled", true),
+            coverSwipeBlurEnabled = prefs.getBoolean("cover_swipe_blur_enabled", true),
+            miuixFlowBackgroundEnabled = prefs.getBoolean("miuix_flow_bg_enabled", true),
+            miuixFlowFollowCover = prefs.getBoolean("miuix_flow_follow_cover", true),
             blurPipeline = BlurPipeline.fromId(prefs.getString("blur_pipeline", BlurPipeline.RENDER_EFFECT.id)),
             audioOutputPipeline = AudioOutputPipeline.fromId(prefs.getString("audio_output_pipeline", AudioOutputPipeline.AUDIO_TRACK.id)),
             aaudioExclusiveMode = prefs.getBoolean("aaudio_exclusive_mode", false),
@@ -1097,6 +1103,21 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     fun setAcrylicEnabled(enabled: Boolean) {
         prefs.edit().putBoolean("acrylic_enabled", enabled).apply()
         _uiState.update { it.copy(acrylicEnabled = enabled) }
+    }
+
+    fun setCoverSwipeBlurEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean("cover_swipe_blur_enabled", enabled).apply()
+        _uiState.update { it.copy(coverSwipeBlurEnabled = enabled) }
+    }
+
+    fun setMiuixFlowBackgroundEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean("miuix_flow_bg_enabled", enabled).apply()
+        _uiState.update { it.copy(miuixFlowBackgroundEnabled = enabled) }
+    }
+
+    fun setMiuixFlowFollowCover(enabled: Boolean) {
+        prefs.edit().putBoolean("miuix_flow_follow_cover", enabled).apply()
+        _uiState.update { it.copy(miuixFlowFollowCover = enabled) }
     }
 
     fun setHidePlayerTabBar(hidden: Boolean) {

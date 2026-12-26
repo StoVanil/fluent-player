@@ -496,6 +496,37 @@ private fun AppearanceSection(
                 )
                 FluentDivider()
                 SwitchSettingRow(
+                    title = "Miuix OS3 流光背景",
+                    subtitle = "移植自 Miuix 关于页的 AGSL 动态流光背景（浅色/深色自动适配）",
+                    checked = state.miuixFlowBackgroundEnabled,
+                    onCheckedChange = { viewModel.setMiuixFlowBackgroundEnabled(it) },
+                )
+                AnimatedVisibility(
+                    visible = state.miuixFlowBackgroundEnabled,
+                    enter = expandVertically(tween(motionProfile.enterDurationMs, easing = motionProfile.enterSpatial)) +
+                        fadeIn(tween(motionProfile.enterDurationMs, easing = motionProfile.enterOpacity)),
+                    exit = shrinkVertically(tween(motionProfile.exitDurationMs, easing = motionProfile.exit)) +
+                        fadeOut(tween(motionProfile.exitDurationMs, easing = motionProfile.exit)),
+                ) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        FluentDivider()
+                        SwitchSettingRow(
+                            title = "流光颜色跟随封面主题色",
+                            subtitle = "关闭时使用 Miuix OS3 原版经典配色",
+                            checked = state.miuixFlowFollowCover,
+                            onCheckedChange = { viewModel.setMiuixFlowFollowCover(it) },
+                        )
+                    }
+                }
+                FluentDivider()
+                SwitchSettingRow(
+                    title = "封面切换模糊渐变",
+                    subtitle = "左右滑动与切歌时叠加失焦→清晰模糊渐变",
+                    checked = state.coverSwipeBlurEnabled,
+                    onCheckedChange = { viewModel.setCoverSwipeBlurEnabled(it) },
+                )
+                FluentDivider()
+                SwitchSettingRow(
                     title = "封面自适应主题色",
                     subtitle = "播放时动态切换 Accent 色（开启后自动隐藏预设强调色）",
                     checked = state.useArtworkColor,
@@ -1025,8 +1056,12 @@ private fun AppearanceLiveDemoCard(state: PlayerUiState) {
     val accentDesc = if (state.useArtworkColor) "封面动态取色" else {
         FluentAccentPresets.getOrNull(state.accentPresetIndex)?.name ?: "默认强调色"
     }
-    val wallpaperStart = colors.accent.copy(alpha = if (colors.isDark) 0.72f else 0.90f)
-    val wallpaperEnd = if (colors.isDark) Color(0xFF101C2E) else Color(0xFF0E4FA8)
+    val wallpaperStart = if (state.miuixFlowBackgroundEnabled) {
+        if (colors.isDark) colors.accent.copy(alpha = 0.52f) else Color(0xFFFDE3EC)
+    } else colors.accent.copy(alpha = if (colors.isDark) 0.72f else 0.90f)
+    val wallpaperEnd = if (state.miuixFlowBackgroundEnabled) {
+        if (colors.isDark) Color(0xFF0A1030) else Color(0xFFD5E4FF)
+    } else if (colors.isDark) Color(0xFF101C2E) else Color(0xFF0E4FA8)
     val panelBg = if (colors.isDark) Color(0xEB22252A) else Color(0xF2F7F9FC)
 
     FluentCard(modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(14.dp)) {

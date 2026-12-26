@@ -1,6 +1,8 @@
 package io.github.zennmn.fluentplayer.ui.screens
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -70,6 +72,7 @@ import io.github.zennmn.fluentplayer.ui.components.LyricsSurface
 import io.github.zennmn.fluentplayer.ui.components.PlayerLayoutStyle
 import io.github.zennmn.fluentplayer.ui.components.fluentCrossfadeTransition
 import io.github.zennmn.fluentplayer.ui.components.profile
+import io.github.zennmn.fluentplayer.ui.components.rememberAnimatedSliderFraction
 import io.github.zennmn.fluentplayer.ui.theme.FluentIcons
 import io.github.zennmn.fluentplayer.ui.theme.FluentTheme
 import io.github.zennmn.lyrickt.LyricTypography
@@ -234,6 +237,7 @@ fun IntegratedPortraitPlayerBody(
                         },
                         isFavorited = isFav,
                         onDoubleTap = { viewModel.toggleCurrentTrackFavoriteFromCover() },
+                        swipeBlurEnabled = state.coverSwipeBlurEnabled,
                     )
                 }
             }
@@ -461,6 +465,7 @@ fun IntegratedPortraitPlayerBody(
                     valueRange = 0f..duration.toFloat(),
                     tintSeed = seedColor,
                     palette = whitePalette,
+                    trackKey = currentTrack?.id,
                     onValueChange = { viewModel.previewSeek(it.toLong()) },
                     onValueChangeFinished = { viewModel.seekTo(it.toLong()) },
                 )
@@ -598,13 +603,26 @@ private fun MinimalWhiteDotSlider(
     valueRange: ClosedFloatingPointRange<Float>,
     tintSeed: Color,
     palette: ImmersiveWhitePalette,
+    trackKey: Any? = null,
     onValueChange: (Float) -> Unit,
     onValueChangeFinished: (Float) -> Unit,
 ) {
     var dragging by remember { mutableStateOf(false) }
     var dragFraction by remember { mutableFloatStateOf(0f) }
     val span = (valueRange.endInclusive - valueRange.start).coerceAtLeast(1f)
-    val fraction = if (dragging) dragFraction else ((value - valueRange.start) / span).coerceIn(0f, 1f)
+    val fraction = rememberAnimatedSliderFraction(
+        value = value,
+        valueRange = valueRange,
+        isDragging = dragging,
+        dragFraction = dragFraction,
+        trackKey = trackKey,
+        enabled = true,
+    )
+    val animatedTint by animateColorAsState(
+        targetValue = tintSeed,
+        animationSpec = tween(durationMillis = 480, easing = FastOutSlowInEasing),
+        label = "minimalSliderTint",
+    )
     val motionProfile = LocalMotionCurvePreset.current.profile()
     val barHeight by animateDpAsState(
         targetValue = if (dragging) 4.dp else 2.5.dp,
@@ -662,7 +680,7 @@ private fun MinimalWhiteDotSlider(
                     .fillMaxHeight()
                     .clip(CircleShape)
                     .background(
-                        lerp(tintSeed, Color.White, 0.72f).copy(alpha = palette.primaryAlpha),
+                        lerp(animatedTint, Color.White, 0.72f).copy(alpha = palette.primaryAlpha),
                     ),
             )
         }

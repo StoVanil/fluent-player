@@ -70,6 +70,7 @@ fun CoverSwipeCarousel(
     onTap: (() -> Unit)? = null,
     onDoubleTap: (() -> Unit)? = null,
     isFavorited: Boolean = false,
+    swipeBlurEnabled: Boolean = true,
     modifier: Modifier = Modifier,
 ) {
     val density = LocalDensity.current
@@ -79,10 +80,12 @@ fun CoverSwipeCarousel(
     val spacingPx = with(density) { (coverSize + 28.dp).toPx() }
     val thresholdPx = with(density) { (coverSize * 0.28f).coerceAtLeast(64.dp).toPx() }
     val offsetX = remember { Animatable(0f) }
+    val entryAnim = remember { Animatable(1f) }
     val heartScale = remember { Animatable(0f) }
     val heartAlpha = remember { Animatable(0f) }
     var burstFavColor by remember { mutableStateOf(true) }
     var isCommitting by remember { mutableStateOf(false) }
+    var lastCommitWasSwipe by remember { mutableStateOf(false) }
     var commitPinnedBitmap by remember { mutableStateOf<Bitmap?>(null) }
     var commitSourceKey by remember { mutableStateOf<String?>(null) }
 
@@ -101,12 +104,23 @@ fun CoverSwipeCarousel(
 
     // Reset offset ONLY once Compose has recomposed with the new trackKey so the promoted
     // artwork already occupies the center slot (eliminates old-cover snap-back flash).
+    var lastSeenKey by remember { mutableStateOf(trackKey) }
     LaunchedEffect(trackKey) {
+        val changed = lastSeenKey != trackKey
+        lastSeenKey = trackKey
+        val fromSwipe = lastCommitWasSwipe
+        lastCommitWasSwipe = false
         offsetX.snapTo(0f)
         isCommitting = false
         commitSourceKey = null
         if (currentBitmap != null) {
             commitPinnedBitmap = null
+        }
+        if (changed && !fromSwipe) {
+            entryAnim.snapTo(0f)
+            entryAnim.animateTo(1f, tween(durationMillis = 280, easing = motionProfile.enterOpacity))
+        } else {
+            entryAnim.snapTo(1f)
         }
     }
 
@@ -142,6 +156,7 @@ fun CoverSwipeCarousel(
                             when {
                                 latestCanSkip.value && current < -threshold -> {
                                     isCommitting = true
+                                    lastCommitWasSwipe = true
                                     val srcKey = latestTrackKey.value
                                     commitSourceKey = srcKey
                                     commitPinnedBitmap = latestNextBitmap.value
@@ -153,6 +168,7 @@ fun CoverSwipeCarousel(
                                     // Safety fallback if trackKey never changed (e.g., single-item queue)
                                     delay(180L)
                                     if (isCommitting && commitSourceKey == srcKey && latestTrackKey.value == srcKey) {
+                                        lastCommitWasSwipe = false
                                         commitPinnedBitmap = null
                                         commitSourceKey = null
                                         offsetX.animateTo(0f, tween(mp.standardDurationMs, easing = mp.standard))
@@ -161,6 +177,7 @@ fun CoverSwipeCarousel(
                                 }
                                 latestCanSkip.value && current > threshold -> {
                                     isCommitting = true
+                                    lastCommitWasSwipe = true
                                     val srcKey = latestTrackKey.value
                                     commitSourceKey = srcKey
                                     commitPinnedBitmap = latestPrevBitmap.value
@@ -171,6 +188,7 @@ fun CoverSwipeCarousel(
                                     latestPrev.value()
                                     delay(180L)
                                     if (isCommitting && commitSourceKey == srcKey && latestTrackKey.value == srcKey) {
+                                        lastCommitWasSwipe = false
                                         commitPinnedBitmap = null
                                         commitSourceKey = null
                                         offsetX.animateTo(0f, tween(mp.standardDurationMs, easing = mp.standard))
@@ -234,9 +252,10 @@ fun CoverSwipeCarousel(
         val dx = offsetX.value
         val dragFraction = (abs(dx) / spacingPx).coerceIn(0f, 1f)
 
-        // Previous cover peeking from left (matches artScale exactly when progress = 1f)
+        // Previous cover peeking from left (matches artScale & smoothly sharpens from blur)
         if (canSkip && dx > 2f) {
             val prevProgress = (dx / spacingPx).coerceIn(0f, 1f)
+            val prevBlurDp = if (swipeBlurEnabled) ((1f - prevProgress) * 9f).dp else 0.dp
             CoverCardItem(
                 bitmap = prevBitmap,
                 seedColor = seedColor,
@@ -244,6 +263,8 @@ fun CoverSwipeCarousel(
                 cornerRadius = cornerRadius,
                 borderColor = borderColor,
                 bloomAlpha = (0.35f + 0.65f * prevProgress).coerceIn(0.35f, 1f),
+                contentAlpha = (0.32f + 0.68f * prevProgress).coerceIn(0.32f, 1f),
+                imageBlurDp = prevBlurDp,
                 modifier = Modifier.graphicsLayer {
                     translationX = dx - spacingPx
                     val s = artScale * (0.88f + 0.12f * prevProgress)
@@ -253,9 +274,10 @@ fun CoverSwipeCarousel(
             )
         }
 
-        // Next cover peeking from right (matches artScale exactly when progress = 1f)
+        // Next cover peeking from right (matches artScale & smoothly sharpens from blur)
         if (canSkip && dx < -2f) {
             val nextProgress = (-dx / spacingPx).coerceIn(0f, 1f)
+            val nextBlurDp = if (swipeBlurEnabled) ((1f - nextProgress) * 9f).dp else 0.dp
             CoverCardItem(
                 bitmap = nextBitmap,
                 seedColor = seedColor,
@@ -263,6 +285,8 @@ fun CoverSwipeCarousel(
                 cornerRadius = cornerRadius,
                 borderColor = borderColor,
                 bloomAlpha = (0.35f + 0.65f * nextProgress).coerceIn(0.35f, 1f),
+                contentAlpha = (0.32f + 0.68f * nextProgress).coerceIn(0.32f, 1f),
+                imageBlurDp = nextBlurDp,
                 modifier = Modifier.graphicsLayer {
                     translationX = dx + spacingPx
                     val s = artScale * (0.88f + 0.12f * nextProgress)
@@ -272,17 +296,24 @@ fun CoverSwipeCarousel(
             )
         }
 
-        // Current active cover with continuous ambient edge bloom (never disappears during swipe)
+        // Current active cover with continuous ambient edge bloom and smooth blur/fade transition
+        val entryProgress = entryAnim.value.coerceIn(0f, 1f)
+        val currentBlurDp = if (swipeBlurEnabled) {
+            maxOf(dragFraction * 10f, (1f - entryProgress) * 7f).dp
+        } else 0.dp
+        val currentContentAlpha = ((1f - 0.55f * dragFraction) * (0.55f + 0.45f * entryProgress)).coerceIn(0.4f, 1f)
         CoverCardItem(
             bitmap = effectiveCurrentBitmap,
             seedColor = seedColor,
             coverSize = coverSize,
             cornerRadius = cornerRadius,
             borderColor = borderColor,
-            bloomAlpha = (1f - 0.25f * dragFraction).coerceIn(0.75f, 1f),
+            bloomAlpha = ((1f - 0.25f * dragFraction) * (0.5f + 0.5f * entryProgress)).coerceIn(0.45f, 1f),
+            contentAlpha = currentContentAlpha,
+            imageBlurDp = currentBlurDp,
             modifier = Modifier.graphicsLayer {
                 translationX = dx
-                val s = artScale * (1f - 0.08f * dragFraction)
+                val s = artScale * (1f - 0.08f * dragFraction) * (0.96f + 0.04f * entryProgress)
                 scaleX = s
                 scaleY = s
             },
@@ -313,6 +344,8 @@ private fun CoverCardItem(
     cornerRadius: Dp,
     borderColor: Color,
     bloomAlpha: Float,
+    contentAlpha: Float = 1f,
+    imageBlurDp: Dp = 0.dp,
     modifier: Modifier = Modifier,
 ) {
     val shape = RoundedCornerShape(cornerRadius)
@@ -361,10 +394,14 @@ private fun CoverCardItem(
             }
         }
 
-        // Foreground crisp rounded cover (single clean clip, no conflicting shadow/double-clip corner artifact)
+        // Foreground crisp rounded cover (single clean clip, optional live blur during swipe/switch)
+        val innerBlurMod = if (imageBlurDp > 0.2.dp && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            Modifier.blur(imageBlurDp, edgeTreatment = BlurredEdgeTreatment.Rectangle)
+        } else Modifier
         Box(
             modifier = Modifier
                 .size(coverSize)
+                .graphicsLayer { alpha = contentAlpha }
                 .clip(shape)
                 .then(if (bitmap == null) Modifier.background(Color.White.copy(alpha = 0.10f), shape) else Modifier),
             contentAlignment = Alignment.Center,
@@ -374,7 +411,9 @@ private fun CoverCardItem(
                     bitmap = bitmap.asImageBitmap(),
                     contentDescription = "专辑封面（左右滑动切歌，双击收藏，点击切换歌词）",
                     contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .then(innerBlurMod),
                 )
             } else {
                 FluentIcon(

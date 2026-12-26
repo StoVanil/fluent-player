@@ -4,6 +4,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -124,14 +125,36 @@ import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
 /**
- * Windows 11 Mica background surface with subtle ambient accent wash.
+ * Windows 11 Mica background surface with optional Miuix OS3 fluid aurora background.
  */
 @Composable
 fun FluentMicaBackground(
     modifier: Modifier = Modifier,
+    miuixFlowEnabled: Boolean = false,
+    miuixFlowFollowCover: Boolean = true,
+    coverSeedColor: Color? = null,
+    isWide: Boolean = false,
     content: @Composable BoxScope.() -> Unit,
 ) {
     val colors = FluentTheme.colors
+    if (miuixFlowEnabled) {
+        val baseSurface = if (colors.isDark) Color(0xFF0B0F1A) else Color(0xFFF5F6FA)
+        Box(modifier = modifier.fillMaxSize()) {
+            MiuixFlowBackground(
+                isDark = colors.isDark,
+                surfaceColor = baseSurface,
+                isWide = isWide,
+                followCoverColor = miuixFlowFollowCover,
+                seedColor = coverSeedColor,
+                dynamicFlow = true,
+                fullSize = true,
+                alpha = 1f,
+                modifier = Modifier.fillMaxSize(),
+            )
+            content()
+        }
+        return
+    }
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -496,7 +519,66 @@ fun FluentToggleSwitch(
 }
 
 /**
- * Windows 11 Media Player concentric-ring slider with live preview & commit callbacks.
+ * Pure helper determining whether a progress slider should smoothly animate back
+ * toward the beginning (on track switch or replay-to-zero).
+ */
+fun shouldAnimateSliderRewind(
+    previousFraction: Float,
+    targetFraction: Float,
+    trackChanged: Boolean,
+): Boolean {
+    if (trackChanged && previousFraction > 0.015f && targetFraction < previousFraction) return true
+    if (previousFraction - targetFraction >= 0.08f && targetFraction <= 0.04f) return true
+    return false
+}
+
+/**
+ * Shared animated fraction helper for playback progress sliders so switching songs
+ * or restarting playback smoothly glides the bar back to 0 instead of snapping.
+ */
+@Composable
+fun rememberAnimatedSliderFraction(
+    value: Float,
+    valueRange: ClosedFloatingPointRange<Float>,
+    isDragging: Boolean,
+    dragFraction: Float,
+    trackKey: Any? = null,
+    enabled: Boolean = true,
+): Float {
+    val span = (valueRange.endInclusive - valueRange.start).coerceAtLeast(0.0001f)
+    val rawFraction = ((value - valueRange.start) / span).coerceIn(0f, 1f)
+    val anim = remember { Animatable(rawFraction) }
+    var lastRaw by remember { mutableFloatStateOf(rawFraction) }
+    var lastKey by remember { mutableStateOf(trackKey) }
+    val scope = rememberCoroutineScope()
+
+    LaunchedEffect(rawFraction, trackKey, isDragging, enabled) {
+        if (isDragging) {
+            lastRaw = rawFraction
+            lastKey = trackKey
+            anim.snapTo(dragFraction)
+            return@LaunchedEffect
+        }
+        val keyChanged = lastKey != trackKey
+        val shouldRewind = enabled && shouldAnimateSliderRewind(lastRaw, rawFraction, keyChanged)
+        lastRaw = rawFraction
+        lastKey = trackKey
+        if (shouldRewind) {
+            anim.animateTo(
+                targetValue = rawFraction,
+                animationSpec = tween(durationMillis = 360, easing = FastOutSlowInEasing),
+            )
+        } else {
+            anim.snapTo(rawFraction)
+        }
+    }
+
+    return if (isDragging) dragFraction else if (enabled) anim.value else rawFraction
+}
+
+/**
+ * Windows 11 Media Player concentric-ring slider with live preview, animated rewind,
+ * smooth active color transition, and commit callbacks.
  */
 @Composable
 fun FluentSlider(
@@ -509,6 +591,8 @@ fun FluentSlider(
     activeTrackColor: Color = FluentTheme.colors.accent,
     thumbOuterColor: Color = if (FluentTheme.colors.isDark) Color(0xFF404040) else Color.White,
     thumbStrokeColor: Color = FluentTheme.colors.controlStroke,
+    animateRewind: Boolean = false,
+    trackKey: Any? = null,
 ) {
     val span = (valueRange.endInclusive - valueRange.start).coerceAtLeast(0.0001f)
     val currentOnValueChange by rememberUpdatedState(onValueChange)
@@ -519,8 +603,19 @@ fun FluentSlider(
 
     val density = LocalDensity.current
     val motionProfile = LocalMotionCurvePreset.current.profile()
-    val clampedFraction = ((value - valueRange.start) / span).coerceIn(0f, 1f)
-    val displayFraction = if (isDragging) dragFraction else clampedFraction
+    val displayFraction = rememberAnimatedSliderFraction(
+        value = value,
+        valueRange = valueRange,
+        isDragging = isDragging,
+        dragFraction = dragFraction,
+        trackKey = trackKey,
+        enabled = animateRewind,
+    )
+    val animatedActiveColor by animateColorAsState(
+        targetValue = activeTrackColor,
+        animationSpec = tween(durationMillis = 420, easing = FastOutSlowInEasing),
+        label = "fluentSliderColor",
+    )
     val innerRadiusScale by animateFloatAsState(
         targetValue = if (isDragging) 1.18f else 0.92f,
         animationSpec = tween(durationMillis = motionProfile.standardDurationMs, easing = motionProfile.standard),
@@ -584,7 +679,7 @@ fun FluentSlider(
             )
             if (thumbX > startX) {
                 drawLine(
-                    color = activeTrackColor,
+                    color = animatedActiveColor,
                     start = Offset(startX, centerY),
                     end = Offset(thumbX, centerY),
                     strokeWidth = trackHeight,
@@ -610,7 +705,7 @@ fun FluentSlider(
                 style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.dp.toPx()),
             )
             drawCircle(
-                color = activeTrackColor,
+                color = animatedActiveColor,
                 radius = 5.2.dp.toPx() * innerRadiusScale,
                 center = Offset(thumbX, centerY),
             )

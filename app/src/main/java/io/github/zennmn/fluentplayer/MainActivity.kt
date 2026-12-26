@@ -344,9 +344,14 @@ private fun FluentPlayerApp(viewModel: PlayerViewModel = viewModel()) {
             )
         }
 
-        FluentMicaBackground {
-            BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-                val windowInfo = resolveFluentWindowInfo(maxWidth.value, maxHeight.value)
+        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+            val windowInfo = resolveFluentWindowInfo(maxWidth.value, maxHeight.value)
+            FluentMicaBackground(
+                miuixFlowEnabled = state.miuixFlowBackgroundEnabled,
+                miuixFlowFollowCover = state.miuixFlowFollowCover,
+                coverSeedColor = state.artworkSeedColor,
+                isWide = windowInfo.isWide,
+            ) {
                 CompositionLocalProvider(
                     LocalFluentWindowInfo provides windowInfo,
                     LocalMotionCurvePreset provides state.motionCurvePreset,
@@ -1233,6 +1238,8 @@ private fun FluentDesktopTransportBar(
                         onValueChange = { viewModel.previewSeek(it.toLong()) },
                         onValueChangeFinished = { viewModel.seekTo(it.toLong()) },
                         valueRange = 0f..duration.toFloat(),
+                        animateRewind = true,
+                        trackKey = track.id,
                         modifier = Modifier
                             .weight(1f)
                             .height(24.dp),
