@@ -20,6 +20,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -30,8 +31,11 @@ import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitTouchSlopOrCancellation
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.gestures.drag
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -64,6 +68,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -74,6 +79,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.boundsInRoot
@@ -82,6 +88,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
+import kotlin.math.abs
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -97,6 +105,7 @@ import io.github.zennmn.fluentplayer.core.RepeatMode
 import io.github.zennmn.fluentplayer.core.ncm.NcmSong
 import io.github.zennmn.fluentplayer.core.update.ApkUpdateInstaller
 import io.github.zennmn.fluentplayer.service.PlaybackService
+import io.github.zennmn.fluentplayer.ui.components.AnimatedPlayPauseIcon
 import io.github.zennmn.fluentplayer.ui.components.FluentAboutDialog
 import io.github.zennmn.fluentplayer.ui.components.FluentDownloadManageSheet
 import io.github.zennmn.fluentplayer.ui.components.FluentDownloadQualityDialog
@@ -114,7 +123,9 @@ import io.github.zennmn.fluentplayer.ui.components.LocalBlurPipeline
 import io.github.zennmn.fluentplayer.ui.components.LocalMotionCurvePreset
 import io.github.zennmn.fluentplayer.ui.components.PlayerControlsStyle
 import io.github.zennmn.fluentplayer.ui.components.PlayerLayoutStyle
+import io.github.zennmn.fluentplayer.ui.components.fluentDrillTransition
 import io.github.zennmn.fluentplayer.ui.components.fluentTabSlideTransition
+import io.github.zennmn.fluentplayer.ui.components.profile
 import io.github.zennmn.fluentplayer.ui.components.FluentAudioQualitySheet
 import io.github.zennmn.fluentplayer.ui.components.FluentAudioTagsSheet
 import io.github.zennmn.fluentplayer.ui.components.FluentCustomizeButtonsSheet
@@ -372,6 +383,9 @@ private fun FluentPlayerApp(
     var miniArtworkRect by remember { mutableStateOf<Rect?>(null) }
     var miniDragOffsetPx by remember { mutableFloatStateOf(0f) }
     var isMiniDragging by remember { mutableStateOf(false) }
+    var miniReleaseVelocityY by remember { mutableFloatStateOf(0f) }
+    var miniReleaseNonce by remember { mutableIntStateOf(0) }
+    var playerExpandProgress by remember { mutableFloatStateOf(0f) }
     var showListeningStatsSheet by remember { mutableStateOf(false) }
     var showSleepTimerSheet by remember { mutableStateOf(false) }
     var showDownloadManageSheet by remember { mutableStateOf(false) }
@@ -551,6 +565,8 @@ private fun FluentPlayerApp(
                                         viewModel = viewModel,
                                         hazeState = mainHazeState,
                                         blurTarget = mainBlurTarget,
+                                        hideArtwork = playerExpandProgress in 0.01f..0.97f,
+                                        onArtworkBoundsChanged = { miniArtworkRect = it },
                                         onExpand = { isPlayerExpanded = true },
                                         onOpenQueue = { showQueueSheet = true },
                                         onOpenOnlineLyrics = { showOnlineLyricsSheet = true },
@@ -642,6 +658,8 @@ private fun FluentPlayerApp(
                                             state = state,
                                             hazeState = mainHazeState,
                                             blurTarget = mainBlurTarget,
+                                            hideArtwork = playerExpandProgress in 0.01f..0.97f,
+                                            onArtworkBoundsChanged = { miniArtworkRect = it },
                                             onExpand = { isPlayerExpanded = true },
                                             onTogglePlayPause = { viewModel.togglePlayPause() },
                                             onSkipNext = { viewModel.skipNext() },
@@ -739,10 +757,15 @@ private fun FluentPlayerApp(
                                 )
 
                                 if (currentTrack != null) {
+                                    val density = LocalDensity.current
+                                    val openThresholdPx = with(density) { 110.dp.toPx() }
+                                    val openVelThresholdPx = with(density) { 750.dp.toPx() }
                                     FluentMiniPlayerBar(
                                         state = state,
                                         hazeState = mainHazeState,
                                         blurTarget = mainBlurTarget,
+                                        hideArtwork = playerExpandProgress in 0.01f..0.97f,
+                                        containerAlpha = (1f - (playerExpandProgress * 2.2f).coerceIn(0f, 1f)),
                                         onExpand = { isPlayerExpanded = true },
                                         onTogglePlayPause = { viewModel.togglePlayPause() },
                                         onSkipNext = { viewModel.skipNext() },
@@ -754,10 +777,14 @@ private fun FluentPlayerApp(
                                             miniDragOffsetPx = (miniDragOffsetPx + dy).coerceAtMost(0f)
                                         },
                                         onVerticalSwipeRelease = { vy ->
-                                            val shouldOpen = miniDragOffsetPx < -120f || vy < -850f
+                                            val shouldOpen = miniDragOffsetPx < -openThresholdPx || vy < -openVelThresholdPx
+                                            miniReleaseVelocityY = vy
+                                            miniReleaseNonce++
                                             isMiniDragging = false
+                                            if (shouldOpen) {
+                                                isPlayerExpanded = true
+                                            }
                                             miniDragOffsetPx = 0f
-                                            if (shouldOpen) isPlayerExpanded = true
                                         },
                                         modifier = Modifier
                                             .align(Alignment.BottomCenter)
@@ -871,72 +898,105 @@ private fun FluentPlayerApp(
                         }
                     }
 
-                    // Full-screen Artist / Album / User Hero Detail Pages (About-page style with dynamic theme color)
-                    val activeDetailArtist = state.ncmSelectedArtist
-                    val activeDetailAlbum = state.ncmSelectedAlbum
-                    val activeDetailUser = state.ncmSelectedUser
-                    if (activeDetailArtist != null) {
-                        ArtistDetailScreen(
-                            detail = activeDetailArtist,
-                            favoriteIds = state.activeFavoriteSongIds,
-                            cardRevealOrigin = state.cardRevealOrigin,
-                            colorSchemeModeIndex = state.colorSchemeModeIndex,
-                            onBack = { viewModel.closeNcmArtist() },
-                            onToggleFollow = { viewModel.toggleFollowArtist(activeDetailArtist.artist.id) },
-                            onPlaySongs = { songs, idx ->
-                                viewModel.playNcmSongList(songs, idx)
-                                isPlayerExpanded = true
-                            },
-                            onPlayNext = { viewModel.playNcmSongNext(it) },
-                            onToggleFavorite = { viewModel.toggleLocalFavorite(it) },
-                            onOpenAlbum = { viewModel.openNcmAlbum(it.id) },
-                            onOpenComments = { viewModel.openSongComments(it) },
-                            onOpenWiki = { viewModel.openSongWiki(it) },
-                            onRequestDownload = { downloadTargetSong = it },
-                        )
-                    } else if (activeDetailAlbum != null) {
-                        AlbumDetailScreen(
-                            detail = activeDetailAlbum,
-                            favoriteIds = state.activeFavoriteSongIds,
-                            cardRevealOrigin = state.cardRevealOrigin,
-                            colorSchemeModeIndex = state.colorSchemeModeIndex,
-                            onBack = { viewModel.closeNcmAlbum() },
-                            onToggleSubscribe = { viewModel.toggleSubscribeAlbum(activeDetailAlbum.album.id) },
-                            onOpenArtist = { viewModel.openNcmArtist(it) },
-                            onOpenAlbum = { viewModel.openNcmAlbum(it.id) },
-                            onPlaySongs = { songs, idx ->
-                                viewModel.playNcmSongList(songs, idx)
-                                isPlayerExpanded = true
-                            },
-                            onPlayNext = { viewModel.playNcmSongNext(it) },
-                            onToggleFavorite = { viewModel.toggleLocalFavorite(it) },
-                            onOpenComments = { viewModel.openSongComments(it) },
-                            onOpenWiki = { viewModel.openSongWiki(it) },
-                            onRequestDownload = { downloadTargetSong = it },
-                        )
-                    } else if (activeDetailUser != null) {
-                        UserDetailScreen(
-                            detail = activeDetailUser,
-                            favoriteIds = state.activeFavoriteSongIds,
-                            cardRevealOrigin = state.cardRevealOrigin,
-                            colorSchemeModeIndex = state.colorSchemeModeIndex,
-                            onBack = { viewModel.closeNcmUser() },
-                            onToggleFollow = { viewModel.toggleFollowUser(activeDetailUser.uid) },
-                            onOpenPlaylist = { pl ->
-                                viewModel.closeNcmUser()
-                                selectedTab = 1
-                                viewModel.openNcmPlaylist(pl)
-                            },
-                            onPlaySongs = { songs, idx ->
-                                viewModel.playNcmSongList(songs, idx)
-                                isPlayerExpanded = true
-                            },
-                            onPlayNext = { viewModel.playNcmSongNext(it) },
-                            onToggleFavorite = { viewModel.toggleLocalFavorite(it) },
-                            onOpenComments = { viewModel.openSongComments(it) },
-                            onOpenWiki = { viewModel.openSongWiki(it) },
-                            onRequestDownload = { downloadTargetSong = it },
-                        )
+                    // Full-screen Artist / Album / User Hero Detail Pages with WinUI 3 drill transition
+                    val selArtist = state.ncmSelectedArtist
+                    val selAlbum = state.ncmSelectedAlbum
+                    val selUser = state.ncmSelectedUser
+                    val activeEntityDetail: ActiveEntityDetail? = when {
+                        selArtist != null -> ActiveEntityDetail.Artist(selArtist)
+                        selAlbum != null -> ActiveEntityDetail.Album(selAlbum)
+                        selUser != null -> ActiveEntityDetail.User(selUser)
+                        else -> null
+                    }
+                    AnimatedContent(
+                        targetState = activeEntityDetail,
+                        transitionSpec = {
+                            fluentDrillTransition(
+                                drillingIn = targetState != null,
+                                preset = state.motionCurvePreset,
+                            )
+                        },
+                        contentKey = { detail ->
+                            when (detail) {
+                                is ActiveEntityDetail.Artist -> "artist_${detail.data.artist.id}"
+                                is ActiveEntityDetail.Album -> "album_${detail.data.album.id}"
+                                is ActiveEntityDetail.User -> "user_${detail.data.uid}"
+                                null -> "none"
+                            }
+                        },
+                        label = "entityDetailDrill",
+                    ) { detail ->
+                        when (detail) {
+                            is ActiveEntityDetail.Artist -> {
+                                val activeDetailArtist = detail.data
+                                ArtistDetailScreen(
+                                    detail = activeDetailArtist,
+                                    favoriteIds = state.activeFavoriteSongIds,
+                                    cardRevealOrigin = state.cardRevealOrigin,
+                                    colorSchemeModeIndex = state.colorSchemeModeIndex,
+                                    onBack = { viewModel.closeNcmArtist() },
+                                    onToggleFollow = { viewModel.toggleFollowArtist(activeDetailArtist.artist.id) },
+                                    onPlaySongs = { songs, idx ->
+                                        viewModel.playNcmSongList(songs, idx)
+                                        isPlayerExpanded = true
+                                    },
+                                    onPlayNext = { viewModel.playNcmSongNext(it) },
+                                    onToggleFavorite = { viewModel.toggleLocalFavorite(it) },
+                                    onOpenAlbum = { viewModel.openNcmAlbum(it.id) },
+                                    onOpenComments = { viewModel.openSongComments(it) },
+                                    onOpenWiki = { viewModel.openSongWiki(it) },
+                                    onRequestDownload = { downloadTargetSong = it },
+                                )
+                            }
+                            is ActiveEntityDetail.Album -> {
+                                val activeDetailAlbum = detail.data
+                                AlbumDetailScreen(
+                                    detail = activeDetailAlbum,
+                                    favoriteIds = state.activeFavoriteSongIds,
+                                    cardRevealOrigin = state.cardRevealOrigin,
+                                    colorSchemeModeIndex = state.colorSchemeModeIndex,
+                                    onBack = { viewModel.closeNcmAlbum() },
+                                    onToggleSubscribe = { viewModel.toggleSubscribeAlbum(activeDetailAlbum.album.id) },
+                                    onOpenArtist = { viewModel.openNcmArtist(it) },
+                                    onOpenAlbum = { viewModel.openNcmAlbum(it.id) },
+                                    onPlaySongs = { songs, idx ->
+                                        viewModel.playNcmSongList(songs, idx)
+                                        isPlayerExpanded = true
+                                    },
+                                    onPlayNext = { viewModel.playNcmSongNext(it) },
+                                    onToggleFavorite = { viewModel.toggleLocalFavorite(it) },
+                                    onOpenComments = { viewModel.openSongComments(it) },
+                                    onOpenWiki = { viewModel.openSongWiki(it) },
+                                    onRequestDownload = { downloadTargetSong = it },
+                                )
+                            }
+                            is ActiveEntityDetail.User -> {
+                                val activeDetailUser = detail.data
+                                UserDetailScreen(
+                                    detail = activeDetailUser,
+                                    favoriteIds = state.activeFavoriteSongIds,
+                                    cardRevealOrigin = state.cardRevealOrigin,
+                                    colorSchemeModeIndex = state.colorSchemeModeIndex,
+                                    onBack = { viewModel.closeNcmUser() },
+                                    onToggleFollow = { viewModel.toggleFollowUser(activeDetailUser.uid) },
+                                    onOpenPlaylist = { pl ->
+                                        viewModel.closeNcmUser()
+                                        selectedTab = 1
+                                        viewModel.openNcmPlaylist(pl)
+                                    },
+                                    onPlaySongs = { songs, idx ->
+                                        viewModel.playNcmSongList(songs, idx)
+                                        isPlayerExpanded = true
+                                    },
+                                    onPlayNext = { viewModel.playNcmSongNext(it) },
+                                    onToggleFavorite = { viewModel.toggleLocalFavorite(it) },
+                                    onOpenComments = { viewModel.openSongComments(it) },
+                                    onOpenWiki = { viewModel.openSongWiki(it) },
+                                    onRequestDownload = { downloadTargetSong = it },
+                                )
+                            }
+                            null -> Unit
+                        }
                     }
 
                     // Full-screen Now Playing Drawer (split view on wide screens)
@@ -982,6 +1042,9 @@ private fun FluentPlayerApp(
                         miniArtworkRect = miniArtworkRect,
                         externalDragOffsetPx = miniDragOffsetPx,
                         isExternalDragging = isMiniDragging,
+                        externalReleaseVelocityY = miniReleaseVelocityY,
+                        externalReleaseNonce = miniReleaseNonce,
+                        onExpandProgressChanged = { playerExpandProgress = it },
                     )
 
                     // Pure Compose Overlays
@@ -1428,6 +1491,8 @@ private fun FluentDesktopTransportBar(
     viewModel: PlayerViewModel,
     hazeState: HazeState?,
     blurTarget: BlurTarget? = null,
+    hideArtwork: Boolean = false,
+    onArtworkBoundsChanged: ((Rect) -> Unit)? = null,
     onExpand: () -> Unit,
     onOpenQueue: () -> Unit,
     onOpenOnlineLyrics: () -> Unit,
@@ -1486,6 +1551,10 @@ private fun FluentDesktopTransportBar(
                 Box(
                     modifier = Modifier
                         .size(48.dp)
+                        .onGloballyPositioned { coords ->
+                            onArtworkBoundsChanged?.invoke(coords.boundsInRoot())
+                        }
+                        .graphicsLayer { alpha = if (hideArtwork) 0f else 1f }
                         .clip(RoundedCornerShape(4.dp))
                         .background(colors.accentContainer)
                         .border(1.dp, colors.controlStroke, RoundedCornerShape(4.dp)),
@@ -1564,11 +1633,11 @@ private fun FluentDesktopTransportBar(
                         contentPadding = PaddingValues(0.dp),
                         modifier = Modifier.size(38.dp),
                     ) {
-                        FluentIcon(
-                            imageVector = if (state.isPlaying) FluentIcons.Pause else FluentIcons.Play,
+                        AnimatedPlayPauseIcon(
+                            isPlaying = state.isPlaying,
                             contentDescription = if (state.isPlaying) "暂停" else "播放",
                             tint = colors.onAccent,
-                            modifier = Modifier.size(18.dp),
+                            iconSize = 18.dp,
                         )
                     }
                     FluentSubtleIconButton(
@@ -1675,6 +1744,8 @@ private fun FluentCompactLandscapeBar(
     state: PlayerUiState,
     hazeState: HazeState?,
     blurTarget: BlurTarget? = null,
+    hideArtwork: Boolean = false,
+    onArtworkBoundsChanged: ((Rect) -> Unit)? = null,
     onExpand: () -> Unit,
     onTogglePlayPause: () -> Unit,
     onSkipNext: () -> Unit,
@@ -1742,6 +1813,10 @@ private fun FluentCompactLandscapeBar(
             Box(
                 modifier = Modifier
                     .size(38.dp)
+                    .onGloballyPositioned { coords ->
+                        onArtworkBoundsChanged?.invoke(coords.boundsInRoot())
+                    }
+                    .graphicsLayer { alpha = if (hideArtwork) 0f else 1f }
                     .clip(RoundedCornerShape(4.dp))
                     .background(colors.accentContainer)
                     .border(1.dp, colors.controlStroke, RoundedCornerShape(4.dp)),
@@ -1788,15 +1863,26 @@ private fun FluentCompactLandscapeBar(
                 size = 34.dp,
                 iconSize = 18.dp,
             )
-            FluentSubtleIconButton(
-                onClick = onTogglePlayPause,
-                imageVector = if (state.isPlaying) FluentIcons.Pause else FluentIcons.Play,
-                contentDescription = if (state.isPlaying) "暂停" else "播放",
-                tint = colors.onAccent,
-                containerColor = colors.accent,
-                size = 36.dp,
-                iconSize = 17.dp,
-            )
+            val playBtnInteraction = remember { MutableInteractionSource() }
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(RoundedCornerShape(FluentTheme.shapes.controlRadius))
+                    .background(colors.accent, RoundedCornerShape(FluentTheme.shapes.controlRadius))
+                    .clickable(
+                        interactionSource = playBtnInteraction,
+                        indication = LocalIndication.current,
+                        onClick = onTogglePlayPause,
+                    ),
+                contentAlignment = Alignment.Center,
+            ) {
+                AnimatedPlayPauseIcon(
+                    isPlaying = state.isPlaying,
+                    contentDescription = if (state.isPlaying) "暂停" else "播放",
+                    tint = colors.onAccent,
+                    iconSize = 17.dp,
+                )
+            }
             FluentSubtleIconButton(
                 onClick = onSkipNext,
                 imageVector = FluentIcons.SkipNext,
@@ -1827,14 +1913,17 @@ private fun FluentCompactLandscapeBar(
 }
 
 /**
- * Floating native Acrylic Mini Player capsule for phone portrait with top 2.5dp Accent
- * hairline progress indicator and horizontal swipe to skip tracks.
+ * Floating native Acrylic Mini Player capsule for phone portrait with:
+ * - Single directional-locked gesture recognizer (horizontal swipe skips tracks, upward drag expands player).
+ * - Seamless shared-element cover handoff (hides thumbnail while flying cover is active).
  */
 @Composable
 private fun FluentMiniPlayerBar(
     state: PlayerUiState,
     hazeState: HazeState?,
     blurTarget: BlurTarget? = null,
+    hideArtwork: Boolean = false,
+    containerAlpha: Float = 1f,
     onExpand: () -> Unit,
     onTogglePlayPause: () -> Unit,
     onSkipNext: () -> Unit,
@@ -1846,17 +1935,21 @@ private fun FluentMiniPlayerBar(
     modifier: Modifier = Modifier,
 ) {
     val colors = FluentTheme.colors
+    val density = LocalDensity.current
+    val scope = rememberCoroutineScope()
+    val motionProfile = LocalMotionCurvePreset.current.profile()
     val track = state.queue.currentTrack ?: return
     val shape = RoundedCornerShape(FluentTheme.shapes.cardRadius)
     val progress = if (state.durationMs > 0L) {
         (state.positionMs.toFloat() / state.durationMs.toFloat()).coerceIn(0f, 1f)
     } else 0f
-    var swipeAccum by remember { mutableFloatStateOf(0f) }
+    val horizontalOffsetX = remember(track.id) { Animatable(0f) }
+    val swipeSkipThresholdPx = with(density) { 64.dp.toPx() }
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
     val pressScale by animateFloatAsState(
-        targetValue = if (isPressed) 0.985f else 1f,
-        animationSpec = tween(durationMillis = if (isPressed) 90 else 180),
+        targetValue = if (isPressed) 0.98f else 1f,
+        animationSpec = motionProfile.bounceSpring(visibilityThreshold = 0.002f),
         label = "miniPlayerPressScale",
     )
     val pressDimAlpha by animateFloatAsState(
@@ -1878,46 +1971,65 @@ private fun FluentMiniPlayerBar(
         modifier = modifier
             .fillMaxWidth()
             .graphicsLayer {
+                alpha = containerAlpha.coerceIn(0f, 1f)
                 scaleX = pressScale
                 scaleY = pressScale
             }
             .clip(shape)
-            .pointerInput(track.id) {
-                detectHorizontalDragGestures(
-                    onDragStart = { swipeAccum = 0f },
-                    onHorizontalDrag = { _, dragAmount -> swipeAccum += dragAmount },
-                    onDragEnd = {
-                        when {
-                            swipeAccum < -70f -> onSkipNext()
-                            swipeAccum > 70f -> onSkipPrevious()
+            .pointerInput(track.id, onVerticalSwipeDrag != null && onVerticalSwipeRelease != null) {
+                val tracker = VelocityTracker()
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    tracker.resetTracking()
+                    tracker.addPosition(down.uptimeMillis, down.position)
+                    var lockedMode = 0 // 0 = undecided, 1 = horizontal, 2 = vertical up
+                    var totalH = 0f
+                    val dragChange = awaitTouchSlopOrCancellation(down.id) { change, over ->
+                        if (abs(over.x) > abs(over.y)) {
+                            lockedMode = 1
+                            change.consume()
+                            totalH = over.x
+                            scope.launch { horizontalOffsetX.snapTo((over.x * 0.45f).coerceIn(-68f, 68f)) }
+                        } else if (over.y < 0f && onVerticalSwipeDrag != null && onVerticalSwipeRelease != null) {
+                            lockedMode = 2
+                            change.consume()
+                            tracker.addPosition(change.uptimeMillis, change.position)
+                            onVerticalSwipeDrag(over.y)
                         }
-                        swipeAccum = 0f
-                    },
-                    onDragCancel = { swipeAccum = 0f },
-                )
-            }
-            .then(
-                if (onVerticalSwipeDrag != null && onVerticalSwipeRelease != null) {
-                    Modifier.pointerInput(Unit) {
-                        val tracker = VelocityTracker()
-                        detectVerticalDragGestures(
-                            onDragStart = { tracker.resetTracking() },
-                            onVerticalDrag = { change, dragAmount ->
-                                if (dragAmount < 0f || tracker.calculateVelocity().y != 0f) {
-                                    tracker.addPosition(change.uptimeMillis, change.position)
-                                    onVerticalSwipeDrag(dragAmount)
-                                }
-                            },
-                            onDragEnd = {
-                                onVerticalSwipeRelease(tracker.calculateVelocity().y)
-                            },
-                            onDragCancel = {
-                                onVerticalSwipeRelease(0f)
-                            },
-                        )
                     }
-                } else Modifier,
-            )
+                    if (dragChange != null && lockedMode != 0) {
+                        val completed = drag(dragChange.id) { change ->
+                            val delta = change.positionChange()
+                            if (lockedMode == 1) {
+                                change.consume()
+                                totalH += delta.x
+                                scope.launch { horizontalOffsetX.snapTo((totalH * 0.45f).coerceIn(-68f, 68f)) }
+                            } else if (lockedMode == 2) {
+                                change.consume()
+                                tracker.addPosition(change.uptimeMillis, change.position)
+                                onVerticalSwipeDrag?.invoke(delta.y)
+                            }
+                        }
+                        if (lockedMode == 1) {
+                            if (completed) {
+                                when {
+                                    totalH < -swipeSkipThresholdPx -> onSkipNext()
+                                    totalH > swipeSkipThresholdPx -> onSkipPrevious()
+                                }
+                            }
+                            scope.launch {
+                                horizontalOffsetX.animateTo(
+                                    targetValue = 0f,
+                                    animationSpec = motionProfile.bounceSpring(visibilityThreshold = 0.5f),
+                                )
+                            }
+                        } else if (lockedMode == 2) {
+                            val vy = if (completed) tracker.calculateVelocity().y else 0f
+                            onVerticalSwipeRelease?.invoke(vy)
+                        }
+                    }
+                }
+            }
             .clickable(
                 interactionSource = interactionSource,
                 indication = LocalIndication.current,
@@ -1925,7 +2037,11 @@ private fun FluentMiniPlayerBar(
             ),
     ) {
         Box(modifier = Modifier.fillMaxWidth()) {
-        Column(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .graphicsLayer { translationX = horizontalOffsetX.value },
+        ) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1951,6 +2067,7 @@ private fun FluentMiniPlayerBar(
                         .onGloballyPositioned { coords ->
                             onArtworkBoundsChanged?.invoke(coords.boundsInRoot())
                         }
+                        .graphicsLayer { alpha = if (hideArtwork) 0f else 1f }
                         .clip(RoundedCornerShape(FluentTheme.shapes.controlRadius))
                         .background(colors.accentContainer)
                         .border(1.dp, colors.controlStroke, RoundedCornerShape(FluentTheme.shapes.controlRadius)),
@@ -2002,15 +2119,26 @@ private fun FluentMiniPlayerBar(
                     iconSize = 17.dp,
                 )
                 Spacer(Modifier.width(2.dp))
-                FluentSubtleIconButton(
-                    onClick = onTogglePlayPause,
-                    imageVector = if (state.isPlaying) FluentIcons.Pause else FluentIcons.Play,
-                    contentDescription = if (state.isPlaying) "暂停" else "播放",
-                    tint = colors.onAccent,
-                    containerColor = colors.accent,
-                    size = 36.dp,
-                    iconSize = 17.dp,
-                )
+                val miniPlayInteraction = remember { MutableInteractionSource() }
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(RoundedCornerShape(FluentTheme.shapes.controlRadius))
+                        .background(colors.accent, RoundedCornerShape(FluentTheme.shapes.controlRadius))
+                        .clickable(
+                            interactionSource = miniPlayInteraction,
+                            indication = LocalIndication.current,
+                            onClick = onTogglePlayPause,
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    AnimatedPlayPauseIcon(
+                        isPlaying = state.isPlaying,
+                        contentDescription = if (state.isPlaying) "暂停" else "播放",
+                        tint = colors.onAccent,
+                        iconSize = 17.dp,
+                    )
+                }
             }
         }
         if (pressDimAlpha > 0.005f) {
@@ -2025,4 +2153,10 @@ private fun FluentMiniPlayerBar(
         }
         }
     }
+}
+
+private sealed interface ActiveEntityDetail {
+    data class Artist(val data: io.github.zennmn.fluentplayer.core.ncm.NcmArtistDetail) : ActiveEntityDetail
+    data class Album(val data: io.github.zennmn.fluentplayer.core.ncm.NcmAlbumDetail) : ActiveEntityDetail
+    data class User(val data: io.github.zennmn.fluentplayer.core.ncm.NcmUserDetail) : ActiveEntityDetail
 }

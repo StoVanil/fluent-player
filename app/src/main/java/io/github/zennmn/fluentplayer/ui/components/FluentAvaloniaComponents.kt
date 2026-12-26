@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -18,6 +19,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -49,9 +51,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -71,6 +75,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
@@ -85,6 +90,8 @@ import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
 import io.github.zennmn.fluentplayer.ui.theme.FluentIcons
 import io.github.zennmn.fluentplayer.ui.theme.FluentTheme
+import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 
 enum class HeroBannerMode(val label: String, val desc: String) {
     DEFAULT_RIBBON("默认流光横幅", "ClassIsland 风格深色透视流光胶囊艺术图"),
@@ -1190,50 +1197,104 @@ fun FluentOverlayNavigationDrawer(
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    if (!visible) return
-    BackHandler(enabled = visible, onBack = onDismiss)
     val colors = FluentTheme.colors
     val config = LocalConfiguration.current
+    val density = LocalDensity.current
+    val scope = rememberCoroutineScope()
+    val motionProfile = LocalMotionCurvePreset.current.profile()
     val drawerWidth: Dp = (config.screenWidthDp * 0.80f).dp.coerceIn(256.dp, 296.dp)
+    val drawerWidthPx = with(density) { drawerWidth.toPx() }.coerceAtLeast(1f)
+    val openProgress = remember { Animatable(if (visible) 1f else 0f) }
+
+    LaunchedEffect(visible) {
+        if (visible) {
+            openProgress.animateTo(
+                targetValue = 1f,
+                animationSpec = motionProfile.detentSpring(visibilityThreshold = 0.002f),
+            )
+        } else {
+            openProgress.animateTo(
+                targetValue = 0f,
+                animationSpec = tween(durationMillis = motionProfile.drawerExitDurationMs, easing = motionProfile.exit),
+            )
+        }
+    }
+
+    if (!visible && openProgress.value <= 0.001f) return
+    if (visible) {
+        BackHandler(enabled = true, onBack = onDismiss)
+    }
 
     Box(modifier = modifier.fillMaxSize()) {
-        // Dim scrim backdrop
-        AnimatedVisibility(
-            visible = visible,
-            enter = fadeIn(tween(180)),
-            exit = fadeOut(tween(150)),
-        ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(colors.scrim)
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = onDismiss,
-                    ),
-            )
-        }
+        // Dim scrim backdrop synced to drawer progress
+        val scrimAlpha = openProgress.value.coerceIn(0f, 1f)
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer { alpha = scrimAlpha }
+                .background(colors.scrim)
+                .then(
+                    if (visible) {
+                        Modifier.clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = onDismiss,
+                        )
+                    } else Modifier,
+                ),
+        )
 
-        // Slide-over WinUI 3 pane
-        AnimatedVisibility(
-            visible = visible,
-            enter = slideInHorizontally(tween(220)) { -it },
-            exit = slideOutHorizontally(tween(180)) { -it },
-            modifier = Modifier.align(Alignment.CenterStart),
-        ) {
-            FluentDrawerPaneContent(
-                appName = appName,
-                versionText = versionText,
-                primaryEntries = primaryEntries,
-                quickEntries = quickEntries,
-                aboutEntry = aboutEntry,
-                onClose = onDismiss,
-                modifier = Modifier
-                    .width(drawerWidth)
-                    .fillMaxHeight(),
-            )
-        }
+        // Slide-over WinUI 3 pane with detentSpring reveal + interactive leftward drag close
+        FluentDrawerPaneContent(
+            appName = appName,
+            versionText = versionText,
+            primaryEntries = primaryEntries,
+            quickEntries = quickEntries,
+            aboutEntry = aboutEntry,
+            onClose = onDismiss,
+            modifier = Modifier
+                .align(Alignment.CenterStart)
+                .width(drawerWidth)
+                .fillMaxHeight()
+                .offset { IntOffset((-drawerWidthPx * (1f - openProgress.value)).roundToInt(), 0) }
+                .pointerInput(drawerWidthPx, visible) {
+                    if (!visible) return@pointerInput
+                    var dragged = 0f
+                    detectHorizontalDragGestures(
+                        onDragStart = { dragged = 0f },
+                        onHorizontalDrag = { change, dragAmount ->
+                            if (dragAmount < 0f || dragged < 0f) {
+                                change.consume()
+                                dragged = (dragged + dragAmount).coerceIn(-drawerWidthPx, 0f)
+                                val target = (1f + dragged / drawerWidthPx).coerceIn(0f, 1f)
+                                scope.launch { openProgress.snapTo(target) }
+                            }
+                        },
+                        onDragEnd = {
+                            if (dragged < -drawerWidthPx * 0.28f) {
+                                onDismiss()
+                            } else {
+                                scope.launch {
+                                    openProgress.animateTo(
+                                        targetValue = 1f,
+                                        animationSpec = motionProfile.detentSpring(visibilityThreshold = 0.002f),
+                                    )
+                                }
+                            }
+                            dragged = 0f
+                        },
+                        onDragCancel = {
+                            dragged = 0f
+                            scope.launch {
+                                openProgress.animateTo(
+                                    targetValue = 1f,
+                                    animationSpec = motionProfile.detentSpring(visibilityThreshold = 0.002f),
+                                )
+                            }
+                        },
+                    )
+                },
+        )
     }
 }
 

@@ -368,8 +368,10 @@ fun FluentAccentButton(
 ) {
     val shape = RoundedCornerShape(FluentTheme.shapes.controlRadius)
     val bg = if (enabled) accentColor else accentColor.copy(alpha = 0.4f)
+    val interactionSource = remember { MutableInteractionSource() }
     Box(
         modifier = modifier
+            .fluentPressSpringScale(interactionSource, pressedScale = 0.93f, enabled = enabled)
             .clip(shape)
             .background(bg, shape)
             .border(1.dp, Color.White.copy(alpha = 0.14f), shape)
@@ -381,7 +383,12 @@ fun FluentAccentButton(
                     strokeWidth = 1.2.dp.toPx(),
                 )
             }
-            .clickable(enabled = enabled, onClick = onClick)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = androidx.compose.foundation.LocalIndication.current,
+                enabled = enabled,
+                onClick = onClick,
+            )
             .padding(contentPadding),
         contentAlignment = Alignment.Center,
     ) {
@@ -404,8 +411,10 @@ fun FluentStandardButton(
 ) {
     val colors = FluentTheme.colors
     val shape = RoundedCornerShape(FluentTheme.shapes.controlRadius)
+    val interactionSource = remember { MutableInteractionSource() }
     Box(
         modifier = modifier
+            .fluentPressSpringScale(interactionSource, pressedScale = 0.95f, enabled = enabled)
             .clip(shape)
             .background(if (enabled) backgroundColor else backgroundColor.copy(alpha = 0.45f), shape)
             .border(1.dp, borderColor, shape)
@@ -417,7 +426,12 @@ fun FluentStandardButton(
                     strokeWidth = 1.dp.toPx(),
                 )
             }
-            .clickable(enabled = enabled, onClick = onClick)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = androidx.compose.foundation.LocalIndication.current,
+                enabled = enabled,
+                onClick = onClick,
+            )
             .padding(contentPadding),
         contentAlignment = Alignment.Center,
     ) {
@@ -438,12 +452,19 @@ fun FluentSubtleIconButton(
     iconSize: Dp = 20.dp,
 ) {
     val shape = RoundedCornerShape(FluentTheme.shapes.controlRadius)
+    val interactionSource = remember { MutableInteractionSource() }
     Box(
         modifier = modifier
+            .fluentPressSpringScale(interactionSource, pressedScale = 0.90f, enabled = enabled)
             .size(size)
             .clip(shape)
             .background(containerColor, shape)
-            .clickable(enabled = enabled, onClick = onClick),
+            .clickable(
+                interactionSource = interactionSource,
+                indication = androidx.compose.foundation.LocalIndication.current,
+                enabled = enabled,
+                onClick = onClick,
+            ),
         contentAlignment = Alignment.Center,
     ) {
         FluentIcon(

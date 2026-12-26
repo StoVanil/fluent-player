@@ -1,10 +1,12 @@
 package io.github.zennmn.fluentplayer.ui.components
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.Easing
 import androidx.compose.animation.core.FiniteAnimationSpec
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -14,6 +16,9 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.interaction.InteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.runtime.Composable
@@ -28,9 +33,13 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import io.github.zennmn.fluentplayer.ui.theme.FluentIcons
 import kotlinx.coroutines.delay
 import kotlin.math.PI
 import kotlin.math.cos
@@ -262,24 +271,51 @@ object FluentDuration {
 }
 
 /**
- * Directional tab/view transition (subtle ±8% slide + fade) driven by active curve preset.
+ * Pure geometry rect for continuous shared-element cover/card morph animations.
+ * Allows slight underdamped spring overshoot (fraction < 0 or > 1) while keeping width/height >= 1f.
+ */
+data class MorphRect(
+    val left: Float,
+    val top: Float,
+    val width: Float,
+    val height: Float,
+    val cornerDp: Float,
+)
+
+fun lerpMorphRect(start: MorphRect, end: MorphRect, fraction: Float): MorphRect = MorphRect(
+    left = start.left + (end.left - start.left) * fraction,
+    top = start.top + (end.top - start.top) * fraction,
+    width = (start.width + (end.width - start.width) * fraction).coerceAtLeast(1f),
+    height = (start.height + (end.height - start.height) * fraction).coerceAtLeast(1f),
+    cornerDp = (start.cornerDp + (end.cornerDp - start.cornerDp) * fraction).coerceAtLeast(0f),
+)
+
+/**
+ * Directional tab/view transition driven by active curve preset.
+ * Uses real physics `spring` with 14% horizontal travel on `CURVE_DEMO_SPRING`.
  */
 fun fluentTabSlideTransition(
     forward: Boolean,
     preset: MotionCurvePreset = MotionCurvePreset.FLUENT_2,
 ): ContentTransform {
     val p = preset.profile()
+    val enterFrac = if (preset == MotionCurvePreset.CURVE_DEMO_SPRING) 0.14f else 0.08f
     val enterOffset: (Int) -> Int = { width ->
-        val delta = (width * 0.08f).toInt().coerceAtLeast(1)
+        val delta = (width * enterFrac).toInt().coerceAtLeast(1)
         if (forward) delta else -delta
     }
     val exitOffset: (Int) -> Int = { width ->
         val delta = (width * 0.06f).toInt().coerceAtLeast(1)
         if (forward) -delta else delta
     }
+    val slideInSpec: FiniteAnimationSpec<IntOffset> = if (preset == MotionCurvePreset.CURVE_DEMO_SPRING) {
+        spring(dampingRatio = 0.62f, stiffness = 340f)
+    } else {
+        tween(durationMillis = p.enterDurationMs, easing = p.enterSpatial)
+    }
     return (
         slideInHorizontally(
-            animationSpec = tween(durationMillis = p.enterDurationMs, easing = p.enterSpatial),
+            animationSpec = slideInSpec,
             initialOffsetX = enterOffset,
         ) + fadeIn(animationSpec = tween(durationMillis = (p.enterDurationMs - 20).coerceAtLeast(140), easing = p.enterOpacity))
         ) togetherWith (
@@ -291,7 +327,8 @@ fun fluentTabSlideTransition(
 }
 
 /**
- * WinUI 3 drill-in / drill-out transition for playlist detail navigation.
+ * WinUI 3 drill-in / drill-out transition for playlist & entity detail navigation.
+ * Uses real physics `spring` on `CURVE_DEMO_SPRING` for visible brisk overshoot.
  */
 fun fluentDrillTransition(
     drillingIn: Boolean,
@@ -300,11 +337,16 @@ fun fluentDrillTransition(
     val p = preset.profile()
     val fadeInDur = (p.enterDurationMs - 20).coerceAtLeast(140)
     val fadeOutDur = (p.exitDurationMs - 10).coerceAtLeast(100)
+    val scaleInSpec: FiniteAnimationSpec<Float> = if (preset == MotionCurvePreset.CURVE_DEMO_SPRING) {
+        spring(dampingRatio = 0.62f, stiffness = 340f)
+    } else {
+        tween(durationMillis = p.enterDurationMs, easing = p.enterSpatial)
+    }
     return if (drillingIn) {
         (
             scaleIn(
-                initialScale = 0.95f,
-                animationSpec = tween(durationMillis = p.enterDurationMs, easing = p.enterSpatial),
+                initialScale = if (preset == MotionCurvePreset.CURVE_DEMO_SPRING) 0.93f else 0.95f,
+                animationSpec = scaleInSpec,
             ) + fadeIn(animationSpec = tween(durationMillis = fadeInDur, easing = p.enterOpacity))
             ) togetherWith (
             scaleOut(
@@ -315,8 +357,8 @@ fun fluentDrillTransition(
     } else {
         (
             scaleIn(
-                initialScale = 1.03f,
-                animationSpec = tween(durationMillis = p.enterDurationMs, easing = p.enterSpatial),
+                initialScale = if (preset == MotionCurvePreset.CURVE_DEMO_SPRING) 1.04f else 1.03f,
+                animationSpec = scaleInSpec,
             ) + fadeIn(animationSpec = tween(durationMillis = fadeInDur, easing = p.enterOpacity))
             ) togetherWith (
             scaleOut(
@@ -620,5 +662,65 @@ fun Modifier.fluentCardReveal(
             scaleX = scale
             scaleY = scale
         }
+    }
+}
+
+/**
+ * Micro-interaction spring press scale matching MeiloX / Fluent tactile feedback.
+ */
+fun Modifier.fluentPressSpringScale(
+    interactionSource: InteractionSource,
+    pressedScale: Float = 0.94f,
+    enabled: Boolean = true,
+): Modifier = composed {
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val motionProfile = LocalMotionCurvePreset.current.profile()
+    val scale by animateFloatAsState(
+        targetValue = if (enabled && isPressed) pressedScale else 1f,
+        animationSpec = motionProfile.bounceSpring(visibilityThreshold = 0.002f),
+        label = "fluentPressSpringScale",
+    )
+    this.graphicsLayer {
+        scaleX = scale
+        scaleY = scale
+    }
+}
+
+/**
+ * Smooth Play ↔ Pause icon morph with subtle scale + fade bounce.
+ */
+@Composable
+fun AnimatedPlayPauseIcon(
+    isPlaying: Boolean,
+    contentDescription: String,
+    tint: Color,
+    iconSize: Dp,
+    modifier: Modifier = Modifier,
+) {
+    val motionProfile = LocalMotionCurvePreset.current.profile()
+    AnimatedContent(
+        targetState = isPlaying,
+        transitionSpec = {
+            (
+                scaleIn(
+                    initialScale = 0.68f,
+                    animationSpec = motionProfile.bounceSpring(visibilityThreshold = 0.005f),
+                ) + fadeIn(animationSpec = tween(durationMillis = 140))
+                ) togetherWith (
+                scaleOut(
+                    targetScale = 0.72f,
+                    animationSpec = tween(durationMillis = 120),
+                ) + fadeOut(animationSpec = tween(durationMillis = 110))
+                )
+        },
+        modifier = modifier,
+        label = "playPauseIconMorph",
+    ) { playing ->
+        FluentIcon(
+            imageVector = if (playing) FluentIcons.Pause else FluentIcons.Play,
+            contentDescription = contentDescription,
+            tint = tint,
+            modifier = Modifier.size(iconSize),
+        )
     }
 }

@@ -14,6 +14,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -26,6 +27,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -57,12 +59,16 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlin.math.roundToInt
 import io.github.zennmn.fluentplayer.core.ArtworkImageLoader
 import io.github.zennmn.fluentplayer.core.ncm.NcmAlbum
 import io.github.zennmn.fluentplayer.core.ncm.NcmAlbumDetail
@@ -84,7 +90,9 @@ import io.github.zennmn.fluentplayer.ui.components.FluentStandardButton
 import io.github.zennmn.fluentplayer.ui.components.FluentSubtleIconButton
 import io.github.zennmn.fluentplayer.ui.components.FluentText
 import io.github.zennmn.fluentplayer.ui.components.LocalMotionCurvePreset
+import io.github.zennmn.fluentplayer.ui.components.MorphRect
 import io.github.zennmn.fluentplayer.ui.components.fluentCardReveal
+import io.github.zennmn.fluentplayer.ui.components.lerpMorphRect
 import io.github.zennmn.fluentplayer.ui.components.profile
 import io.github.zennmn.fluentplayer.ui.components.rememberListScrollVelocity
 import io.github.zennmn.fluentplayer.ui.theme.FluentIcons
@@ -189,249 +197,229 @@ fun NcmEntityFullScreenScaffold(
                 contentPadding = PaddingValues(bottom = navBottomPad + 28.dp),
             ) {
                 item(key = "entity_hero") {
-                    AnimatedContent(
-                        targetState = showcaseMode,
-                        transitionSpec = {
-                            fadeIn(motionProfile.spatialSpring()) togetherWith fadeOut()
-                        },
-                        label = "entityHeroMode",
-                    ) { isShowcase ->
-                        if (isShowcase) {
-                            // Centered NowPlaying-style Showcase Card mode
-                            val cardRadius by animateDpAsState(
-                                targetValue = if (entityShape == EntityShape.CIRCLE) 110.dp else 18.dp,
-                                animationSpec = motionProfile.spatialSpring(),
-                                label = "showcaseRadius",
+                    val density = LocalDensity.current
+                    val showcaseProgress by animateFloatAsState(
+                        targetValue = if (showcaseMode) 1f else 0f,
+                        animationSpec = motionProfile.spatialSpring(visibilityThreshold = 0.001f),
+                        label = "entityShowcaseMorph",
+                    )
+                    val spClamped = showcaseProgress.coerceIn(0f, 1f)
+                    val containerHeightDp = (276f + (356f - 276f) * spClamped).dp
+                    val heroBitmapDisplay = heroBitmap ?: avatarBitmap
+                    val showcaseBitmapDisplay = avatarBitmap ?: heroBitmap
+
+                    BoxWithConstraints(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(containerHeightDp)
+                            .background(
+                                Brush.verticalGradient(
+                                    listOf(
+                                        lerp(colors.micaBase, resolvedAccent, if (colors.isDark) 0.42f else 0.24f),
+                                        colors.micaBase,
+                                    ),
+                                ),
                             )
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .background(
-                                        Brush.verticalGradient(
-                                            listOf(
-                                                lerp(colors.micaBase, resolvedAccent, if (colors.isDark) 0.42f else 0.24f),
-                                                colors.micaBase,
+                            .clickable { showcaseMode = !showcaseMode },
+                    ) {
+                        val fullWPx = with(density) { maxWidth.toPx() }
+                        val heroHPx = with(density) { 276.dp.toPx() }
+                        val cardSizePx = with(density) { 200.dp.toPx() }
+                        val fullRect = MorphRect(
+                            left = 0f,
+                            top = 0f,
+                            width = fullWPx,
+                            height = heroHPx,
+                            cornerDp = 0f,
+                        )
+                        val targetCornerDp = if (entityShape == EntityShape.CIRCLE) 100f else 18f
+                        val cardRect = MorphRect(
+                            left = (fullWPx - cardSizePx) * 0.5f,
+                            top = with(density) { 78.dp.toPx() },
+                            width = cardSizePx,
+                            height = cardSizePx,
+                            cornerDp = targetCornerDp,
+                        )
+                        val activeRect = lerpMorphRect(fullRect, cardRect, showcaseProgress)
+                        val activeCorner = activeRect.cornerDp.dp
+
+                        // Single continuous morphing artwork (full-bleed hero ↔ centered circle/rect showcase card)
+                        Box(
+                            modifier = Modifier
+                                .offset { IntOffset(activeRect.left.roundToInt(), activeRect.top.roundToInt()) }
+                                .size(
+                                    width = with(density) { activeRect.width.toDp() },
+                                    height = with(density) { activeRect.height.toDp() },
+                                )
+                                .shadow(
+                                    elevation = (20f * spClamped).dp,
+                                    shape = RoundedCornerShape(activeCorner),
+                                    ambientColor = resolvedAccent.copy(alpha = 0.45f),
+                                    spotColor = resolvedAccent.copy(alpha = 0.45f),
+                                )
+                                .clip(RoundedCornerShape(activeCorner))
+                                .background(
+                                    Brush.linearGradient(
+                                        listOf(
+                                            lerp(Color(0xFF1A2232), resolvedAccent, 0.55f),
+                                            lerp(Color(0xFF0E1420), resolvedAccent, 0.25f),
+                                        ),
+                                    ),
+                                )
+                                .border(
+                                    width = (2f * spClamped).dp,
+                                    color = Color.White.copy(alpha = 0.35f * spClamped),
+                                    shape = RoundedCornerShape(activeCorner),
+                                ),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            val bmp = if (spClamped > 0.5f) showcaseBitmapDisplay else heroBitmapDisplay
+                            if (bmp != null) {
+                                Image(
+                                    bitmap = bmp.asImageBitmap(),
+                                    contentDescription = title,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+                            } else {
+                                FluentIcon(
+                                    imageVector = if (entityShape == EntityShape.CIRCLE) FluentIcons.MusicNote else FluentIcons.Album,
+                                    contentDescription = null,
+                                    tint = colors.accent,
+                                    modifier = Modifier.size((42f + 22f * spClamped).dp),
+                                )
+                            }
+                            if (spClamped < 0.99f) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .graphicsLayer { alpha = 1f - spClamped }
+                                        .background(
+                                            Brush.verticalGradient(
+                                                colorStops = arrayOf(
+                                                    0.0f to Color.Black.copy(alpha = 0.28f),
+                                                    0.55f to Color.Black.copy(alpha = 0.20f),
+                                                    1.0f to colors.micaBase.copy(alpha = 0.98f),
+                                                ),
                                             ),
                                         ),
-                                    )
-                                    .statusBarsPadding()
-                                    .clickable { showcaseMode = false }
-                                    .padding(horizontal = 20.dp, vertical = 14.dp),
+                                )
+                            }
+                        }
+
+                        // Small overlapping avatar badge visible in full-bleed mode (fades out cleanly as hero shrinks into card)
+                        if (spClamped < 0.96f) {
+                            val avShape = if (entityShape == EntityShape.CIRCLE) CircleShape else RoundedCornerShape(12.dp)
+                            Box(
+                                modifier = Modifier
+                                    .offset {
+                                        IntOffset(
+                                            with(density) { 18.dp.toPx() }.roundToInt(),
+                                            with(density) { 190.dp.toPx() }.roundToInt(),
+                                        )
+                                    }
+                                    .size(72.dp)
+                                    .graphicsLayer {
+                                        alpha = (1f - spClamped * 1.4f).coerceIn(0f, 1f)
+                                        val s = 1f - 0.16f * spClamped
+                                        scaleX = s
+                                        scaleY = s
+                                    }
+                                    .shadow(10.dp, avShape)
+                                    .clip(avShape)
+                                    .background(colors.accentContainer)
+                                    .border(2.dp, Color.White.copy(alpha = 0.65f), avShape),
+                                contentAlignment = Alignment.Center,
                             ) {
-                                Row(
-                                    modifier = Modifier
-                                        .align(Alignment.TopStart)
-                                        .fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                ) {
-                                    FluentSubtleIconButton(
-                                        onClick = onBack,
-                                        imageVector = FluentIcons.ArrowLeft,
-                                        contentDescription = "返回",
-                                        tint = colors.textPrimary,
-                                        containerColor = colors.controlFill,
-                                        size = 36.dp,
-                                        iconSize = 18.dp,
+                                if (showcaseBitmapDisplay != null) {
+                                    Image(
+                                        bitmap = showcaseBitmapDisplay.asImageBitmap(),
+                                        contentDescription = "点击切换封面展示",
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize(),
                                     )
-                                    FluentText(
-                                        text = "$parentLabel > $childLabel",
-                                        style = FluentTheme.typography.bodyStrong,
-                                        color = colors.textSecondary,
-                                        modifier = Modifier.weight(1f),
+                                } else {
+                                    FluentIcon(
+                                        imageVector = if (entityShape == EntityShape.CIRCLE) FluentIcons.MusicNote else FluentIcons.Album,
+                                        contentDescription = null,
+                                        tint = colors.accent,
+                                        modifier = Modifier.size(30.dp),
                                     )
+                                }
+                            }
+                        }
+
+                        // Top breadcrumb bar (smoothly swaps chrome tint from white-on-hero to adaptive-on-mica)
+                        val barTextColor = lerp(Color.White.copy(alpha = 0.92f), colors.textSecondary, spClamped)
+                        val barBtnBg = lerp(Color.Black.copy(alpha = 0.30f), colors.controlFill, spClamped)
+                        val barBtnTint = lerp(Color.White, colors.textPrimary, spClamped)
+                        Row(
+                            modifier = Modifier
+                                .align(Alignment.TopCenter)
+                                .fillMaxWidth()
+                                .statusBarsPadding()
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            FluentSubtleIconButton(
+                                onClick = onBack,
+                                imageVector = FluentIcons.ArrowLeft,
+                                contentDescription = "返回",
+                                tint = barBtnTint,
+                                containerColor = barBtnBg,
+                                size = 36.dp,
+                                iconSize = 18.dp,
+                            )
+                            FluentText(
+                                text = "$parentLabel > $childLabel",
+                                style = FluentTheme.typography.bodyStrong,
+                                color = barTextColor,
+                                modifier = Modifier.weight(1f),
+                            )
+                            if (spClamped > 0.1f) {
+                                Box(modifier = Modifier.graphicsLayer { alpha = spClamped }) {
                                     FluentBadge(
                                         text = "点击恢复铺满头图",
                                         containerColor = colors.controlFill,
                                         contentColor = colors.textSecondary,
                                     )
                                 }
-
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(top = 56.dp, bottom = 14.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(210.dp)
-                                            .shadow(
-                                                elevation = 20.dp,
-                                                shape = RoundedCornerShape(cardRadius),
-                                                ambientColor = resolvedAccent.copy(alpha = 0.45f),
-                                                spotColor = resolvedAccent.copy(alpha = 0.45f),
-                                            )
-                                            .clip(RoundedCornerShape(cardRadius))
-                                            .background(colors.accentContainer)
-                                            .border(2.dp, Color.White.copy(alpha = 0.35f), RoundedCornerShape(cardRadius)),
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        if (avatarBitmap != null) {
-                                            Image(
-                                                bitmap = avatarBitmap!!.asImageBitmap(),
-                                                contentDescription = title,
-                                                contentScale = ContentScale.Crop,
-                                                modifier = Modifier.fillMaxSize(),
-                                            )
-                                        } else {
-                                            FluentIcon(
-                                                imageVector = if (entityShape == EntityShape.CIRCLE) FluentIcons.MusicNote else FluentIcons.Album,
-                                                contentDescription = null,
-                                                tint = colors.accent,
-                                                modifier = Modifier.size(64.dp),
-                                            )
-                                        }
-                                    }
-                                    FluentText(
-                                        text = title,
-                                        style = FluentTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                                        color = colors.textPrimary,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                    if (subtitle.isNotBlank()) {
-                                        FluentText(
-                                            text = subtitle,
-                                            style = FluentTheme.typography.caption,
-                                            color = colors.textSecondary,
-                                            maxLines = 2,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                    }
-                                }
                             }
-                        } else {
-                            // Full-Bleed About-page Hero mode (tapping image/avatar morphs into showcase card!)
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(276.dp)
-                                    .clickable { showcaseMode = true },
-                            ) {
-                                // Alpha-faded full-bleed artwork blending seamlessly into Mica background
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
-                                        .background(
-                                            Brush.linearGradient(
-                                                listOf(
-                                                    lerp(Color(0xFF1A2232), resolvedAccent, 0.55f),
-                                                    lerp(Color(0xFF0E1420), resolvedAccent, 0.25f),
-                                                ),
-                                            ),
-                                        ),
-                                ) {
-                                    if (heroBitmap != null) {
-                                        Image(
-                                            bitmap = heroBitmap!!.asImageBitmap(),
-                                            contentDescription = null,
-                                            contentScale = ContentScale.Crop,
-                                            modifier = Modifier.fillMaxSize(),
-                                        )
-                                    }
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxSize()
-                                            .background(
-                                                Brush.verticalGradient(
-                                                    colorStops = arrayOf(
-                                                        0.0f to Color.Black.copy(alpha = 0.28f),
-                                                        0.55f to Color.Black.copy(alpha = 0.20f),
-                                                        1.0f to colors.micaBase.copy(alpha = 0.98f),
-                                                    ),
-                                                ),
-                                            ),
-                                    )
-                                }
+                        }
 
-                                // Top breadcrumb bar
-                                Row(
-                                    modifier = Modifier
-                                        .align(Alignment.TopCenter)
-                                        .fillMaxWidth()
-                                        .statusBarsPadding()
-                                        .padding(horizontal = 14.dp, vertical = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                ) {
-                                    FluentSubtleIconButton(
-                                        onClick = onBack,
-                                        imageVector = FluentIcons.ArrowLeft,
-                                        contentDescription = "返回",
-                                        tint = Color.White,
-                                        containerColor = Color.Black.copy(alpha = 0.30f),
-                                        size = 36.dp,
-                                        iconSize = 18.dp,
-                                    )
-                                    FluentText(
-                                        text = "$parentLabel > $childLabel",
-                                        style = FluentTheme.typography.bodyStrong,
-                                        color = Color.White.copy(alpha = 0.92f),
-                                        modifier = Modifier.weight(1f),
-                                    )
-                                }
-
-                                // Bottom avatar + title overlapping smoothly onto Mica fade
-                                Row(
-                                    modifier = Modifier
-                                        .align(Alignment.BottomStart)
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 18.dp, vertical = 14.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(14.dp),
-                                ) {
-                                    val avShape = if (entityShape == EntityShape.CIRCLE) CircleShape else RoundedCornerShape(12.dp)
-                                    Box(
-                                        modifier = Modifier
-                                            .size(72.dp)
-                                            .shadow(10.dp, avShape)
-                                            .clip(avShape)
-                                            .background(colors.accentContainer)
-                                            .border(2.dp, Color.White.copy(alpha = 0.65f), avShape)
-                                            .clickable { showcaseMode = true },
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        if (avatarBitmap != null) {
-                                            Image(
-                                                bitmap = avatarBitmap!!.asImageBitmap(),
-                                                contentDescription = "点击切换封面展示",
-                                                contentScale = ContentScale.Crop,
-                                                modifier = Modifier.fillMaxSize(),
-                                            )
-                                        } else {
-                                            FluentIcon(
-                                                imageVector = if (entityShape == EntityShape.CIRCLE) FluentIcons.MusicNote else FluentIcons.Album,
-                                                contentDescription = null,
-                                                tint = colors.accent,
-                                                modifier = Modifier.size(30.dp),
-                                            )
-                                        }
-                                    }
-                                    Column(
-                                        modifier = Modifier.weight(1f),
-                                        verticalArrangement = Arrangement.spacedBy(3.dp),
-                                    ) {
-                                        FluentText(
-                                            text = title,
-                                            style = FluentTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold, fontSize = 24.sp),
-                                            color = colors.textPrimary,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                        if (subtitle.isNotBlank()) {
-                                            FluentText(
-                                                text = subtitle,
-                                                style = FluentTheme.typography.caption,
-                                                color = colors.textSecondary,
-                                                maxLines = 2,
-                                                overflow = TextOverflow.Ellipsis,
-                                            )
-                                        }
-                                    }
-                                }
+                        // Continuously interpolated Title & Subtitle (left-beside-avatar → centered below card)
+                        val textStartDp = (104f + (20f - 104f) * spClamped).dp
+                        val textEndDp = 20.dp
+                        val textTopDp = (198f + (292f - 198f) * spClamped).dp
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = textStartDp, end = textEndDp, top = textTopDp),
+                            horizontalAlignment = if (spClamped > 0.55f) Alignment.CenterHorizontally else Alignment.Start,
+                            verticalArrangement = Arrangement.spacedBy(3.dp),
+                        ) {
+                            FluentText(
+                                text = title,
+                                style = FluentTheme.typography.titleLarge.copy(
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = (24f + (22f - 24f) * spClamped).sp,
+                                    textAlign = if (spClamped > 0.55f) TextAlign.Center else TextAlign.Start,
+                                ),
+                                color = colors.textPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            if (subtitle.isNotBlank()) {
+                                FluentText(
+                                    text = subtitle,
+                                    style = FluentTheme.typography.caption.copy(
+                                        textAlign = if (spClamped > 0.55f) TextAlign.Center else TextAlign.Start,
+                                    ),
+                                    color = colors.textSecondary,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
                             }
                         }
                     }

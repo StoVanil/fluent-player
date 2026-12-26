@@ -6,6 +6,11 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
@@ -25,6 +30,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.WindowInsets
@@ -46,6 +52,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
@@ -53,16 +60,22 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlin.math.roundToInt
 import dev.chrisbanes.haze.HazeState
 import io.github.zennmn.fluentplayer.PlayerUiState
 import io.github.zennmn.fluentplayer.PlayerViewModel
 import io.github.zennmn.fluentplayer.core.PlayerActionButton
 import io.github.zennmn.fluentplayer.core.RepeatMode
 import io.github.zennmn.fluentplayer.formatTime
+import io.github.zennmn.fluentplayer.ui.components.AnimatedPlayPauseIcon
 import io.github.zennmn.fluentplayer.ui.components.CoverSwipeCarousel
 import io.github.zennmn.fluentplayer.ui.components.FadingMarqueeText
 import io.github.zennmn.fluentplayer.ui.components.FluentBadge
@@ -72,8 +85,11 @@ import io.github.zennmn.fluentplayer.ui.components.FluentText
 import io.github.zennmn.fluentplayer.ui.components.ImmersiveWhitePalette
 import io.github.zennmn.fluentplayer.ui.components.LocalMotionCurvePreset
 import io.github.zennmn.fluentplayer.ui.components.LyricsSurface
+import io.github.zennmn.fluentplayer.ui.components.MorphRect
 import io.github.zennmn.fluentplayer.ui.components.PlayerLayoutStyle
 import io.github.zennmn.fluentplayer.ui.components.fluentCrossfadeTransition
+import io.github.zennmn.fluentplayer.ui.components.fluentPressSpringScale
+import io.github.zennmn.fluentplayer.ui.components.lerpMorphRect
 import io.github.zennmn.fluentplayer.ui.components.profile
 import io.github.zennmn.fluentplayer.ui.components.rememberAnimatedSliderFraction
 import io.github.zennmn.fluentplayer.ui.theme.FluentIcons
@@ -115,6 +131,8 @@ fun IntegratedPortraitPlayerBody(
     onOpenAlbum: () -> Unit = {},
     onImportLyrics: () -> Unit,
     onCopyLyricLine: (String, String) -> Unit,
+    hideCoverForMorph: Boolean = false,
+    onCoverBoundsChanged: ((Rect, Float) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val curvePreset = LocalMotionCurvePreset.current
@@ -156,96 +174,93 @@ fun IntegratedPortraitPlayerBody(
         }
     }
 
-    Box(modifier = modifier.fillMaxSize()) {
-        // Layer 1: Upper-middle content area switching cleanly between Image 2 (Lyrics) and Image 3 (Cover)
-        // When Pure Mode hides chrome, lyrics extend full-bleed from status bar to bottom screen edge!
-        AnimatedContent(
-            targetState = layoutStyle,
-            transitionSpec = { fluentCrossfadeTransition(preset = curvePreset) },
-            modifier = Modifier.fillMaxSize(),
-            label = "integratedStyleSwap",
-        ) { style ->
-            if (style == PlayerLayoutStyle.LYRICS_INTEGRATED) {
-                val effectiveTopObsPx = topBarHeightPx * chromeAlpha
-                val effectiveBotObsPx = (bottomDockHeightPx + songInfoHeightPx).toFloat() * chromeAlpha
-                LyricsSurface(
-                    viewModel = viewModel,
-                    hasLyrics = state.preparedLyric != null,
-                    lyricVersion = state.lyricVersion,
-                    preparedSong = state.preparedLyric,
-                    protectedPhrases = state.protectedPhrases,
-                    showTranslation = state.showTranslation,
-                    showPronunciation = state.showPronunciation,
-                    distanceBlur = state.distanceBlur,
-                    lightweightMode = state.lightweightMode,
-                    topInsetPx = effectiveTopObsPx.toInt(),
-                    topObstructionPx = effectiveTopObsPx,
-                    bottomObstructionPx = effectiveBotObsPx,
-                    focusCenterRatio = state.lyricFocusCenterRatio,
-                    typography = lyricTypography,
-                    fontWeight = state.lyricFontWeight,
-                    blurRadiusOffsetPx = state.lyricBlurOffsetPx,
-                    lyricOffsetMs = state.lyricOffsetMs,
-                    acrylicEnabled = state.acrylicEnabled,
-                    acrylicEdgeColor = darkBase,
-                    lyricBlendMode = state.lyricBlendMode,
-                    blendSeedColor = seedColor,
-                    backdropLuminance = effectiveBackdropLuminance,
-                    hazeState = hazeState,
-                    onSingleTapLyrics = {
-                        if (pureMode) onSingleTapInPure()
-                        else onSwitchLayout(PlayerLayoutStyle.MINIMAL_COVER)
+    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+        val fullW = maxWidth
+        val fullH = maxHeight
+        val fullWPx = with(density) { fullW.toPx() }
+        val fullHPx = with(density) { fullH.toPx() }
+        val styleMorph by animateFloatAsState(
+            targetValue = if (layoutStyle == PlayerLayoutStyle.LYRICS_INTEGRATED) 1f else 0f,
+            animationSpec = motionProfile.spatialSpring(visibilityThreshold = 0.001f),
+            label = "integratedStyleMorph",
+        )
+        val styleMorphClamped = styleMorph.coerceIn(0f, 1f)
+        val artScale by animateFloatAsState(
+            targetValue = if (state.isPlaying) 1f else 0.88f,
+            animationSpec = motionProfile.bounceSpring(visibilityThreshold = 0.002f),
+            label = "minimalCoverScale",
+        )
+
+        // Compute start (centered minimal cover) & end (bottom-left 46dp thumbnail) rects
+        val coverAvailW = (fullW - 48.dp).coerceAtLeast(140.dp)
+        val coverAvailH = (fullH - topBarHeightDp - bottomDockHeightDp - songInfoHeightDp - 24.dp).coerceAtLeast(140.dp)
+        val bigCoverSize = minOf(coverAvailW, coverAvailH * 0.92f).coerceAtLeast(140.dp)
+        val bigCoverPx = with(density) { bigCoverSize.toPx() }
+        val topPadPx = with(density) { (topBarHeightDp + 12.dp).toPx() }
+        val bottomReservePx = with(density) { (bottomDockHeightDp + songInfoHeightDp + 12.dp).toPx() }
+        val minimalRect = MorphRect(
+            left = (fullWPx - bigCoverPx) * 0.5f,
+            top = topPadPx + ((fullHPx - topPadPx - bottomReservePx) - bigCoverPx) * 0.5f,
+            width = bigCoverPx,
+            height = bigCoverPx,
+            cornerDp = 14f,
+        )
+        val thumbSizePx = with(density) { 46.dp.toPx() }
+        val metaTopPx = fullHPx - with(density) { (bottomDockHeightDp + songInfoHeightDp).toPx() }
+        val integratedRect = MorphRect(
+            left = with(density) { 22.dp.toPx() },
+            top = metaTopPx + (with(density) { songInfoHeightDp.toPx() } - thumbSizePx) * 0.5f,
+            width = thumbSizePx,
+            height = thumbSizePx,
+            cornerDp = 8f,
+        )
+        val currentRect = lerpMorphRect(minimalRect, integratedRect, styleMorph)
+
+        // Layer 1: Lyrics surface smoothly glides up & fades in
+        if (styleMorphClamped > 0.01f) {
+            val effectiveTopObsPx = topBarHeightPx * chromeAlpha
+            val effectiveBotObsPx = (bottomDockHeightPx + songInfoHeightPx).toFloat() * chromeAlpha
+            val lyricAlpha = ((styleMorphClamped - 0.08f) / 0.92f).coerceIn(0f, 1f)
+            LyricsSurface(
+                viewModel = viewModel,
+                hasLyrics = state.preparedLyric != null,
+                lyricVersion = state.lyricVersion,
+                preparedSong = state.preparedLyric,
+                protectedPhrases = state.protectedPhrases,
+                showTranslation = state.showTranslation,
+                showPronunciation = state.showPronunciation,
+                distanceBlur = state.distanceBlur,
+                lightweightMode = state.lightweightMode,
+                topInsetPx = effectiveTopObsPx.toInt(),
+                topObstructionPx = effectiveTopObsPx,
+                bottomObstructionPx = effectiveBotObsPx,
+                focusCenterRatio = state.lyricFocusCenterRatio,
+                typography = lyricTypography,
+                fontWeight = state.lyricFontWeight,
+                blurRadiusOffsetPx = state.lyricBlurOffsetPx,
+                lyricOffsetMs = state.lyricOffsetMs,
+                acrylicEnabled = state.acrylicEnabled,
+                acrylicEdgeColor = darkBase,
+                lyricBlendMode = state.lyricBlendMode,
+                blendSeedColor = seedColor,
+                backdropLuminance = effectiveBackdropLuminance,
+                hazeState = hazeState,
+                onSingleTapLyrics = {
+                    if (pureMode) onSingleTapInPure()
+                    else onSwitchLayout(PlayerLayoutStyle.MINIMAL_COVER)
+                },
+                onUserScrollLyrics = onUserScrollLyrics,
+                onCopyLyricLine = onCopyLyricLine,
+                onSearchOnlineLyrics = onOpenOnlineLyrics,
+                onImportLyrics = onImportLyrics,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 6.dp)
+                    .graphicsLayer {
+                        alpha = lyricAlpha
+                        translationY = with(density) { 28.dp.toPx() } * (1f - styleMorph)
                     },
-                    onUserScrollLyrics = onUserScrollLyrics,
-                    onCopyLyricLine = onCopyLyricLine,
-                    onSearchOnlineLyrics = onOpenOnlineLyrics,
-                    onImportLyrics = onImportLyrics,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(horizontal = 6.dp),
-                )
-            } else {
-                // Image 3: Minimal large centered cover aligned strictly to the top & bottom shadow bounds
-                val artScale by animateFloatAsState(
-                    targetValue = if (state.isPlaying) 1f else 0.94f,
-                    animationSpec = tween(durationMillis = motionProfile.enterDurationMs, easing = motionProfile.enterSpatial),
-                    label = "minimalCoverScale",
-                )
-                BoxWithConstraints(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(
-                            start = 24.dp,
-                            end = 24.dp,
-                            top = topBarHeightDp + 12.dp,
-                            bottom = bottomDockHeightDp + songInfoHeightDp + 12.dp,
-                        ),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    val size = minOf(maxWidth, maxHeight * 0.92f).coerceAtLeast(140.dp)
-                    CoverSwipeCarousel(
-                        trackKey = currentTrack?.id ?: "",
-                        currentBitmap = state.artworkBitmap,
-                        prevBitmap = state.prevArtworkBitmap,
-                        nextBitmap = state.nextArtworkBitmap,
-                        seedColor = seedColor,
-                        coverSize = size,
-                        cornerRadius = 14.dp,
-                        borderColor = Color.White.copy(alpha = 0.22f),
-                        artScale = artScale,
-                        canSkip = state.queue.items.size > 1,
-                        onSwipeNext = { viewModel.skipNext() },
-                        onSwipePrevious = { viewModel.skipPrevious() },
-                        onTap = {
-                            if (pureMode) onSingleTapInPure()
-                            else onSwitchLayout(PlayerLayoutStyle.LYRICS_INTEGRATED)
-                        },
-                        isFavorited = isFav,
-                        onDoubleTap = { viewModel.toggleCurrentTrackFavoriteFromCover() },
-                        swipeBlurEnabled = state.coverSwipeBlurEnabled,
-                    )
-                }
-            }
+            )
         }
 
         // Layer 2: Unified top & bottom gradient shadows behind controls and metadata (aligned across Styles 2 & 3)
@@ -283,113 +298,158 @@ fun IntegratedPortraitPlayerBody(
             )
         }
 
-        // Layer 3: Song metadata row resting cleanly on top of the bottom shadow
+        // Layer 3: Single unified song metadata row (ZERO if/else jump; smoothly shifts right for incoming cover)
         if (chromeAlpha > 0.01f) {
-            if (layoutStyle == PlayerLayoutStyle.LYRICS_INTEGRATED) {
-                Row(
+            val startPad = (24f + (80f - 24f) * styleMorphClamped).dp
+            val endPad = (24f + (22f - 24f) * styleMorphClamped).dp
+            val titleSizeSp = (22f + (16f - 22f) * styleMorphClamped).sp
+            val artistSizeSp = (14f + (12f - 14f) * styleMorphClamped).sp
+            Row(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .padding(bottom = bottomDockHeightDp)
+                    .onSizeChanged { songInfoHeightPx = it.height }
+                    .graphicsLayer { alpha = chromeAlpha }
+                    .padding(start = startPad, end = endPad, top = 10.dp, bottom = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(
                     modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .fillMaxWidth()
-                        .padding(bottom = bottomDockHeightDp)
-                        .onSizeChanged { songInfoHeightPx = it.height }
-                        .graphicsLayer { alpha = chromeAlpha }
-                        .padding(horizontal = 22.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                        .weight(1f)
+                        .clickable {
+                            if (layoutStyle == PlayerLayoutStyle.LYRICS_INTEGRATED) {
+                                onSwitchLayout(PlayerLayoutStyle.MINIMAL_COVER)
+                            }
+                        },
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(46.dp)
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(Color.White.copy(alpha = 0.10f))
-                            .clickable { onSwitchLayout(PlayerLayoutStyle.MINIMAL_COVER) },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        val bmp = state.artworkBitmap
-                        if (bmp != null) {
-                            Image(
-                                bitmap = bmp.asImageBitmap(),
-                                contentDescription = "封面",
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize(),
+                    AnimatedContent(
+                        targetState = currentTrack?.id ?: "",
+                        transitionSpec = {
+                            (fadeIn(tween(180)) + slideInVertically(tween(200)) { it / 3 }) togetherWith
+                                (fadeOut(tween(140)) + slideOutVertically(tween(160)) { -it / 3 })
+                        },
+                        label = "integratedMetaSwap",
+                    ) { _ ->
+                        Column {
+                            FadingMarqueeText(
+                                text = currentTrack?.displayTitle ?: "未选择曲目",
+                                style = FluentTheme.typography.titleLarge.copy(fontSize = titleSizeSp),
+                                color = Color.White.copy(alpha = whitePalette.primaryAlpha),
                             )
-                        } else {
-                            FluentIcon(
-                                imageVector = FluentIcons.MusicNote,
-                                contentDescription = null,
-                                tint = Color.White.copy(alpha = 0.78f),
-                                modifier = Modifier.size(20.dp),
+                            FluentText(
+                                text = currentTrack?.displayArtist ?: "请导入音频",
+                                style = FluentTheme.typography.subtitle.copy(fontSize = artistSizeSp),
+                                color = Color.White.copy(alpha = whitePalette.secondaryAlpha),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(4.dp))
+                                    .clickable(enabled = currentTrack != null) { onOpenArtist() },
                             )
                         }
                     }
-                    Spacer(Modifier.width(12.dp))
-                    Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .clickable { onSwitchLayout(PlayerLayoutStyle.MINIMAL_COVER) },
-                    ) {
-                        FadingMarqueeText(
-                            text = currentTrack?.displayTitle ?: "未选择曲目",
-                            style = FluentTheme.typography.title,
-                            color = Color.White.copy(alpha = whitePalette.primaryAlpha),
-                        )
-                        FluentText(
-                            text = currentTrack?.displayArtist ?: "请导入音频",
-                            style = FluentTheme.typography.caption,
-                            color = Color.White.copy(alpha = whitePalette.secondaryAlpha),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(4.dp))
-                                .clickable(enabled = currentTrack != null) { onOpenArtist() },
-                        )
-                    }
-                    TitleRightActionButtons(
-                        actions = titleRightActions,
-                        state = state,
-                        pureMode = pureMode,
-                        whitePalette = whitePalette,
-                        accentLightColor = accentColor,
-                        compact = true,
-                        onAction = onAction,
-                    )
                 }
-            } else {
-                // Bottom metadata row (duplicate quality badge removed; kept only below progress bar!)
-                Row(
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .fillMaxWidth()
-                        .padding(bottom = bottomDockHeightDp)
-                        .onSizeChanged { songInfoHeightPx = it.height }
-                        .graphicsLayer { alpha = chromeAlpha }
-                        .padding(horizontal = 24.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        FadingMarqueeText(
-                            text = currentTrack?.displayTitle ?: "未选择曲目",
-                            style = FluentTheme.typography.titleLarge,
-                            color = Color.White.copy(alpha = whitePalette.primaryAlpha),
-                        )
-                        FluentText(
-                            text = currentTrack?.displayArtist ?: "请导入音频",
-                            style = FluentTheme.typography.subtitle,
-                            color = Color.White.copy(alpha = whitePalette.secondaryAlpha),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(4.dp))
-                                .clickable(enabled = currentTrack != null) { onOpenArtist() },
-                        )
+                TitleRightActionButtons(
+                    actions = titleRightActions,
+                    state = state,
+                    pureMode = pureMode,
+                    whitePalette = whitePalette,
+                    accentLightColor = accentColor,
+                    compact = styleMorphClamped > 0.5f,
+                    onAction = onAction,
+                )
+            }
+        }
+
+        // Layer 4: SINGLE shared artwork morphing seamlessly between centered Minimal Cover and bottom-left 46dp slot
+        val artworkAlpha = (if (hideCoverForMorph) 0f else 1f) * (1f - styleMorphClamped + styleMorphClamped * chromeAlpha)
+        if (layoutStyle == PlayerLayoutStyle.MINIMAL_COVER && styleMorphClamped < 0.04f) {
+            Box(
+                modifier = Modifier
+                    .offset { IntOffset(minimalRect.left.roundToInt(), minimalRect.top.roundToInt()) }
+                    .size(bigCoverSize)
+                    .onGloballyPositioned { coords ->
+                        onCoverBoundsChanged?.invoke(coords.boundsInRoot(), 14f)
                     }
-                    TitleRightActionButtons(
-                        actions = titleRightActions,
-                        state = state,
-                        pureMode = pureMode,
-                        whitePalette = whitePalette,
-                        accentLightColor = accentColor,
-                        compact = false,
-                        onAction = onAction,
+                    .graphicsLayer { alpha = if (hideCoverForMorph) 0f else 1f },
+                contentAlignment = Alignment.Center,
+            ) {
+                CoverSwipeCarousel(
+                    trackKey = currentTrack?.id ?: "",
+                    currentBitmap = state.artworkBitmap,
+                    prevBitmap = state.prevArtworkBitmap,
+                    nextBitmap = state.nextArtworkBitmap,
+                    seedColor = seedColor,
+                    coverSize = bigCoverSize,
+                    cornerRadius = 14.dp,
+                    borderColor = Color.White.copy(alpha = 0.22f),
+                    artScale = artScale,
+                    canSkip = state.queue.items.size > 1,
+                    onSwipeNext = { viewModel.skipNext() },
+                    onSwipePrevious = { viewModel.skipPrevious() },
+                    onTap = {
+                        if (pureMode) onSingleTapInPure()
+                        else onSwitchLayout(PlayerLayoutStyle.LYRICS_INTEGRATED)
+                    },
+                    isFavorited = isFav,
+                    onDoubleTap = { viewModel.toggleCurrentTrackFavoriteFromCover() },
+                    swipeBlurEnabled = state.coverSwipeBlurEnabled,
+                )
+            }
+        } else if (artworkAlpha > 0.01f || hideCoverForMorph) {
+            val scaleFactor = 1f - (1f - artScale) * (1f - styleMorphClamped)
+            val corner = currentRect.cornerDp.dp
+            Box(
+                modifier = Modifier
+                    .offset { IntOffset(currentRect.left.roundToInt(), currentRect.top.roundToInt()) }
+                    .size(
+                        width = with(density) { currentRect.width.toDp() },
+                        height = with(density) { currentRect.height.toDp() },
+                    )
+                    .onGloballyPositioned { coords ->
+                        onCoverBoundsChanged?.invoke(coords.boundsInRoot(), currentRect.cornerDp)
+                    }
+                    .graphicsLayer {
+                        alpha = artworkAlpha
+                        scaleX = scaleFactor
+                        scaleY = scaleFactor
+                    }
+                    .shadow(
+                        elevation = (16f * (1f - styleMorphClamped)).dp,
+                        shape = RoundedCornerShape(corner),
+                        ambientColor = seedColor.copy(alpha = 0.45f),
+                        spotColor = seedColor.copy(alpha = 0.45f),
+                    )
+                    .clip(RoundedCornerShape(corner))
+                    .background(Color.White.copy(alpha = 0.12f))
+                    .border(
+                        width = (1f - 0.35f * styleMorphClamped).dp,
+                        color = Color.White.copy(alpha = 0.22f - 0.08f * styleMorphClamped),
+                        shape = RoundedCornerShape(corner),
+                    )
+                    .clickable(enabled = !pureMode || chromeAlpha > 0.1f) {
+                        val target = if (layoutStyle == PlayerLayoutStyle.LYRICS_INTEGRATED) {
+                            PlayerLayoutStyle.MINIMAL_COVER
+                        } else PlayerLayoutStyle.LYRICS_INTEGRATED
+                        onSwitchLayout(target)
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                val bmp = state.artworkBitmap
+                if (bmp != null) {
+                    Image(
+                        bitmap = bmp.asImageBitmap(),
+                        contentDescription = "封面",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                } else {
+                    FluentIcon(
+                        imageVector = FluentIcons.MusicNote,
+                        contentDescription = null,
+                        tint = Color.White.copy(alpha = 0.78f),
+                        modifier = Modifier.size((42f - 22f * styleMorphClamped).dp),
                     )
                 }
             }
@@ -524,15 +584,26 @@ fun IntegratedPortraitPlayerBody(
                     size = 48.dp,
                     iconSize = 28.dp,
                 )
-                FluentSubtleIconButton(
-                    onClick = { viewModel.togglePlayPause() },
-                    imageVector = if (state.isPlaying) FluentIcons.Pause else FluentIcons.Play,
-                    contentDescription = if (state.isPlaying) "暂停" else "播放",
-                    tint = Color.White.copy(alpha = whitePalette.primaryAlpha),
-                    containerColor = Color.Transparent,
-                    size = 58.dp,
-                    iconSize = 36.dp,
-                )
+                val playInteraction = remember { MutableInteractionSource() }
+                Box(
+                    modifier = Modifier
+                        .fluentPressSpringScale(playInteraction, pressedScale = 0.88f)
+                        .size(58.dp)
+                        .clip(CircleShape)
+                        .clickable(
+                            interactionSource = playInteraction,
+                            indication = androidx.compose.foundation.LocalIndication.current,
+                            onClick = { viewModel.togglePlayPause() },
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    AnimatedPlayPauseIcon(
+                        isPlaying = state.isPlaying,
+                        contentDescription = if (state.isPlaying) "暂停" else "播放",
+                        tint = Color.White.copy(alpha = whitePalette.primaryAlpha),
+                        iconSize = 36.dp,
+                    )
+                }
                 FluentSubtleIconButton(
                     onClick = { viewModel.skipNext() },
                     imageVector = FluentIcons.SkipNext,
