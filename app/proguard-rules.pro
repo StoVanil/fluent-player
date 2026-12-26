@@ -30,6 +30,8 @@
 -keep class io.github.zennmn.fluentplayer.service.FluentNativeAudioBridge { *; }
 -keep class com.dokar.quickjs.** { *; }
 -keep class io.github.zennmn.fluentplayer.service.ScriptSourceSandboxService { *; }
+-keep class io.github.zennmn.fluentplayer.widget.FluentMusicWidgetProvider { *; }
+-keep class io.github.zennmn.fluentplayer.widget.FluentMusicDarkWidgetProvider { *; }
 
 # Compose / Microsoft Fluent UI / Haze / BlurView / Media3
 -keep class com.microsoft.fluentui.** { *; }

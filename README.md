@@ -10,7 +10,19 @@
 - **网易云音乐接入**：支持推荐首页（每日推荐、心动模式、排行榜、歌单分栏）、扫码/Cookie 登录、完整歌单分页加载、**无痕模式**（匿名通道、不写缓存与进度）以及**共享 VIP 模式**（听歌记录/收藏与音源取链分离）。
 - **ViPER4Android 实时调音**：通过 Media3 `AudioSink` PCM `AudioProcessor` 实现 10 段 IIR 均衡器、ViPER Bass / Clarity、声场与差分环绕、电子管 6N1J、混响、Cure Tech+、AGC 与 FET 软限幅，内置多组预设与 Fluent 调音界面。
 - **三种播放页排版**：支持经典 Fluent、歌词集成（样式 2）与大封面极简（样式 3），底栏控制高度一致且支持自定义按钮与沉浸式透明风格。
-- **GitHub Releases 自动更新**：支持启动静默检查、设置页手动检查、更新日志弹窗、可选下载加速通道（直连 / `ghfast.top` / `ghproxy.net` / 自定义前缀）、带进度条的应用内 APK 下载与 `FileProvider` 安装。
+- **GitHub Releases 自动更新**：默认关闭启动自动检查（可按需开启），支持设置页手动检查、HTTPS 白名单重定向防护、`SHA-256:` 校验与签名不一致迁移备份引导。
+- **FluentLyric 2.0 日用化能力**：
+  - 统一正式签名（V2/V3）+ R8 代码压缩与资源收缩；
+  - Android Keystore AES-256/GCM Cookie 加密存储、自建 `ncm-server` HTTPS + 局域网显式授权、日志自动脱敏；
+  - `MusicSource` 能力抽象与 **QuickJS 隔离进程脚本音源**（兼容 LX 自定义音源与 MusicFree CommonJS，SHA-256 + 域名白名单 + 防试听时长校验）；
+  - 本地 MediaStore 扫描、文件夹视图、`audio/*` 外部打开、同目录 `.ttml/.lrc` 自动匹配与网易云深链；
+  - P1 原生音频加固（`nativeWrite` 越界校验、无锁 `flush`、AAudio `deviceId` 与三次插值重采样、Float Biquad + Soft-clip + TPDF Dither、Gapless / 等功率交叉淡化）；
+  - 状态栏/桌面歌词供数（Flyme / ColorOS / SuperLyric / Lyricon，全部默认关闭）、双变体桌面小组件、Android Auto 浏览树、TalkBack 焦点行朗读与中英双语资源。
+
+## 文档索引
+
+- [音源插件规范（docs/source-plugin-spec.md）](docs/source-plugin-spec.md)
+- [构建、签名与 CI 发布指南（docs/building.md）](docs/building.md)
 
 ## 下载与更新
 

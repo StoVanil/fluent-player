@@ -44,8 +44,9 @@ android {
         applicationId = "io.github.zennmn.fluentplayer"
         minSdk = 26
         targetSdk = 35
-        versionCode = 19
-        versionName = "1.12.0"
+        versionCode = 20
+        versionName = "2.0.0"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "GITHUB_REPO", "\"StoVanil/fluent-player\"")
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64")
@@ -132,4 +133,6 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.1")
 
     testImplementation("junit:junit:4.13.2")
+    androidTestImplementation("androidx.test.ext:junit:1.2.1")
+    androidTestImplementation("androidx.test:runner:1.6.2")
 }

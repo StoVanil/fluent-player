@@ -1,0 +1,22 @@
+name: 功能建议
+description: 为 FluentLyric 提交新功能或体验改进想法
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: 你希望解决什么问题或新增什么功能？
+    validations:
+      required: true
+  - type: textarea
+    id: design
+    attributes:
+      label: 预期交互（请保持 Fluent 2 设计语言）
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: 确认事项
+      options:
+        - label: 我已检索过现有 Issue 确认无重复建议
+          required: true

@@ -27,6 +27,8 @@ import io.github.zennmn.fluentplayer.core.runCatchingCancellable
 import io.github.zennmn.fluentplayer.core.serializeLyricSourcePriority
 import io.github.zennmn.fluentplayer.service.AudioOutputPipeline
 import io.github.zennmn.fluentplayer.service.PlaybackSessionHost
+import io.github.zennmn.fluentplayer.service.StatusBarLyricBridge
+import io.github.zennmn.fluentplayer.service.StatusBarLyricConfig
 import io.github.zennmn.fluentplayer.ui.components.BlurPipeline
 import io.github.zennmn.fluentplayer.ui.components.CardRevealOrigin
 import io.github.zennmn.fluentplayer.core.HomeFeatureCard
@@ -208,6 +210,7 @@ data class PlayerUiState(
     val ncmTrustLanServer: Boolean = false,
     val showFirstLaunchMigrationPrompt: Boolean = false,
     val scriptSources: List<ScriptSourceRecord> = emptyList(),
+    val statusBarLyricConfig: StatusBarLyricConfig = StatusBarLyricConfig(),
     val ncmAudioQuality: NcmAudioQuality = NcmAudioQuality.EXHIGH,
     val ncmSearchResults: List<NcmSong> = emptyList(),
     val ncmSearchType: NcmSearchType = NcmSearchType.SONG,
@@ -360,6 +363,12 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             ncmTrustLanServer = ncmClient.trustLanServer,
             showFirstLaunchMigrationPrompt = DataMigrationBackupManager.shouldShowFirstLaunchPrompt(application, ncmClient),
             scriptSources = scriptSourceStore.loadAll(),
+            statusBarLyricConfig = StatusBarLyricConfig(
+                flymeEnabled = prefs.getBoolean("status_lyric_flyme", false),
+                colorOsEnabled = prefs.getBoolean("status_lyric_coloros", false),
+                superLyricEnabled = prefs.getBoolean("status_lyric_superlyric", false),
+                lyriconEnabled = prefs.getBoolean("status_lyric_lyricon", false),
+            ),
             ncmAudioQuality = NcmAudioQuality.entries.firstOrNull {
                 it.level == prefs.getString("ncm_quality", NcmAudioQuality.EXHIGH.level)
             } ?: NcmAudioQuality.EXHIGH,
@@ -391,6 +400,18 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             _uiState.update { it.copy(isPlaying = isPlaying) }
             lyricsView?.syncPlayback(player.currentPosition.coerceAtLeast(0L), isPlaying)
+            val tr = _uiState.value.queue.currentTrack
+            if (tr != null) {
+                PlaybackSessionHost.refreshWidgetsIfAttached(
+                    title = tr.displayTitle,
+                    artist = tr.displayArtist,
+                    isPlaying = isPlaying,
+                    artworkBytes = PlaybackSessionHost.getCachedArtworkForMedia(tr.id),
+                )
+            }
+            if (!isPlaying) {
+                StatusBarLyricBridge.clearAll(getApplication())
+            }
         }
 
         override fun onPlaybackStateChanged(playbackState: Int) {
@@ -625,6 +646,21 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             loadedTrackId = loadedTrackId,
             accountScopeTag = currentAccountScopeTag(),
         )
+        PlaybackSessionHost.syncedLocalLibrary = st.localLibrary
+        PlaybackSessionHost.syncedFavoriteTracks = st.localFavorites.map { song ->
+            TrackItem(
+                id = "ncm:${song.id}",
+                uriString = "",
+                ncmSongId = song.id,
+                artworkUrl = song.artworkUrl,
+                metadata = AudioMetadata(
+                    title = song.name,
+                    artist = song.artists,
+                    album = song.album,
+                    durationMs = song.durationMs,
+                ),
+            )
+        }
     }
 
     private fun handleTrackEnded() {
@@ -2902,6 +2938,34 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         if (pipeline == AudioOutputPipeline.AAUDIO) {
             swapAudioPipeline(pipeline, enabled)
         }
+    }
+
+    fun updateStatusBarLyricConfig(transform: (StatusBarLyricConfig) -> StatusBarLyricConfig) {
+        val next = transform(_uiState.value.statusBarLyricConfig)
+        prefs.edit()
+            .putBoolean("status_lyric_flyme", next.flymeEnabled)
+            .putBoolean("status_lyric_coloros", next.colorOsEnabled)
+            .putBoolean("status_lyric_superlyric", next.superLyricEnabled)
+            .putBoolean("status_lyric_lyricon", next.lyriconEnabled)
+            .apply()
+        _uiState.update { it.copy(statusBarLyricConfig = next) }
+        if (!next.anyEnabled()) {
+            StatusBarLyricBridge.clearAll(getApplication())
+        }
+    }
+
+    fun onActiveLyricLineChanged(text: String, translation: String?) {
+        val st = _uiState.value
+        if (!st.statusBarLyricConfig.anyEnabled()) return
+        StatusBarLyricBridge.dispatchLyric(
+            context = getApplication(),
+            config = st.statusBarLyricConfig,
+            lyric = text,
+            translation = translation,
+            positionMs = st.positionMs,
+            durationMs = st.durationMs,
+            isPlaying = st.isPlaying,
+        )
     }
 
     fun setGaplessEnabled(enabled: Boolean) {

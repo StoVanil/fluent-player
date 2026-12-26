@@ -47,6 +47,8 @@ OTHER DEALINGS IN THE SOFTWARE.
 - Jetpack Compose, AndroidX Core, Lifecycle, Activity Compose, and Media3 ExoPlayer / Session (`Apache-2.0`).
 - [chrisbanes/haze](https://github.com/chrisbanes/haze) (`1.7.2`) — background blur / Acrylic effects (`Apache-2.0`).
 - [google/budoux](https://github.com/google/budoux) (`0.10.5`) — CJK semantic line-breaking model (`Apache-2.0`).
+- [compose-miuix-ui/miuix](https://github.com/compose-miuix-ui/miuix) — OS3 AGSL flow aurora shader and presets adapted in `MiuixFlowBackground.kt` (`Apache-2.0`).
+- [dokar3/quickjs-kt](https://github.com/dokar3/quickjs-kt) (`1.1.3`) — Kotlin/Android QuickJS runtime for isolated plugin script execution (`Apache-2.0`; underlying QuickJS engine `MIT`).
 
 ## Algorithm & Protocol References
 

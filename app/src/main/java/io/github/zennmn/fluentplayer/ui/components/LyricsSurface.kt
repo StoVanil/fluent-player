@@ -128,6 +128,9 @@ fun LyricsSurface(
                 lyricsView.edgeBlurHideEnabled = !lightweightMode
                 lyricsView.onSingleTap = onSingleTapLyrics
                 lyricsView.onUserScrollStateChanged = onUserScrollLyrics
+                lyricsView.onFocusLineChanged = { _, primary, trans ->
+                    viewModel.onActiveLyricLineChanged(primary, trans)
+                }
                 lyricsView.onLyricLineLongPress = if (onCopyLyricLine != null) {
                     { _, primary, translation ->
                         if (primary.isNotBlank()) {

@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">FluentLyric</string>
+    <string name="demo_title">Morning Sweep Demo</string>
+    <string name="demo_artist">LyricKt Demo Synth</string>
+    <string name="demo_album">Bundled Word-by-Word TTML Demo</string>
+
+    <!-- Navigation -->
+    <string name="nav_library">Library</string>
+    <string name="nav_netease">NetEase</string>
+    <string name="nav_settings">Settings</string>
+
+    <!-- Playback controls & a11y -->
+    <string name="action_play">Play</string>
+    <string name="action_pause">Pause</string>
+    <string name="action_play_pause">Play or pause</string>
+    <string name="action_previous">Previous track</string>
+    <string name="action_next">Next track</string>
+    <string name="action_queue">Playback queue</string>
+
+    <!-- Desktop widgets -->
+    <string name="widget_light_label">FluentLyric (Light)</string>
+    <string name="widget_light_desc">Fluent light card widget with cover art, title and playback controls</string>
+    <string name="widget_dark_label">FluentLyric (Dark Compact)</string>
+    <string name="widget_dark_desc">Compact dark Fluent playback widget for dark wallpapers</string>
+    <string name="widget_idle_hint">Tap to open and play</string>
+    <string name="widget_cover_desc">Current track album artwork</string>
+
+    <!-- Status-bar lyrics -->
+    <string name="status_lyric_title">Status Bar / Desktop Lyrics Output</string>
+    <string name="status_lyric_subtitle">Broadcast the active lyric line to external lyric providers (all off by default)</string>
+    <string name="status_lyric_flyme">Flyme Status Bar Lyric</string>
+    <string name="status_lyric_coloros">ColorOS Status Bar Lyric</string>
+    <string name="status_lyric_superlyric">SuperLyric Protocol</string>
+    <string name="status_lyric_lyricon">Lyricon Provider Protocol</string>
+
+    <!-- Backup & Migration -->
+    <string name="migration_title">Migration Backup</string>
+    <string name="migration_export">Export backup zip</string>
+    <string name="migration_import">Import backup zip</string>
+</resources>

@@ -942,6 +942,52 @@ private fun LyricsCategorySection(
             }
         }
 
+        FluentCard(modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    FluentText("状态栏 / 桌面歌词供数", style = FluentTheme.typography.bodyStrong, color = colors.textPrimary)
+                    FluentText(
+                        text = "向外部状态栏歌词插件广播当前焦点歌词行（全部默认关闭）",
+                        style = FluentTheme.typography.caption,
+                        color = colors.textSecondary,
+                    )
+                }
+                FluentDivider()
+                SwitchSettingRow(
+                    title = "Flyme 状态栏歌词",
+                    subtitle = "通过通知 ticker 标志输出当前歌词",
+                    checked = state.statusBarLyricConfig.flymeEnabled,
+                    onCheckedChange = { on -> viewModel.updateStatusBarLyricConfig { it.copy(flymeEnabled = on) } },
+                )
+                FluentDivider()
+                SwitchSettingRow(
+                    title = "ColorOS 状态栏歌词",
+                    subtitle = "发送 com.oplus.melody 歌词更新广播",
+                    checked = state.statusBarLyricConfig.colorOsEnabled,
+                    onCheckedChange = { on -> viewModel.updateStatusBarLyricConfig { it.copy(colorOsEnabled = on) } },
+                )
+                FluentDivider()
+                SwitchSettingRow(
+                    title = "SuperLyric 协议",
+                    subtitle = "发送 com.hchen.superlyric 歌词数据广播",
+                    checked = state.statusBarLyricConfig.superLyricEnabled,
+                    onCheckedChange = { on -> viewModel.updateStatusBarLyricConfig { it.copy(superLyricEnabled = on) } },
+                )
+                FluentDivider()
+                SwitchSettingRow(
+                    title = "Lyricon Provider 协议",
+                    subtitle = "发送 io.github.proify.lyricon 歌词更新广播",
+                    checked = state.statusBarLyricConfig.lyriconEnabled,
+                    onCheckedChange = { on -> viewModel.updateStatusBarLyricConfig { it.copy(lyriconEnabled = on) } },
+                )
+            }
+        }
+
         // Folia online matching & enhancement
         FluentCard(modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.fillMaxWidth()) {

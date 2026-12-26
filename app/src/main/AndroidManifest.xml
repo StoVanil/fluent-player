@@ -63,15 +63,44 @@
             android:taskAffinity=""
             android:theme="@style/Theme.FluentPlayer" />
 
+        <meta-data
+            android:name="com.google.android.gms.car.application"
+            android:resource="@xml/automotive_app_desc" />
+
         <service
             android:name=".service.PlaybackService"
             android:exported="true"
             android:foregroundServiceType="mediaPlayback">
             <intent-filter>
+                <action android:name="androidx.media3.session.MediaLibraryService" />
                 <action android:name="androidx.media3.session.MediaSessionService" />
                 <action android:name="android.media.browse.MediaBrowserService" />
             </intent-filter>
         </service>
+
+        <receiver
+            android:name=".widget.FluentMusicWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_light_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_fluent_music_info" />
+        </receiver>
+
+        <receiver
+            android:name=".widget.FluentMusicDarkWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_dark_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_fluent_music_dark_info" />
+        </receiver>
 
         <provider
             android:name="androidx.core.content.FileProvider"

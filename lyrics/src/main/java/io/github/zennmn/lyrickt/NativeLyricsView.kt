@@ -418,6 +418,7 @@ open class NativeLyricsView @JvmOverloads constructor(
     var onSingleTap: (() -> Unit)? = null
     var onUserScroll: (() -> Unit)? = null
     var onUserScrollStateChanged: ((isScrolling: Boolean) -> Unit)? = null
+    var onFocusLineChanged: ((lineIndex: Int, text: String, translation: String?) -> Unit)? = null
 
     private var pendingSingleTapLineId = NO_ID
     private var pendingSingleTapAtMs = 0L
@@ -1077,6 +1078,22 @@ open class NativeLyricsView @JvmOverloads constructor(
         if (!inGap && (viewportTarget != null || browsePromotion != null || floor != null)) overlapFocusFloor = line
         installedFocus = id
         installedFocusPosition = target
+        if (focusChanged && !inGap) {
+            val activeLine = document?.lines?.getOrNull(line)
+            val primaryText = activeLine?.main?.text.orEmpty().trim()
+            val transText = activeLine?.main?.translation?.takeIf { it.isNotBlank() }
+            if (primaryText.isNotEmpty()) {
+                onFocusLineChanged?.invoke(line, primaryText, transText)
+                val am = context.getSystemService(android.content.Context.ACCESSIBILITY_SERVICE) as? android.view.accessibility.AccessibilityManager
+                if (!browsing && am?.isEnabled == true) {
+                    accessibilityLiveRegion = ACCESSIBILITY_LIVE_REGION_POLITE
+                    val spoken = if (transText != null) "$primaryText, $transText" else primaryText
+                    contentDescription = spoken
+                    @Suppress("DEPRECATION")
+                    announceForAccessibility(spoken)
+                }
+            }
+        }
         val targetView = if (first) null else attachedRowAt(target)
         if (useMove) {
             // A distant seek or offscreen browse return may replace the entire laid-out window.

@@ -31,12 +31,19 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.session.LibraryResult
+import androidx.media3.session.MediaLibraryService
 import androidx.media3.session.MediaSession
+import com.google.common.collect.ImmutableList
+import com.google.common.util.concurrent.Futures
+import com.google.common.util.concurrent.ListenableFuture
 import io.github.zennmn.fluentplayer.MainActivity
 import io.github.zennmn.fluentplayer.core.CrashLogStore
 import io.github.zennmn.fluentplayer.core.PlaybackQueueState
 import io.github.zennmn.fluentplayer.core.RepeatMode
+import io.github.zennmn.fluentplayer.core.TrackItem
 import io.github.zennmn.fluentplayer.core.dsp.ViperDspConfig
+import io.github.zennmn.fluentplayer.widget.FluentMusicWidgetProvider
 import io.github.zennmn.fluentplayer.core.runCatchingCancellable
 import io.github.zennmn.fluentplayer.core.ncm.NcmAudioQuality
 import io.github.zennmn.fluentplayer.core.ncm.NcmClient
@@ -119,7 +126,26 @@ object PlaybackSessionHost {
     private var forwardingPlayer: QueueForwardingPlayer? = null
 
     @Volatile
-    private var mediaSession: MediaSession? = null
+    private var mediaSession: MediaLibraryService.MediaLibrarySession? = null
+
+    @Volatile
+    private var libraryServiceRef: MediaLibraryService? = null
+
+    @Volatile
+    var syncedLocalLibrary: List<TrackItem> = emptyList()
+
+    @Volatile
+    var syncedFavoriteTracks: List<TrackItem> = emptyList()
+
+    fun attachLibraryService(service: MediaLibraryService) {
+        libraryServiceRef = service
+    }
+
+    fun detachLibraryService(service: MediaLibraryService) {
+        if (libraryServiceRef === service) {
+            libraryServiceRef = null
+        }
+    }
 
     @Volatile
     private var pendingArtworkMediaId: String? = null
@@ -266,7 +292,7 @@ object PlaybackSessionHost {
         synchronized(this) {
             exoPlayer = created
             forwardingPlayer = QueueForwardingPlayer(created)
-            getOrCreateSession(appCtx)
+            libraryServiceRef?.let { getOrCreateSession(it) }
         }
         if (oldItem != null) {
             created.setMediaItem(oldItem)
@@ -816,7 +842,7 @@ object PlaybackSessionHost {
         }
     }
 
-    fun getOrCreateSession(context: Context): MediaSession {
+    fun getOrCreateSession(context: Context): MediaLibraryService.MediaLibrarySession {
         mediaSession?.let { return it }
         synchronized(this) {
             mediaSession?.let { return it }
@@ -834,11 +860,131 @@ object PlaybackSessionHost {
                 launchIntent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             )
-            val created = MediaSession.Builder(appCtx, wrapper)
+            val callback = object : MediaLibraryService.MediaLibrarySession.Callback {
+                override fun onGetLibraryRoot(
+                    session: MediaLibraryService.MediaLibrarySession,
+                    browser: MediaSession.ControllerInfo,
+                    params: MediaLibraryService.LibraryParams?,
+                ): ListenableFuture<LibraryResult<MediaItem>> {
+                    val root = AutomotiveBrowseTree.rootNode().toMediaItem()
+                    return Futures.immediateFuture(LibraryResult.ofItem(root, params))
+                }
+
+                override fun onGetChildren(
+                    session: MediaLibraryService.MediaLibrarySession,
+                    browser: MediaSession.ControllerInfo,
+                    parentId: String,
+                    page: Int,
+                    pageSize: Int,
+                    params: MediaLibraryService.LibraryParams?,
+                ): ListenableFuture<LibraryResult<ImmutableList<MediaItem>>> {
+                    val items = AutomotiveBrowseTree.childrenOf(
+                        parentId = parentId,
+                        queueTracks = syncedQueue.items,
+                        localTracks = syncedLocalLibrary,
+                        favoriteTracks = syncedFavoriteTracks,
+                    ).map { it.toMediaItem() }
+                    return Futures.immediateFuture(LibraryResult.ofItemList(ImmutableList.copyOf(items), params))
+                }
+
+                override fun onGetItem(
+                    session: MediaLibraryService.MediaLibrarySession,
+                    browser: MediaSession.ControllerInfo,
+                    mediaId: String,
+                ): ListenableFuture<LibraryResult<MediaItem>> {
+                    val node = AutomotiveBrowseTree.findItem(
+                        mediaId = mediaId,
+                        queueTracks = syncedQueue.items,
+                        localTracks = syncedLocalLibrary,
+                        favoriteTracks = syncedFavoriteTracks,
+                    ) ?: return Futures.immediateFuture(LibraryResult.ofError(LibraryResult.RESULT_ERROR_BAD_VALUE))
+                    return Futures.immediateFuture(LibraryResult.ofItem(node.toMediaItem(), null))
+                }
+
+                override fun onAddMediaItems(
+                    mediaSession: MediaSession,
+                    controller: MediaSession.ControllerInfo,
+                    mediaItems: MutableList<MediaItem>,
+                ): ListenableFuture<MutableList<MediaItem>> {
+                    val resolved = mediaItems.mapNotNull { requested ->
+                        val node = AutomotiveBrowseTree.findItem(
+                            requested.mediaId,
+                            syncedQueue.items,
+                            syncedLocalLibrary,
+                            syncedFavoriteTracks,
+                        )
+                        val uri = node?.uriString?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                        requested.buildUpon().setUri(uri).build()
+                    }.toMutableList()
+                    return Futures.immediateFuture(resolved)
+                }
+            }
+            val serviceHost = (context as? MediaLibraryService) ?: libraryServiceRef
+                ?: throw IllegalStateException("MediaLibraryService not attached")
+            val created = MediaLibraryService.MediaLibrarySession.Builder(
+                serviceHost,
+                wrapper,
+                callback,
+            )
                 .setSessionActivity(pendingIntent)
                 .build()
             mediaSession = created
             return created
+        }
+    }
+
+    private fun BrowseNode.toMediaItem(): MediaItem {
+        val meta = MediaMetadata.Builder()
+            .setTitle(title)
+            .setArtist(subtitle.ifBlank { null })
+            .setIsBrowsable(isBrowsable)
+            .setIsPlayable(isPlayable)
+            .setMediaType(if (isBrowsable) MediaMetadata.MEDIA_TYPE_FOLDER_MIXED else MediaMetadata.MEDIA_TYPE_MUSIC)
+            .apply {
+                artworkUrl?.takeIf { it.isNotBlank() }?.let { url ->
+                    runCatching { Uri.parse(url) }.getOrNull()?.let { setArtworkUri(it) }
+                }
+            }
+            .build()
+        return MediaItem.Builder()
+            .setMediaId(mediaId)
+            .setMediaMetadata(meta)
+            .apply {
+                uriString?.takeIf { it.isNotBlank() }?.let { setUri(it) }
+            }
+            .build()
+    }
+
+    fun isCurrentlyPlaying(): Boolean = exoPlayer?.isPlaying == true
+
+    fun togglePlayPauseFromWidget() {
+        mainHandler.post {
+            val p = exoPlayer ?: return@post
+            if (p.isPlaying) {
+                p.pause()
+            } else {
+                p.playWhenReady = true
+                p.play()
+            }
+        }
+    }
+
+    fun skipNextFromWidget(context: Context) {
+        val cb = onSkipNext
+        if (cb != null) mainHandler.post(cb)
+        else mainHandler.post { handleBackgroundSkip(context.applicationContext, forward = true) }
+    }
+
+    fun skipPreviousFromWidget(context: Context) {
+        val cb = onSkipPrevious
+        if (cb != null) mainHandler.post(cb)
+        else mainHandler.post { handleBackgroundSkip(context.applicationContext, forward = false) }
+    }
+
+    fun refreshWidgetsIfAttached(title: String, artist: String, isPlaying: Boolean, artworkBytes: ByteArray?) {
+        val ctx = appContextRef ?: return
+        runCatching {
+            FluentMusicWidgetProvider.updateAllWidgets(ctx, title, artist, isPlaying, artworkBytes)
         }
     }
 

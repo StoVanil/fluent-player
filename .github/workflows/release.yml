@@ -80,8 +80,8 @@ jobs:
           echo "=== APK & DEX Sizes ==="
           echo "APK_BYTES=${APK_BYTES}"
           echo "DEX_UNCOMPRESSED_BYTES=${DEX_BYTES}"
-          echo "=== Native Audio Libraries ==="
-          SO_LIST=$(unzip -l "${ASSET_NAME}" | grep "libfluent_audio.so")
+          echo "=== Native Libraries ==="
+          SO_LIST=$(unzip -l "${ASSET_NAME}" | grep -E "libfluent_audio\.so|libquickjs\.so")
           echo "${SO_LIST}"
 
           cat > release_body.md <<EOF
@@ -96,7 +96,7 @@ jobs:
           ${CERT_OUT}
           \`\`\`
 
-          ### 原生音频库
+          ### 原生库（音频引擎 / QuickJS 沙箱）
           \`\`\`text
           ${SO_LIST}
           \`\`\`

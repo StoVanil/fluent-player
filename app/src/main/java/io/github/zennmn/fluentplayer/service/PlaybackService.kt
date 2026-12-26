@@ -6,30 +6,31 @@ import android.content.Intent
 import android.os.Build
 import androidx.annotation.OptIn
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.session.MediaLibraryService
 import androidx.media3.session.MediaSession
-import androidx.media3.session.MediaSessionService
 import io.github.zennmn.fluentplayer.core.CrashLogStore
 
 /**
- * Foreground Media3 MediaSessionService for Android media notification, lock screen
- * controls, headset/Bluetooth media keys, and background playback compliance.
+ * Foreground Media3 [MediaLibraryService] for Android media notification, lock screen
+ * controls, headset/Bluetooth media keys, Android Auto browse tree, and background compliance.
  */
 @OptIn(UnstableApi::class)
-class PlaybackService : MediaSessionService() {
-    private var session: MediaSession? = null
+class PlaybackService : MediaLibraryService() {
+    private var session: MediaLibrarySession? = null
 
     override fun onCreate() {
         super.onCreate()
         setListener(
-            object : MediaSessionService.Listener {
+            object : Listener {
                 override fun onForegroundServiceStartNotAllowedException() {
                     CrashLogStore.recordError(
                         "PlaybackService",
-                        "MediaSessionService blocked from starting foreground service in background",
+                        "MediaLibraryService blocked from starting foreground service in background",
                     )
                 }
             },
         )
+        PlaybackSessionHost.attachLibraryService(this)
         PlaybackSessionHost.registerSleepTimerReceiver(this)
         session = PlaybackSessionHost.getOrCreateSession(this)
     }
@@ -54,7 +55,7 @@ class PlaybackService : MediaSessionService() {
         }
     }
 
-    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? {
+    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaLibrarySession? {
         return session ?: PlaybackSessionHost.getOrCreateSession(this).also { session = it }
     }
 
@@ -67,6 +68,7 @@ class PlaybackService : MediaSessionService() {
 
     override fun onDestroy() {
         PlaybackSessionHost.unregisterSleepTimerReceiver(this)
+        PlaybackSessionHost.detachLibraryService(this)
         session = null
         PlaybackSessionHost.releaseSessionOnly()
         super.onDestroy()

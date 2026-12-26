@@ -1,0 +1,43 @@
+name: Bug 反馈
+description: 报告 FluentLyric 的闪退、播放异常或界面问题
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: input
+    id: version
+    attributes:
+      label: 应用版本
+      placeholder: 例如 v2.0.0 (20)
+    validations:
+      required: true
+  - type: input
+    id: device
+    attributes:
+      label: 设备型号与 Android 版本
+      placeholder: 例如 Pixel 8 / Android 15 (API 35)
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: 问题模块
+      options:
+        - 播放 / 音频管线 / ViPER DSP
+        - 歌词渲染 / 状态栏歌词
+        - 网易云 / 脚本音源
+        - 更新 / 签名迁移备份
+        - 界面 / 动效 / 无障碍
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: 复现步骤与现象描述
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: 诊断日志（设置 → 关于与更新 → 复制日志）
+      description: 落盘日志已自动脱敏 URL query 与 Cookie
+      render: text

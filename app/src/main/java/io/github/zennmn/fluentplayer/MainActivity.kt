@@ -410,11 +410,14 @@ private fun FluentPlayerApp(
                 else -> ""
             }
         }
-        val navItems = remember {
+        val navLibraryLabel = context.getString(R.string.nav_library)
+        val navNeteaseLabel = context.getString(R.string.nav_netease)
+        val navSettingsLabel = context.getString(R.string.nav_settings)
+        val navItems = remember(navLibraryLabel, navNeteaseLabel, navSettingsLabel) {
             listOf(
-                FluentNavItem("曲库", FluentIcons.Library),
-                FluentNavItem("网易云", FluentIcons.MusicNote),
-                FluentNavItem("设置", FluentIcons.Settings),
+                FluentNavItem(navLibraryLabel, FluentIcons.Library),
+                FluentNavItem(navNeteaseLabel, FluentIcons.MusicNote),
+                FluentNavItem(navSettingsLabel, FluentIcons.Settings),
             )
         }
 
