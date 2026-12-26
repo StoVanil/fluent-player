@@ -1,19 +1,27 @@
 package io.github.zennmn.fluentplayer.service
 
+import android.app.AlarmManager
 import android.app.PendingIntent
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.graphics.Bitmap
 import android.net.Uri
+import android.net.wifi.WifiManager
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
+import android.os.SystemClock
 import androidx.annotation.OptIn
+import androidx.core.content.ContextCompat
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
@@ -25,6 +33,7 @@ import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.MediaSession
 import io.github.zennmn.fluentplayer.MainActivity
+import io.github.zennmn.fluentplayer.core.CrashLogStore
 import io.github.zennmn.fluentplayer.core.PlaybackQueueState
 import io.github.zennmn.fluentplayer.core.RepeatMode
 import io.github.zennmn.fluentplayer.core.runCatchingCancellable
@@ -40,6 +49,16 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.io.ByteArrayOutputStream
+import java.io.IOException
+import java.net.UnknownHostException
+
+/**
+ * Pure helper computing remaining sleep timer milliseconds from monotonic elapsed realtime.
+ */
+fun computeRemainingSleepTimerMs(deadlineElapsedMs: Long, nowElapsedMs: Long): Long {
+    if (deadlineElapsedMs <= 0L) return 0L
+    return (deadlineElapsedMs - nowElapsedMs).coerceAtLeast(0L)
+}
 
 /**
  * Application-scoped Media3 playback & MediaSession host so playback, audio focus,
@@ -48,6 +67,8 @@ import java.io.ByteArrayOutputStream
  */
 @OptIn(UnstableApi::class)
 object PlaybackSessionHost {
+    private const val ACTION_SLEEP_TIMER_FIRED = "io.github.zennmn.fluentplayer.ACTION_SLEEP_TIMER_FIRED"
+    private const val SLEEP_TIMER_REQUEST_CODE = 0x51EE
     private val mainHandler = Handler(Looper.getMainLooper())
     val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     val urlPrefetchCache = NcmUrlPrefetchCache()
@@ -75,7 +96,33 @@ object PlaybackSessionHost {
     private var transitionWakeLock: PowerManager.WakeLock? = null
 
     @Volatile
+    private var transitionWifiLock: WifiManager.WifiLock? = null
+
+    @Volatile
     private var backgroundAdvanceJob: Job? = null
+
+    @Volatile
+    private var upcomingPrefetchJob: Job? = null
+
+    @Volatile
+    private var sleepTimerMonitorJob: Job? = null
+
+    @Volatile
+    private var sleepTimerReceiverRegistered: Boolean = false
+
+    @Volatile
+    private var backgroundConsecutiveFailures: Int = 0
+
+    @Volatile
+    private var lastBackgroundErrorTrackId: String? = null
+
+    @Volatile
+    var sleepTimerDeadlineElapsedMs: Long = 0L
+        private set
+
+    @Volatile
+    var sleepTimerStopAfterCurrent: Boolean = false
+        private set
 
     @Volatile
     var isTransitioning: Boolean = false
@@ -108,6 +155,15 @@ object PlaybackSessionHost {
 
     @Volatile
     var onSkipPrevious: (() -> Unit)? = null
+
+    @Volatile
+    var onExternalQueueChanged: ((PlaybackQueueState, String) -> Unit)? = null
+
+    @Volatile
+    var onSleepTimerChanged: ((remainingMs: Long, stopAfterCurrent: Boolean) -> Unit)? = null
+
+    @Volatile
+    var onSleepTimerTriggered: ((String) -> Unit)? = null
 
     @Volatile
     var hasQueueNavigation: (() -> Boolean) = { syncedQueue.items.size > 1 }
@@ -245,12 +301,40 @@ object PlaybackSessionHost {
         created.addListener(
             object : Player.Listener {
                 override fun onPlaybackStateChanged(playbackState: Int) {
-                    if (playbackState == Player.STATE_ENDED) {
+                    if (playbackState == Player.STATE_READY) {
+                        backgroundConsecutiveFailures = 0
+                    } else if (playbackState == Player.STATE_ENDED) {
                         val handler = onTrackEnded
                         if (handler != null) {
                             handler.invoke()
                         } else {
                             handleBackgroundAutoAdvance(appCtx)
+                        }
+                    }
+                }
+
+                override fun onPlayerError(error: PlaybackException) {
+                    if (onTrackEnded != null) return
+                    val activeTrack = syncedQueue.currentTrack
+                    CrashLogStore.recordError(
+                        "PlaybackHost",
+                        "Background ExoPlayer error: ${error.errorCodeName} track=${activeTrack?.displayTitle.orEmpty()}",
+                        error,
+                    )
+                    val songId = activeTrack?.ncmSongId
+                    if (activeTrack != null && songId != null) {
+                        urlPrefetchCache.invalidate(songId)
+                        if (lastBackgroundErrorTrackId != activeTrack.id) {
+                            lastBackgroundErrorTrackId = activeTrack.id
+                            playBackgroundIndex(appCtx, syncedQueue.currentIndex.coerceAtLeast(0))
+                            return
+                        }
+                    }
+                    if (backgroundConsecutiveFailures < 3 && syncedQueue.items.size > 1) {
+                        backgroundConsecutiveFailures++
+                        val nextIdx = syncedQueue.nextIndex(autoAdvance = true)
+                        if (nextIdx >= 0) {
+                            playBackgroundIndex(appCtx, nextIdx)
                         }
                     }
                 }
@@ -275,19 +359,40 @@ object PlaybackSessionHost {
 
     fun hasActiveQueueSnapshot(): Boolean = syncedQueue.items.isNotEmpty() && syncedLoadedTrackId != null
 
-    fun acquireTransitionWakeLock(context: Context, timeoutMs: Long = 20_000L) {
+    fun acquireTransitionWakeLock(context: Context, timeoutMs: Long = 30_000L) {
         synchronized(this) {
             runCatching {
-                val pm = context.applicationContext.getSystemService(Context.POWER_SERVICE) as? PowerManager
-                    ?: return
-                val wl = transitionWakeLock ?: pm.newWakeLock(
-                    PowerManager.PARTIAL_WAKE_LOCK,
-                    "fluentplayer:TrackTransition",
-                ).apply {
-                    setReferenceCounted(false)
-                    transitionWakeLock = this
+                val appCtx = context.applicationContext
+                val pm = appCtx.getSystemService(Context.POWER_SERVICE) as? PowerManager
+                if (pm != null) {
+                    val wl = transitionWakeLock ?: pm.newWakeLock(
+                        PowerManager.PARTIAL_WAKE_LOCK,
+                        "fluentplayer:TrackTransition",
+                    ).apply {
+                        setReferenceCounted(false)
+                        transitionWakeLock = this
+                    }
+                    wl.acquire(timeoutMs)
                 }
-                wl.acquire(timeoutMs)
+                val wm = appCtx.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+                if (wm != null) {
+                    @Suppress("DEPRECATION")
+                    val wifiMode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        WifiManager.WIFI_MODE_FULL_LOW_LATENCY
+                    } else {
+                        WifiManager.WIFI_MODE_FULL_HIGH_PERF
+                    }
+                    val wifiLock = transitionWifiLock ?: wm.createWifiLock(
+                        wifiMode,
+                        "fluentplayer:TrackTransitionWifi",
+                    ).apply {
+                        setReferenceCounted(false)
+                        transitionWifiLock = this
+                    }
+                    if (!wifiLock.isHeld) {
+                        wifiLock.acquire()
+                    }
+                }
             }
         }
     }
@@ -299,6 +404,184 @@ object PlaybackSessionHost {
                 if (wl != null && wl.isHeld) {
                     wl.release()
                 }
+            }
+            runCatching {
+                val wifiLock = transitionWifiLock
+                if (wifiLock != null && wifiLock.isHeld) {
+                    wifiLock.release()
+                }
+            }
+        }
+    }
+
+    private val sleepTimerReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action == ACTION_SLEEP_TIMER_FIRED) {
+                triggerSleepTimerNow("定时关闭时间到，已停止播放")
+            }
+        }
+    }
+
+    private fun sleepTimerPendingIntent(context: Context): PendingIntent {
+        val intent = Intent(ACTION_SLEEP_TIMER_FIRED).setPackage(context.packageName)
+        return PendingIntent.getBroadcast(
+            context.applicationContext,
+            SLEEP_TIMER_REQUEST_CODE,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+    }
+
+    fun registerSleepTimerReceiver(service: Context) {
+        if (sleepTimerReceiverRegistered) return
+        val filter = IntentFilter(ACTION_SLEEP_TIMER_FIRED)
+        runCatching {
+            ContextCompat.registerReceiver(
+                service,
+                sleepTimerReceiver,
+                filter,
+                ContextCompat.RECEIVER_NOT_EXPORTED,
+            )
+            sleepTimerReceiverRegistered = true
+        }.onFailure { err ->
+            CrashLogStore.recordError("SleepTimer", "Failed to register sleep timer receiver", err)
+        }
+    }
+
+    fun unregisterSleepTimerReceiver(service: Context) {
+        if (!sleepTimerReceiverRegistered) return
+        runCatching {
+            service.unregisterReceiver(sleepTimerReceiver)
+        }
+        sleepTimerReceiverRegistered = false
+    }
+
+    fun currentSleepTimerRemainingMs(): Long =
+        computeRemainingSleepTimerMs(sleepTimerDeadlineElapsedMs, SystemClock.elapsedRealtime())
+
+    fun startSleepTimer(context: Context, minutes: Int) {
+        val appCtx = context.applicationContext
+        val safeMin = minutes.coerceIn(1, 240)
+        val deadline = SystemClock.elapsedRealtime() + safeMin * 60_000L
+        sleepTimerStopAfterCurrent = false
+        sleepTimerDeadlineElapsedMs = deadline
+        val am = appCtx.getSystemService(Context.ALARM_SERVICE) as? AlarmManager
+        val pi = sleepTimerPendingIntent(appCtx)
+        runCatching {
+            am?.cancel(pi)
+            am?.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, deadline, pi)
+        }.onFailure { err ->
+            CrashLogStore.recordError("SleepTimer", "Failed to schedule AlarmManager sleep timer", err)
+        }
+        startSleepTimerMonitor()
+        notifySleepTimerChanged()
+    }
+
+    fun setSleepTimerStopAfterCurrent(context: Context, enabled: Boolean) {
+        val appCtx = context.applicationContext
+        sleepTimerStopAfterCurrent = enabled
+        if (enabled) {
+            sleepTimerDeadlineElapsedMs = 0L
+            sleepTimerMonitorJob?.cancel()
+            sleepTimerMonitorJob = null
+            val am = appCtx.getSystemService(Context.ALARM_SERVICE) as? AlarmManager
+            runCatching { am?.cancel(sleepTimerPendingIntent(appCtx)) }
+        }
+        notifySleepTimerChanged()
+    }
+
+    fun cancelSleepTimer(context: Context) {
+        val appCtx = context.applicationContext
+        sleepTimerDeadlineElapsedMs = 0L
+        sleepTimerStopAfterCurrent = false
+        sleepTimerMonitorJob?.cancel()
+        sleepTimerMonitorJob = null
+        val am = appCtx.getSystemService(Context.ALARM_SERVICE) as? AlarmManager
+        runCatching { am?.cancel(sleepTimerPendingIntent(appCtx)) }
+        notifySleepTimerChanged()
+    }
+
+    private fun startSleepTimerMonitor() {
+        sleepTimerMonitorJob?.cancel()
+        sleepTimerMonitorJob = serviceScope.launch {
+            while (isActive && sleepTimerDeadlineElapsedMs > 0L) {
+                val rem = currentSleepTimerRemainingMs()
+                if (rem <= 0L) {
+                    triggerSleepTimerNow("定时关闭时间到，已停止播放")
+                    break
+                }
+                notifySleepTimerChanged()
+                delay(1_000L)
+            }
+        }
+    }
+
+    private fun triggerSleepTimerNow(message: String) {
+        mainHandler.post {
+            val hadTimer = sleepTimerDeadlineElapsedMs > 0L || sleepTimerStopAfterCurrent
+            if (!hadTimer) return@post
+            sleepTimerDeadlineElapsedMs = 0L
+            sleepTimerStopAfterCurrent = false
+            sleepTimerMonitorJob?.cancel()
+            sleepTimerMonitorJob = null
+            appContextRef?.let { ctx ->
+                val am = ctx.getSystemService(Context.ALARM_SERVICE) as? AlarmManager
+                runCatching { am?.cancel(sleepTimerPendingIntent(ctx)) }
+            }
+            exoPlayer?.let { p ->
+                p.playWhenReady = false
+                p.pause()
+            }
+            notifySleepTimerChanged()
+            onSleepTimerTriggered?.invoke(message)
+        }
+    }
+
+    private fun notifySleepTimerChanged() {
+        val rem = currentSleepTimerRemainingMs()
+        val stopAfter = sleepTimerStopAfterCurrent
+        mainHandler.post { onSleepTimerChanged?.invoke(rem, stopAfter) }
+    }
+
+    fun prefetchUpcomingNcmUrls(context: Context, maxAhead: Int = 2) {
+        val appCtx = context.applicationContext
+        val q = syncedQueue
+        if (q.items.size <= 1 || q.repeatMode == RepeatMode.ONE) return
+        val targets = ArrayList<io.github.zennmn.fluentplayer.core.TrackItem>()
+        var cursor = q.currentIndex
+        repeat(maxAhead.coerceIn(1, 3)) {
+            val nextIdx = if (q.repeatMode == RepeatMode.SHUFFLE) {
+                q.nextIndex(autoAdvance = true)
+            } else {
+                if (cursor < 0) -1 else (cursor + 1).mod(q.items.size)
+            }
+            if (nextIdx in q.items.indices && nextIdx != q.currentIndex) {
+                val tr = q.items[nextIdx]
+                if (tr.ncmSongId != null && targets.none { it.ncmSongId == tr.ncmSongId }) {
+                    targets.add(tr)
+                }
+                cursor = nextIdx
+            }
+        }
+        if (targets.isEmpty()) return
+        val quality = syncedNcmQuality
+        val scopeTag = syncedAccountScopeTag
+        upcomingPrefetchJob?.cancel()
+        upcomingPrefetchJob = serviceScope.launch {
+            val client = NcmClient(appCtx)
+            for (tr in targets) {
+                if (!isActive) break
+                val sid = tr.ncmSongId ?: continue
+                if (urlPrefetchCache.getValid(sid, quality, scopeTag) != null) continue
+                runCatchingCancellable { client.getSongUrl(sid, quality) }
+                    .onSuccess { res ->
+                        if (res != null && res.url.isNotBlank()) {
+                            urlPrefetchCache.put(sid, quality, scopeTag, res)
+                        }
+                    }
+                    .onFailure { err ->
+                        CrashLogStore.recordError("Prefetch", "Prefetch failed songId=$sid (${tr.displayTitle})", err)
+                    }
             }
         }
     }
@@ -318,6 +601,10 @@ object PlaybackSessionHost {
 
     private fun handleBackgroundAutoAdvance(appCtx: Context) {
         val player = exoPlayer ?: return
+        if (sleepTimerStopAfterCurrent) {
+            triggerSleepTimerNow("定时关闭：本曲已播完，已停止播放")
+            return
+        }
         val q = syncedQueue
         val nextIdx = q.nextIndex(autoAdvance = true)
         if (nextIdx >= 0 && q.items.size > 1) {
@@ -380,6 +667,8 @@ object PlaybackSessionHost {
             player.setPlaybackSpeed(syncedPlaybackSpeed)
             player.playWhenReady = true
             player.play()
+            mainHandler.post { onExternalQueueChanged?.invoke(nextQueue, track.id) }
+            prefetchUpcomingNcmUrls(appCtx, maxAhead = 2)
             return
         }
 
@@ -398,6 +687,8 @@ object PlaybackSessionHost {
             player.setPlaybackSpeed(syncedPlaybackSpeed)
             player.playWhenReady = true
             player.play()
+            mainHandler.post { onExternalQueueChanged?.invoke(nextQueue, track.id) }
+            prefetchUpcomingNcmUrls(appCtx, maxAhead = 2)
             return
         }
 
@@ -409,23 +700,53 @@ object PlaybackSessionHost {
             artworkBytes = artBytes,
             artworkUri = track.artworkUrl,
         )
+        mainHandler.post { onExternalQueueChanged?.invoke(nextQueue, track.id) }
         isTransitioning = true
         acquireTransitionWakeLock(appCtx)
         backgroundAdvanceJob = serviceScope.launch {
             try {
                 val client = NcmClient(appCtx)
                 var resolved: NcmSongUrl? = null
-                val delays = longArrayOf(0L, 600L, 1_500L)
+                var lastError: Throwable? = null
+                val delays = longArrayOf(0L, 800L, 2_000L, 4_000L)
                 for (waitMs in delays) {
                     if (!isActive || syncedLoadedTrackId != track.id) return@launch
                     if (waitMs > 0L) delay(waitMs)
-                    val attempt = runCatchingCancellable { client.getSongUrl(songId, quality) }.getOrNull()
-                    if (attempt != null && attempt.url.isNotBlank()) {
-                        resolved = attempt
-                        break
+                    val attempt = runCatchingCancellable { client.getSongUrl(songId, quality) }
+                    if (attempt.isSuccess) {
+                        val candidate = attempt.getOrNull()
+                        if (candidate != null && candidate.url.isNotBlank()) {
+                            resolved = candidate
+                            break
+                        }
+                    } else {
+                        lastError = attempt.exceptionOrNull()
+                        CrashLogStore.recordError(
+                            "BackgroundNcm",
+                            "getSongUrl attempt failed for ${track.displayTitle} (id=$songId, wait=${waitMs}ms)",
+                            lastError,
+                        )
                     }
                 }
-                if (!isActive || syncedLoadedTrackId != track.id || resolved == null) return@launch
+                if (!isActive || syncedLoadedTrackId != track.id) return@launch
+                if (resolved == null) {
+                    val isNetworkErr = lastError is UnknownHostException || lastError is IOException
+                    CrashLogStore.recordError(
+                        "BackgroundNcm",
+                        "All attempts failed for ${track.displayTitle} (id=$songId, network=$isNetworkErr)",
+                        lastError,
+                    )
+                    if (!isNetworkErr && backgroundConsecutiveFailures < 3 && syncedQueue.items.size > 1) {
+                        backgroundConsecutiveFailures++
+                        val fallbackNext = syncedQueue.nextIndex(autoAdvance = true)
+                        if (fallbackNext >= 0) {
+                            playBackgroundIndex(appCtx, fallbackNext)
+                        }
+                    }
+                    return@launch
+                }
+                backgroundConsecutiveFailures = 0
+                urlPrefetchCache.put(songId, quality, scopeTag, resolved)
                 val item = MediaItem.Builder()
                     .setUri(resolved.url)
                     .setMediaId(track.id)
@@ -436,6 +757,8 @@ object PlaybackSessionHost {
                 player.setPlaybackSpeed(syncedPlaybackSpeed)
                 player.playWhenReady = true
                 player.play()
+                mainHandler.post { onExternalQueueChanged?.invoke(syncedQueue, track.id) }
+                prefetchUpcomingNcmUrls(appCtx, maxAhead = 2)
             } finally {
                 if (syncedLoadedTrackId == track.id) {
                     isTransitioning = false

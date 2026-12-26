@@ -62,6 +62,7 @@ import io.github.zennmn.fluentplayer.ui.components.FluentCard
 import io.github.zennmn.fluentplayer.ui.components.FluentIcon
 import io.github.zennmn.fluentplayer.ui.components.FluentStandardButton
 import io.github.zennmn.fluentplayer.ui.components.FluentSubtleIconButton
+import io.github.zennmn.fluentplayer.ui.components.FluentSwipeSongRow
 import io.github.zennmn.fluentplayer.ui.components.FluentText
 import io.github.zennmn.fluentplayer.ui.components.FluentTextField
 import io.github.zennmn.fluentplayer.ui.components.LocalMotionCurvePreset
@@ -88,6 +89,7 @@ fun LibraryScreen(
     onSelectTrack: (String) -> Unit,
     onOpenTrackTags: (String) -> Unit,
     onRemoveTrack: (String) -> Unit,
+    onPlayNext: (TrackItem) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val colors = FluentTheme.colors
@@ -269,12 +271,14 @@ fun LibraryScreen(
                             key = { _, item -> item.id },
                             contentType = { _, _ -> "track_row" },
                         ) { index, track ->
-                            FluentTrackRow(
-                                track = track,
-                                isCurrent = track.id == currentTrackId,
-                                onClick = { onSelectTrack(track.id) },
-                                onOpenTags = { onOpenTrackTags(track.id) },
-                                onRemove = { onRemoveTrack(track.id) },
+                            FluentSwipeSongRow(
+                                itemKey = track.id,
+                                canSwipeRight = track.id != currentTrackId,
+                                rightLabel = "下一首播放",
+                                onSwipeRight = { onPlayNext(track) },
+                                canSwipeLeft = true,
+                                leftLabel = "移除",
+                                onSwipeLeft = { onRemoveTrack(track.id) },
                                 modifier = Modifier
                                     .animateItem()
                                     .fluentCardReveal(
@@ -285,7 +289,15 @@ fun LibraryScreen(
                                         revealedKeys = revealedKeys,
                                         scrollSpeedDpPerSec = velocity.scrollSpeedDpPerSec,
                                     ),
-                            )
+                            ) {
+                                FluentTrackRow(
+                                    track = track,
+                                    isCurrent = track.id == currentTrackId,
+                                    onClick = { onSelectTrack(track.id) },
+                                    onOpenTags = { onOpenTrackTags(track.id) },
+                                    onRemove = { onRemoveTrack(track.id) },
+                                )
+                            }
                         }
                     }
                 }

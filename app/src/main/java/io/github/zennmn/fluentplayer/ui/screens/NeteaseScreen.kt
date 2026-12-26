@@ -77,6 +77,7 @@ import io.github.zennmn.fluentplayer.ui.components.FluentIcon
 import io.github.zennmn.fluentplayer.ui.components.FluentPivotTabs
 import io.github.zennmn.fluentplayer.ui.components.FluentStandardButton
 import io.github.zennmn.fluentplayer.ui.components.FluentSubtleIconButton
+import io.github.zennmn.fluentplayer.ui.components.FluentSwipeSongRow
 import io.github.zennmn.fluentplayer.ui.components.FluentText
 import io.github.zennmn.fluentplayer.ui.components.FluentTextField
 import io.github.zennmn.fluentplayer.ui.components.LocalMotionCurvePreset
@@ -110,6 +111,7 @@ fun NeteaseScreen(
     val density = LocalDensity.current
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var headerHeightPx by remember { mutableIntStateOf(0) }
+    var playlistLocateSignal by remember { mutableIntStateOf(0) }
     val ncmHazeState = rememberHazeState()
 
     val hPad = if (windowInfo.isWide) 20.dp else 16.dp
@@ -220,6 +222,11 @@ fun NeteaseScreen(
                     )
                 }
             } else {
+                val leftSwipeLabel = when (activePlaylist.id) {
+                    LocalAccountStore.LOCAL_FAVORITES_PLAYLIST_ID -> "取消收藏"
+                    LocalAccountStore.LOCAL_HISTORY_PLAYLIST_ID -> "删除记录"
+                    else -> "移出"
+                }
                 NcmSongList(
                     songs = state.ncmPlaylistTracks,
                     favoriteIds = favoriteIds,
@@ -229,10 +236,20 @@ fun NeteaseScreen(
                     revealOrigin = state.cardRevealOrigin,
                     contentPadding = PaddingValues(start = hPad, end = hPad, top = headerTopPad, bottom = listBottomPad),
                     viewModel = viewModel,
+                    listKey = activePlaylist.id,
+                    autoLocateCurrent = true,
+                    locateSignal = playlistLocateSignal,
                     onPlay = { song ->
-                        viewModel.playNcmSongList(state.ncmPlaylistTracks, state.ncmPlaylistTracks.indexOf(song).coerceAtLeast(0))
+                        viewModel.playNcmSongList(
+                            state.ncmPlaylistTracks,
+                            state.ncmPlaylistTracks.indexOf(song).coerceAtLeast(0),
+                            sourcePlaylistId = activePlaylist.id,
+                        )
                         onSongStarted()
                     },
+                    onPlayNext = { song -> viewModel.playNcmSongNext(song) },
+                    leftSwipeLabel = leftSwipeLabel,
+                    onSwipeRemove = { song -> viewModel.removeSongFromCurrentPlaylistView(song) },
                     onToggleFavorite = { song -> viewModel.toggleLocalFavorite(song) },
                     onEnqueue = { song -> viewModel.enqueueNcmSong(song) },
                     modifier = Modifier.fillMaxSize(),
@@ -304,6 +321,9 @@ fun NeteaseScreen(
                                         viewModel.playNcmSong(song, autoPlay = true)
                                         onSongStarted()
                                     },
+                                    onPlayNext = { song -> viewModel.playNcmSongNext(song) },
+                                    leftSwipeLabel = "移除",
+                                    onSwipeRemove = { song -> viewModel.removeSongFromCurrentPlaylistView(song) },
                                     onToggleFavorite = { song -> viewModel.toggleLocalFavorite(song) },
                                     onEnqueue = { song -> viewModel.enqueueNcmSong(song) },
                                     modifier = Modifier.fillMaxSize(),
@@ -665,6 +685,19 @@ fun NeteaseScreen(
                             size = 34.dp,
                             iconSize = 17.dp,
                         )
+                        val currentNcmSongId = state.queue.currentTrack?.ncmSongId
+                        if (currentNcmSongId != null && state.ncmPlaylistTracks.any { it.id == currentNcmSongId }) {
+                            FluentStandardButton(
+                                onClick = { playlistLocateSignal++ },
+                                contentPadding = PaddingValues(horizontal = 9.dp, vertical = 7.dp),
+                            ) {
+                                FluentText(
+                                    text = "定位",
+                                    style = FluentTheme.typography.caption,
+                                    color = colors.accent,
+                                )
+                            }
+                        }
                         if (headerPlaylist.id == LocalAccountStore.LOCAL_HISTORY_PLAYLIST_ID && state.ncmPlaylistTracks.isNotEmpty()) {
                             FluentStandardButton(
                                 onClick = { viewModel.clearLocalHistory() },
@@ -680,7 +713,7 @@ fun NeteaseScreen(
                         if (state.ncmPlaylistTracks.isNotEmpty()) {
                             FluentAccentButton(
                                 onClick = {
-                                    viewModel.playNcmSongList(state.ncmPlaylistTracks, 0)
+                                    viewModel.playNcmSongList(state.ncmPlaylistTracks, 0, sourcePlaylistId = headerPlaylist.id)
                                     onSongStarted()
                                 },
                                 contentPadding = PaddingValues(horizontal = 11.dp, vertical = 7.dp),
@@ -861,7 +894,13 @@ private fun NcmSongList(
     revealOrigin: CardRevealOrigin,
     contentPadding: PaddingValues,
     viewModel: PlayerViewModel,
+    listKey: Any = Unit,
+    autoLocateCurrent: Boolean = false,
+    locateSignal: Int = 0,
     onPlay: (NcmSong) -> Unit,
+    onPlayNext: (NcmSong) -> Unit = {},
+    leftSwipeLabel: String = "移除",
+    onSwipeRemove: ((NcmSong) -> Unit)? = null,
     onToggleFavorite: (NcmSong) -> Unit,
     onEnqueue: (NcmSong) -> Unit,
     modifier: Modifier = Modifier,
@@ -870,6 +909,22 @@ private fun NcmSongList(
         val gridState = rememberLazyGridState()
         val velocity = rememberGridScrollVelocity(gridState)
         val revealedKeys = remember(columns, revealOrigin) { mutableSetOf<Any>() }
+        var autoLocated by remember(listKey) { mutableStateOf(false) }
+        LaunchedEffect(listKey, songs.size, currentNcmId) {
+            if (autoLocateCurrent && !autoLocated && currentNcmId != null) {
+                val idx = songs.indexOfFirst { it.id == currentNcmId }
+                if (idx >= 0) {
+                    autoLocated = true
+                    gridState.scrollToItem((idx - 2).coerceAtLeast(0))
+                }
+            }
+        }
+        LaunchedEffect(locateSignal) {
+            if (locateSignal > 0 && currentNcmId != null) {
+                val idx = songs.indexOfFirst { it.id == currentNcmId }
+                if (idx >= 0) gridState.animateScrollToItem((idx - 2).coerceAtLeast(0))
+            }
+        }
         LazyVerticalGrid(
             columns = GridCells.Fixed(columns),
             state = gridState,
@@ -913,6 +968,22 @@ private fun NcmSongList(
         val listState = rememberLazyListState()
         val velocity = rememberListScrollVelocity(listState)
         val revealedKeys = remember(revealOrigin) { mutableSetOf<Any>() }
+        var autoLocated by remember(listKey) { mutableStateOf(false) }
+        LaunchedEffect(listKey, songs.size, currentNcmId) {
+            if (autoLocateCurrent && !autoLocated && currentNcmId != null) {
+                val idx = songs.indexOfFirst { it.id == currentNcmId }
+                if (idx >= 0) {
+                    autoLocated = true
+                    listState.scrollToItem((idx - 2).coerceAtLeast(0))
+                }
+            }
+        }
+        LaunchedEffect(locateSignal) {
+            if (locateSignal > 0 && currentNcmId != null) {
+                val idx = songs.indexOfFirst { it.id == currentNcmId }
+                if (idx >= 0) listState.animateScrollToItem((idx - 2).coerceAtLeast(0))
+            }
+        }
         LazyColumn(
             state = listState,
             modifier = modifier.fillMaxWidth(),
@@ -920,19 +991,29 @@ private fun NcmSongList(
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             itemsIndexed(songs, key = { _, it -> it.id }, contentType = { _, _ -> "ncm_song_row" }) { index, song ->
-                NcmSongRow(
-                    song = song,
-                    isCurrent = song.id == currentNcmId,
-                    isFavorite = song.id in favoriteIds,
-                    viewModel = viewModel,
-                    lowResArtwork = velocity.isFastScrolling,
-                    onClick = { onPlay(song) },
-                    onToggleFavorite = { onToggleFavorite(song) },
-                    onEnqueue = { onEnqueue(song) },
+                FluentSwipeSongRow(
+                    itemKey = song.id,
+                    canSwipeRight = true,
+                    rightLabel = "下一首播放",
+                    onSwipeRight = { onPlayNext(song) },
+                    canSwipeLeft = onSwipeRemove != null,
+                    leftLabel = leftSwipeLabel,
+                    onSwipeLeft = onSwipeRemove?.let { cb -> { cb(song) } },
                     modifier = Modifier
                         .animateItem()
                         .fluentCardReveal(song.id, index, 1, revealOrigin, revealedKeys = revealedKeys, scrollSpeedDpPerSec = velocity.scrollSpeedDpPerSec),
-                )
+                ) {
+                    NcmSongRow(
+                        song = song,
+                        isCurrent = song.id == currentNcmId,
+                        isFavorite = song.id in favoriteIds,
+                        viewModel = viewModel,
+                        lowResArtwork = velocity.isFastScrolling,
+                        onClick = { onPlay(song) },
+                        onToggleFavorite = { onToggleFavorite(song) },
+                        onEnqueue = { onEnqueue(song) },
+                    )
+                }
             }
         }
     }

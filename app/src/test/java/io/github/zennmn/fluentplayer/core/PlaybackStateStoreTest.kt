@@ -34,4 +34,14 @@ class PlaybackStateStoreTest {
         assertEquals(200, endTrimmed.size)
         assertEquals("t-495", endTrimmed[endIdx].id)
     }
+
+    @Test
+    fun trimQueueForPersistence_preservesThousandTrackPlaylistByDefault() {
+        val items = (0 until 1200).map { track(it) }
+        val q = PlaybackQueueState(items = items, currentIndex = 845)
+        val (trimmed, newIdx) = trimQueueForPersistence(q)
+        assertEquals(1200, trimmed.size)
+        assertEquals(845, newIdx)
+        assertEquals("t-845", trimmed[newIdx].id)
+    }
 }

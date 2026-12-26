@@ -1,8 +1,10 @@
 package io.github.zennmn.fluentplayer.core.ncm
 
 import android.content.Context
+import io.github.zennmn.fluentplayer.core.CrashLogStore
 import io.github.zennmn.fluentplayer.core.runCatchingCancellable
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -527,6 +529,7 @@ class NcmClient(context: Context) {
             if (parsed != null) return@withContext parsed
             lastReason = extractErrorReason(res.body)
         }
+        CrashLogStore.recordError("NcmApi", "getSongUrl failed songId=$songId quality=${quality.level}: $lastReason")
         throw IllegalStateException(lastReason)
     }
 
@@ -798,18 +801,42 @@ class NcmClient(context: Context) {
         if (totalExpected == 0) return@withContext emptyList()
 
         val accumulated = ArrayList<NcmSong>(totalExpected)
-        for (chunk in chunks) {
+        val chunkBackoffs = longArrayOf(0L, 500L, 1_200L)
+        for ((chunkIdx, chunk) in chunks.withIndex()) {
             val cJson = buildJsonArray {
                 chunk.forEach { tid ->
                     add(buildJsonObject { put("id", tid) })
                 }
             }.toString()
-            val songsRes = directPost(
-                uri = "/api/v3/song/detail",
-                data = buildJsonObject { put("c", cJson) },
-                mode = CryptoMode.EAPI,
-            )
-            val songsArr = songsRes.body["songs"]?.jsonArray ?: continue
+            var songsArr: JsonArray? = null
+            var lastChunkError: Throwable? = null
+            for (waitMs in chunkBackoffs) {
+                if (waitMs > 0L) delay(waitMs)
+                val attempt = runCatchingCancellable {
+                    directPost(
+                        uri = "/api/v3/song/detail",
+                        data = buildJsonObject { put("c", cJson) },
+                        mode = CryptoMode.EAPI,
+                    )
+                }
+                if (attempt.isSuccess) {
+                    val arr = attempt.getOrNull()?.body?.get("songs")?.jsonArray
+                    if (arr != null && arr.isNotEmpty()) {
+                        songsArr = arr
+                        break
+                    }
+                } else {
+                    lastChunkError = attempt.exceptionOrNull()
+                }
+            }
+            if (songsArr == null) {
+                CrashLogStore.recordError(
+                    "NcmPlaylist",
+                    "Failed loading chunk $chunkIdx/${chunks.size} (size=${chunk.size}) for playlistId=$playlistId",
+                    lastChunkError,
+                )
+                continue
+            }
             val byId = parseSongsArray(songsArr).associateBy { it.id }
             for (tid in chunk) {
                 byId[tid]?.let { accumulated.add(it) }

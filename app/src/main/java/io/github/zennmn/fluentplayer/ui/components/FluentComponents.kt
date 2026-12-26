@@ -84,11 +84,14 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
@@ -181,7 +184,7 @@ fun FluentText(
 }
 
 /**
- * Single-line marquee text with smooth DST_IN horizontal edge fade when content scrolls.
+ * Single-line marquee text with smooth DST_IN horizontal edge fade only when content overflows.
  */
 @Composable
 fun FadingMarqueeText(
@@ -193,40 +196,64 @@ fun FadingMarqueeText(
 ) {
     val density = LocalDensity.current
     val fadePx = with(density) { fadeWidth.toPx() }
-    Box(
-        modifier = modifier
-            .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
-            .drawWithContent {
-                drawContent()
-                val w = size.width
-                if (w > fadePx * 2f) {
-                    val leftEnd = (fadePx / w).coerceIn(0f, 0.2f)
-                    val rightStart = 1f - leftEnd
-                    drawRect(
-                        brush = Brush.horizontalGradient(
-                            colorStops = arrayOf(
-                                0f to Color.Transparent,
-                                leftEnd * 0.35f to Color.Black.copy(alpha = 0.28f),
-                                leftEnd to Color.Black,
-                                rightStart to Color.Black,
-                                (1f - leftEnd * 0.35f) to Color.Black.copy(alpha = 0.28f),
-                                1f to Color.Transparent,
-                            ),
-                        ),
-                        blendMode = BlendMode.DstIn,
-                    )
-                }
-            },
-    ) {
-        BasicText(
+    val textMeasurer = rememberTextMeasurer()
+    val measuredWidthPx = remember(text, style) {
+        textMeasurer.measure(
             text = text,
-            modifier = Modifier
-                .fillMaxWidth()
-                .basicMarquee(iterations = Int.MAX_VALUE),
-            style = style.copy(color = color),
+            style = style,
             maxLines = 1,
             softWrap = false,
-        )
+        ).size.width
+    }
+    BoxWithConstraints(modifier = modifier) {
+        val containerWidthPx = with(density) { maxWidth.toPx() }
+        val overflows = containerWidthPx > 0f && measuredWidthPx > containerWidthPx + 1f
+        if (overflows) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
+                    .drawWithContent {
+                        drawContent()
+                        val w = size.width
+                        if (w > fadePx * 2f) {
+                            val leftEnd = (fadePx / w).coerceIn(0f, 0.2f)
+                            val rightStart = 1f - leftEnd
+                            drawRect(
+                                brush = Brush.horizontalGradient(
+                                    colorStops = arrayOf(
+                                        0f to Color.Transparent,
+                                        leftEnd * 0.35f to Color.Black.copy(alpha = 0.28f),
+                                        leftEnd to Color.Black,
+                                        rightStart to Color.Black,
+                                        (1f - leftEnd * 0.35f) to Color.Black.copy(alpha = 0.28f),
+                                        1f to Color.Transparent,
+                                    ),
+                                ),
+                                blendMode = BlendMode.DstIn,
+                            )
+                        }
+                    },
+            ) {
+                BasicText(
+                    text = text,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .basicMarquee(iterations = Int.MAX_VALUE),
+                    style = style.copy(color = color),
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            }
+        } else {
+            BasicText(
+                text = text,
+                modifier = Modifier.fillMaxWidth(),
+                style = style.copy(color = color),
+                maxLines = 1,
+                softWrap = false,
+            )
+        }
     }
 }
 
@@ -1371,6 +1398,176 @@ fun FluentDialog(
             ) {
                 actions()
             }
+        }
+    }
+}
+
+/**
+ * Reusable single-song horizontal swipe container:
+ * - Swipe right past threshold -> triggers `onSwipeRight` (default: 下一首播放)
+ * - Swipe left past threshold -> triggers `onSwipeLeft` (default: 删除)
+ */
+@Composable
+fun FluentSwipeSongRow(
+    itemKey: Any,
+    canSwipeRight: Boolean = true,
+    rightLabel: String = "下一首播放",
+    onSwipeRight: (() -> Unit)? = null,
+    canSwipeLeft: Boolean = true,
+    leftLabel: String = "删除",
+    onSwipeLeft: (() -> Unit)? = null,
+    enabled: Boolean = true,
+    cornerRadius: Dp = FluentTheme.shapes.cardRadius,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit,
+) {
+    val colors = FluentTheme.colors
+    val density = LocalDensity.current
+    val haptic = LocalHapticFeedback.current
+    val scope = rememberCoroutineScope()
+    val thresholdPx = with(density) { 72.dp.toPx() }
+    val maxOffsetPx = with(density) { 104.dp.toPx() }
+    val offsetX = remember(itemKey) { Animatable(0f) }
+    var triggeredRightHaptic by remember(itemKey) { mutableStateOf(false) }
+    var triggeredLeftHaptic by remember(itemKey) { mutableStateOf(false) }
+    val latestRight by rememberUpdatedState(onSwipeRight)
+    val latestLeft by rememberUpdatedState(onSwipeLeft)
+    val allowRight = enabled && canSwipeRight && onSwipeRight != null
+    val allowLeft = enabled && canSwipeLeft && onSwipeLeft != null
+    val shape = RoundedCornerShape(cornerRadius)
+
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(shape),
+    ) {
+        val dx = offsetX.value
+        if (dx > 2f && allowRight) {
+            val progress = (dx / thresholdPx).coerceIn(0f, 1f)
+            val iconScale = 0.8f + 0.28f * progress
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .background(colors.accent.copy(alpha = 0.16f + 0.68f * progress), shape)
+                    .padding(horizontal = 16.dp),
+                contentAlignment = Alignment.CenterStart,
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    FluentIcon(
+                        imageVector = FluentIcons.SkipNext,
+                        contentDescription = null,
+                        tint = if (progress >= 0.99f) colors.onAccent else colors.accent,
+                        modifier = Modifier
+                            .size(18.dp)
+                            .graphicsLayer { scaleX = iconScale; scaleY = iconScale },
+                    )
+                    FluentText(
+                        text = rightLabel,
+                        style = FluentTheme.typography.caption,
+                        color = if (progress >= 0.99f) colors.onAccent else colors.accent,
+                        maxLines = 1,
+                    )
+                }
+            }
+        } else if (dx < -2f && allowLeft) {
+            val progress = (-dx / thresholdPx).coerceIn(0f, 1f)
+            val iconScale = 0.8f + 0.28f * progress
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .background(colors.danger.copy(alpha = 0.16f + 0.68f * progress), shape)
+                    .padding(horizontal = 16.dp),
+                contentAlignment = Alignment.CenterEnd,
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    FluentText(
+                        text = leftLabel,
+                        style = FluentTheme.typography.caption,
+                        color = if (progress >= 0.99f) Color.White else colors.danger,
+                        maxLines = 1,
+                    )
+                    FluentIcon(
+                        imageVector = FluentIcons.Close,
+                        contentDescription = null,
+                        tint = if (progress >= 0.99f) Color.White else colors.danger,
+                        modifier = Modifier
+                            .size(17.dp)
+                            .graphicsLayer { scaleX = iconScale; scaleY = iconScale },
+                    )
+                }
+            }
+        }
+
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .offset { IntOffset(offsetX.value.roundToInt(), 0) }
+                .then(
+                    if (allowRight || allowLeft) {
+                        Modifier.pointerInput(itemKey, allowRight, allowLeft) {
+                            detectHorizontalDragGestures(
+                                onHorizontalDrag = { change, dragAmount ->
+                                    val target = offsetX.value + dragAmount
+                                    if (target > 0f && !allowRight) return@detectHorizontalDragGestures
+                                    if (target < 0f && !allowLeft) return@detectHorizontalDragGestures
+                                    change.consume()
+                                    val clamped = target.coerceIn(
+                                        if (allowLeft) -maxOffsetPx else 0f,
+                                        if (allowRight) maxOffsetPx else 0f,
+                                    )
+                                    if (clamped >= thresholdPx && !triggeredRightHaptic) {
+                                        triggeredRightHaptic = true
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    } else if (clamped < thresholdPx) {
+                                        triggeredRightHaptic = false
+                                    }
+                                    if (clamped <= -thresholdPx && !triggeredLeftHaptic) {
+                                        triggeredLeftHaptic = true
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    } else if (clamped > -thresholdPx) {
+                                        triggeredLeftHaptic = false
+                                    }
+                                    scope.launch { offsetX.snapTo(clamped) }
+                                },
+                                onDragEnd = {
+                                    val finalDx = offsetX.value
+                                    triggeredRightHaptic = false
+                                    triggeredLeftHaptic = false
+                                    scope.launch {
+                                        when {
+                                            allowRight && finalDx >= thresholdPx -> {
+                                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                offsetX.animateTo(0f, tween(200, easing = FluentEasing.Standard))
+                                                latestRight?.invoke()
+                                            }
+                                            allowLeft && finalDx <= -thresholdPx -> {
+                                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                offsetX.animateTo(0f, tween(200, easing = FluentEasing.Standard))
+                                                latestLeft?.invoke()
+                                            }
+                                            else -> {
+                                                offsetX.animateTo(0f, tween(180, easing = FluentEasing.Standard))
+                                            }
+                                        }
+                                    }
+                                },
+                                onDragCancel = {
+                                    triggeredRightHaptic = false
+                                    triggeredLeftHaptic = false
+                                    scope.launch { offsetX.animateTo(0f, tween(180, easing = FluentEasing.Standard)) }
+                                },
+                            )
+                        }
+                    } else Modifier,
+                ),
+        ) {
+            content()
         }
     }
 }

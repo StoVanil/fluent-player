@@ -96,7 +96,7 @@ data class SavedPlaybackSnapshot(
  */
 fun trimQueueForPersistence(
     queue: PlaybackQueueState,
-    maxTracks: Int = 200,
+    maxTracks: Int = 2000,
 ): Pair<List<TrackItem>, Int> {
     val items = queue.items
     if (items.isEmpty()) return emptyList<TrackItem>() to -1
@@ -128,7 +128,7 @@ class PlaybackStateStore(context: Context) {
             clear()
             return
         }
-        val (trimmed, newIndex) = trimQueueForPersistence(queue, maxTracks = 200)
+        val (trimmed, newIndex) = trimQueueForPersistence(queue, maxTracks = 2000)
         runCatching {
             val encoded = buildJsonObject {
                 put("currentIndex", newIndex)

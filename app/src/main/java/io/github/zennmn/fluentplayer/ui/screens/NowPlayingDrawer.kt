@@ -452,12 +452,11 @@ fun NowPlayingDrawer(
                     },
             )
 
-            // Main content area: keep statusBarsPadding only; navigationBarsPadding lives on bottom
-            // controls so hidden Pure Mode extends lyrics right down to the bottom screen edge!
+            // Main content area spans edge-to-edge under the status bar; individual top bars apply
+            // statusBarsPadding() so gradients & pure-mode lyrics flow seamlessly behind the status bar.
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .statusBarsPadding()
                     .displayCutoutPadding(),
             ) {
                 if (isSplit) {
@@ -498,6 +497,7 @@ fun NowPlayingDrawer(
                             Row(
                                 modifier = Modifier
                                     .fillMaxSize()
+                                    .statusBarsPadding()
                                     .padding(top = if (windowInfo.isShortHeight) 48.dp else 56.dp),
                             ) {
                                 Box(
@@ -591,6 +591,7 @@ fun NowPlayingDrawer(
                                 modifier = Modifier
                                     .align(Alignment.TopCenter)
                                     .fillMaxWidth()
+                                    .statusBarsPadding()
                                     .graphicsLayer {
                                         alpha = chromeAlpha
                                         translationY = -topShiftPx * (1f - chromeAlpha)
@@ -952,6 +953,7 @@ fun NowPlayingDrawer(
                                     translationY = -topShiftPx * (1f - chromeAlpha)
                                 }
                                 .pullDownToDismiss(onPullDrag, onPullRelease)
+                                .statusBarsPadding()
                                 .padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 4.dp),
                         ) {
                             Box(
@@ -1950,6 +1952,8 @@ private fun AlbumViewBody(
                 onSwipeNext = { viewModel.skipNext() },
                 onSwipePrevious = { viewModel.skipPrevious() },
                 onTap = onArtworkTap,
+                isFavorited = state.queue.currentTrack?.ncmSongId?.let { it in state.activeFavoriteSongIds } == true,
+                onDoubleTap = { viewModel.toggleCurrentTrackFavoriteFromCover() },
             )
 
             Spacer(Modifier.height(22.dp))

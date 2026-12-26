@@ -10,6 +10,7 @@ import android.os.Bundle
 import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -146,9 +147,24 @@ class MainActivity : ComponentActivity() {
             finish()
             return
         }
-        enableEdgeToEdge()
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.auto(
+                android.graphics.Color.TRANSPARENT,
+                android.graphics.Color.TRANSPARENT,
+            ),
+            navigationBarStyle = SystemBarStyle.auto(
+                android.graphics.Color.TRANSPARENT,
+                android.graphics.Color.TRANSPARENT,
+            ),
+        )
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            window.isStatusBarContrastEnforced = false
             window.isNavigationBarContrastEnforced = false
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            window.attributes = window.attributes.apply {
+                layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
         }
         setContent {
             FluentPlayerApp()
@@ -219,6 +235,27 @@ private fun FluentPlayerApp(viewModel: PlayerViewModel = viewModel()) {
     val settingsCategory = settingsCategoryId?.let { id -> SettingsCategory.entries.firstOrNull { it.id == id } }
     val setSettingsCategory: (SettingsCategory?) -> Unit = { cat -> settingsCategoryId = cat?.id }
     var isPlayerExpanded by rememberSaveable { mutableStateOf(false) }
+    var startDestApplied by rememberSaveable { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) {
+        if (!startDestApplied) {
+            startDestApplied = true
+            val (initTab, initSub, initExpand) = io.github.zennmn.fluentplayer.core.resolveInitialNavigation(
+                dest = state.appStartDestination,
+                lastTab = state.lastVisitedTab,
+                lastNcmSubTab = state.lastVisitedNcmSubTab,
+                hasActiveTrack = state.queue.currentTrack != null,
+            )
+            selectedTab = initTab
+            ncmSubTab = initSub
+            if (initExpand) isPlayerExpanded = true
+        }
+    }
+    LaunchedEffect(selectedTab, ncmSubTab) {
+        if (startDestApplied) {
+            viewModel.recordNavigationPosition(selectedTab, ncmSubTab)
+        }
+    }
     var activePlayerTab by rememberSaveable { mutableIntStateOf(1) } // 0 = 专辑, 1 = 歌词
     var pureMode by rememberSaveable { mutableStateOf(false) }
     var paneExpandedPref by rememberSaveable { mutableStateOf<Boolean?>(null) }
@@ -238,12 +275,14 @@ private fun FluentPlayerApp(viewModel: PlayerViewModel = viewModel()) {
     var showDownloadManageSheet by remember { mutableStateOf(false) }
     var downloadTargetSong by remember { mutableStateOf<NcmSong?>(null) }
 
-    // Save last playback progress whenever app stops / enters background
+    // Save last playback progress on stop and reconcile background track switches on resume
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_STOP) {
-                viewModel.persistPlaybackProgressNow()
+            when (event) {
+                Lifecycle.Event.ON_STOP -> viewModel.persistPlaybackProgressNow()
+                Lifecycle.Event.ON_RESUME -> viewModel.reconcileWithHostIfNeeded()
+                else -> Unit
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -642,6 +681,7 @@ private fun FluentPlayerApp(viewModel: PlayerViewModel = viewModel()) {
                         onMoveUp = { id -> viewModel.moveQueueItemUp(id) },
                         onMoveDown = { id -> viewModel.moveQueueItemDown(id) },
                         onMoveToNext = { id -> viewModel.moveQueueItemToNext(id) },
+                        onMoveItem = { from, to -> viewModel.moveQueueItem(from, to) },
                         onShuffleUpcoming = { viewModel.shuffleQueueUpcoming() },
                         onClearExceptCurrent = { viewModel.clearQueueExceptCurrent() },
                     )
@@ -971,6 +1011,7 @@ private fun MainTabContent(
                 onSelectTrack = onSelectTrack,
                 onOpenTrackTags = onOpenTrackTags,
                 onRemoveTrack = { id -> viewModel.removeLocalTrack(id) },
+                onPlayNext = { track -> viewModel.playLocalTrackNext(track) },
             )
             1 -> NeteaseScreen(
                 state = state,

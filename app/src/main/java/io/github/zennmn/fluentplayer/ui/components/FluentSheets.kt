@@ -12,6 +12,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -21,6 +23,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -30,9 +34,12 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -42,12 +49,19 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
+import kotlinx.coroutines.launch
 import io.github.zennmn.fluentplayer.BuildConfig
 import io.github.zennmn.fluentplayer.core.AudioMetadata
 import io.github.zennmn.fluentplayer.core.OnlineLyricCandidate
@@ -73,18 +87,48 @@ fun FluentQueueSheet(
     onMoveUp: (String) -> Unit = {},
     onMoveDown: (String) -> Unit = {},
     onMoveToNext: (String) -> Unit = {},
+    onMoveItem: (fromIndex: Int, toIndex: Int) -> Unit = { _, _ -> },
     onShuffleUpcoming: () -> Unit = {},
     onClearExceptCurrent: () -> Unit = {},
 ) {
     val colors = FluentTheme.colors
+    val scope = rememberCoroutineScope()
+    val haptic = LocalHapticFeedback.current
+    val density = LocalDensity.current
+    val listState = rememberLazyListState()
+    var draggingIndex by remember { mutableStateOf<Int?>(null) }
+    var draggingDeltaY by remember { mutableFloatStateOf(0f) }
+    val latestOnMoveItem by rememberUpdatedState(onMoveItem)
+    val latestQueueSize by rememberUpdatedState(queue.items.size)
+    val edgeThresholdPx = with(density) { 56.dp.toPx() }
+    val autoScrollStepPx = with(density) { 10.dp.toPx() }
+
+    LaunchedEffect(visible) {
+        if (visible && queue.currentIndex in queue.items.indices) {
+            listState.scrollToItem((queue.currentIndex - 2).coerceAtLeast(0))
+        }
+    }
+
     FluentBottomSheet(
         visible = visible,
         onDismiss = onDismiss,
         title = "播放队列",
-        subtitle = "共 ${queue.items.size} 首曲目",
+        subtitle = "共 ${queue.items.size} 首 · 长按拖动排序 · 右滑下一首 / 左滑移除",
         headerAction = if (queue.items.isNotEmpty()) {
             {
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (queue.currentIndex in queue.items.indices) {
+                        FluentStandardButton(
+                            onClick = {
+                                scope.launch {
+                                    listState.animateScrollToItem((queue.currentIndex - 2).coerceAtLeast(0))
+                                }
+                            },
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 5.dp),
+                        ) {
+                            FluentText("定位", style = FluentTheme.typography.caption, color = colors.accent)
+                        }
+                    }
                     if (queue.items.size > 2) {
                         FluentStandardButton(
                             onClick = onShuffleUpcoming,
@@ -127,134 +171,218 @@ fun FluentQueueSheet(
         } else {
             val currentId = queue.currentTrack?.id
             LazyColumn(
+                state = listState,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .weight(1f, fill = false),
+                    .weight(1f, fill = false)
+                    .pointerInput(listState, latestQueueSize) {
+                        detectDragGesturesAfterLongPress(
+                            onDragStart = { offset ->
+                                val hit = listState.layoutInfo.visibleItemsInfo.firstOrNull { info ->
+                                    offset.y.toInt() in info.offset..(info.offset + info.size)
+                                }
+                                if (hit != null && hit.index in 0 until latestQueueSize) {
+                                    draggingIndex = hit.index
+                                    draggingDeltaY = 0f
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                }
+                            },
+                            onDrag = { change, dragAmount ->
+                                val curIdx = draggingIndex ?: return@detectDragGesturesAfterLongPress
+                                change.consume()
+                                draggingDeltaY += dragAmount.y
+
+                                val visibleInfos = listState.layoutInfo.visibleItemsInfo
+                                val currentInfo = visibleInfos.firstOrNull { it.index == curIdx }
+                                if (currentInfo != null) {
+                                    val draggedCenter = currentInfo.offset + currentInfo.size / 2f + draggingDeltaY
+                                    val targetInfo = visibleInfos.firstOrNull { other ->
+                                        other.index != curIdx &&
+                                            draggedCenter >= other.offset &&
+                                            draggedCenter <= other.offset + other.size
+                                    }
+                                    if (targetInfo != null && targetInfo.index in 0 until latestQueueSize) {
+                                        val deltaOffset = (targetInfo.offset - currentInfo.offset).toFloat()
+                                        latestOnMoveItem(curIdx, targetInfo.index)
+                                        draggingIndex = targetInfo.index
+                                        draggingDeltaY -= deltaOffset
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    }
+                                }
+
+                                val viewportEnd = listState.layoutInfo.viewportEndOffset.toFloat()
+                                val pointerY = change.position.y
+                                when {
+                                    pointerY < edgeThresholdPx -> {
+                                        scope.launch { listState.scrollBy(-autoScrollStepPx) }
+                                    }
+                                    pointerY > viewportEnd - edgeThresholdPx -> {
+                                        scope.launch { listState.scrollBy(autoScrollStepPx) }
+                                    }
+                                }
+                            },
+                            onDragEnd = {
+                                draggingIndex = null
+                                draggingDeltaY = 0f
+                            },
+                            onDragCancel = {
+                                draggingIndex = null
+                                draggingDeltaY = 0f
+                            },
+                        )
+                    },
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                items(queue.items, key = { it.id }) { track ->
+                itemsIndexed(queue.items, key = { _, it -> it.id }) { idxInQueue, track ->
                     val isCurrent = track.id == currentId
-                    FluentCard(
-                        modifier = Modifier.fillMaxWidth(),
-                        backgroundColor = if (isCurrent) colors.accentContainer else colors.cardFill,
-                        borderColor = if (isCurrent) colors.accent.copy(alpha = 0.4f) else colors.cardStroke,
-                        onClick = { onSelectTrack(track.id) },
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 9.dp),
+                    val isDragging = draggingIndex == idxInQueue
+                    FluentSwipeSongRow(
+                        itemKey = track.id,
+                        canSwipeRight = !isCurrent && queue.items.size > 1,
+                        rightLabel = "下一首播放",
+                        onSwipeRight = { onMoveToNext(track.id) },
+                        canSwipeLeft = true,
+                        leftLabel = "移出队列",
+                        onSwipeLeft = { onRemoveTrack(track.id) },
+                        enabled = draggingIndex == null,
+                        modifier = Modifier
+                            .zIndex(if (isDragging) 10f else 0f)
+                            .graphicsLayer {
+                                translationY = if (isDragging) draggingDeltaY else 0f
+                                val s = if (isDragging) 1.02f else 1f
+                                scaleX = s
+                                scaleY = s
+                            },
                     ) {
-                        Row(
+                        FluentCard(
                             modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
+                            backgroundColor = when {
+                                isDragging -> if (colors.isDark) colors.cardSecondary else Color.White
+                                isCurrent -> colors.accentContainer
+                                else -> colors.cardFill
+                            },
+                            borderColor = when {
+                                isDragging -> colors.accent
+                                isCurrent -> colors.accent.copy(alpha = 0.4f)
+                                else -> colors.cardStroke
+                            },
+                            onClick = { onSelectTrack(track.id) },
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 9.dp),
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .width(3.dp)
-                                    .height(22.dp)
-                                    .clip(CircleShape)
-                                    .background(if (isCurrent) colors.accent else Color.Transparent),
-                            )
-                            Spacer(Modifier.width(8.dp))
-                            var thumb by remember(track.id, track.artworkUrl, track.metadata.artworkBytes) {
-                                val bytes = track.metadata.artworkBytes
-                                val decoded = if (bytes != null && bytes.isNotEmpty()) {
-                                    runCatching { BitmapFactory.decodeByteArray(bytes, 0, bytes.size) }.getOrNull()
-                                } else null
-                                mutableStateOf(decoded)
-                            }
-                            LaunchedEffect(track.artworkUrl) {
-                                val url = track.artworkUrl
-                                if (thumb == null && !url.isNullOrBlank()) {
-                                    thumb = fetchArtwork(url)
-                                }
-                            }
-                            Box(
-                                modifier = Modifier
-                                    .size(38.dp)
-                                    .clip(RoundedCornerShape(4.dp))
-                                    .background(colors.accentContainer)
-                                    .border(1.dp, colors.controlStroke, RoundedCornerShape(4.dp)),
-                                contentAlignment = Alignment.Center,
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                val bmp = thumb
-                                if (bmp != null) {
-                                    Image(
-                                        bitmap = bmp.asImageBitmap(),
-                                        contentDescription = null,
-                                        contentScale = ContentScale.Crop,
-                                        modifier = Modifier.size(38.dp),
+                                Box(
+                                    modifier = Modifier
+                                        .width(3.dp)
+                                        .height(22.dp)
+                                        .clip(CircleShape)
+                                        .background(if (isCurrent) colors.accent else Color.Transparent),
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                var thumb by remember(track.id, track.artworkUrl, track.metadata.artworkBytes) {
+                                    val bytes = track.metadata.artworkBytes
+                                    val decoded = if (bytes != null && bytes.isNotEmpty()) {
+                                        runCatching { BitmapFactory.decodeByteArray(bytes, 0, bytes.size) }.getOrNull()
+                                    } else null
+                                    mutableStateOf(decoded)
+                                }
+                                LaunchedEffect(track.artworkUrl) {
+                                    val url = track.artworkUrl
+                                    if (thumb == null && !url.isNullOrBlank()) {
+                                        thumb = fetchArtwork(url)
+                                    }
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .size(38.dp)
+                                        .clip(RoundedCornerShape(4.dp))
+                                        .background(colors.accentContainer)
+                                        .border(1.dp, colors.controlStroke, RoundedCornerShape(4.dp)),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    val bmp = thumb
+                                    if (bmp != null) {
+                                        Image(
+                                            bitmap = bmp.asImageBitmap(),
+                                            contentDescription = null,
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.size(38.dp),
+                                        )
+                                    } else {
+                                        FluentIcon(
+                                            imageVector = FluentIcons.MusicNote,
+                                            contentDescription = null,
+                                            tint = colors.accent,
+                                            modifier = Modifier.size(16.dp),
+                                        )
+                                    }
+                                }
+                                Spacer(Modifier.width(10.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    FluentText(
+                                        text = track.displayTitle,
+                                        style = FluentTheme.typography.bodyStrong,
+                                        color = if (isCurrent) colors.accent else colors.textPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
                                     )
-                                } else {
-                                    FluentIcon(
-                                        imageVector = FluentIcons.MusicNote,
-                                        contentDescription = null,
-                                        tint = colors.accent,
-                                        modifier = Modifier.size(16.dp),
+                                    FluentText(
+                                        text = track.displayArtist,
+                                        style = FluentTheme.typography.caption,
+                                        color = colors.textSecondary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
                                     )
                                 }
-                            }
-                            Spacer(Modifier.width(10.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                FluentText(
-                                    text = track.displayTitle,
-                                    style = FluentTheme.typography.bodyStrong,
-                                    color = if (isCurrent) colors.accent else colors.textPrimary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                FluentText(
-                                    text = track.displayArtist,
-                                    style = FluentTheme.typography.caption,
-                                    color = colors.textSecondary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                            if (track.metadata.durationMs > 0L) {
-                                FluentText(
-                                    text = formatTime(track.metadata.durationMs),
-                                    style = FluentTheme.typography.badge,
-                                    color = colors.textTertiary,
-                                )
-                                Spacer(Modifier.width(2.dp))
-                            }
-                            if (!isCurrent && queue.items.size > 1) {
+                                if (track.metadata.durationMs > 0L) {
+                                    FluentText(
+                                        text = formatTime(track.metadata.durationMs),
+                                        style = FluentTheme.typography.badge,
+                                        color = colors.textTertiary,
+                                    )
+                                    Spacer(Modifier.width(2.dp))
+                                }
+                                if (!isCurrent && queue.items.size > 1) {
+                                    FluentSubtleIconButton(
+                                        onClick = { onMoveToNext(track.id) },
+                                        imageVector = FluentIcons.SkipNext,
+                                        contentDescription = "下一首播放",
+                                        tint = colors.accent,
+                                        size = 26.dp,
+                                        iconSize = 13.dp,
+                                    )
+                                }
+                                if (idxInQueue > 0) {
+                                    FluentSubtleIconButton(
+                                        onClick = { onMoveUp(track.id) },
+                                        imageVector = FluentIcons.ArrowUp,
+                                        contentDescription = "上移",
+                                        tint = colors.textSecondary,
+                                        size = 26.dp,
+                                        iconSize = 13.dp,
+                                    )
+                                }
+                                if (idxInQueue in 0 until queue.items.lastIndex) {
+                                    FluentSubtleIconButton(
+                                        onClick = { onMoveDown(track.id) },
+                                        imageVector = FluentIcons.ArrowDown,
+                                        contentDescription = "下移",
+                                        tint = colors.textSecondary,
+                                        size = 26.dp,
+                                        iconSize = 13.dp,
+                                    )
+                                }
                                 FluentSubtleIconButton(
-                                    onClick = { onMoveToNext(track.id) },
-                                    imageVector = FluentIcons.SkipNext,
-                                    contentDescription = "下一首播放",
-                                    tint = colors.accent,
+                                    onClick = { onRemoveTrack(track.id) },
+                                    imageVector = FluentIcons.Close,
+                                    contentDescription = "移除",
+                                    tint = colors.textTertiary,
                                     size = 26.dp,
                                     iconSize = 13.dp,
                                 )
                             }
-                            val idxInQueue = queue.items.indexOfFirst { it.id == track.id }
-                            if (idxInQueue > 0) {
-                                FluentSubtleIconButton(
-                                    onClick = { onMoveUp(track.id) },
-                                    imageVector = FluentIcons.ArrowUp,
-                                    contentDescription = "上移",
-                                    tint = colors.textSecondary,
-                                    size = 26.dp,
-                                    iconSize = 13.dp,
-                                )
-                            }
-                            if (idxInQueue in 0 until queue.items.lastIndex) {
-                                FluentSubtleIconButton(
-                                    onClick = { onMoveDown(track.id) },
-                                    imageVector = FluentIcons.ArrowDown,
-                                    contentDescription = "下移",
-                                    tint = colors.textSecondary,
-                                    size = 26.dp,
-                                    iconSize = 13.dp,
-                                )
-                            }
-                            FluentSubtleIconButton(
-                                onClick = { onRemoveTrack(track.id) },
-                                imageVector = FluentIcons.Close,
-                                contentDescription = "移除",
-                                tint = colors.textTertiary,
-                                size = 26.dp,
-                                iconSize = 13.dp,
-                            )
                         }
                     }
                 }

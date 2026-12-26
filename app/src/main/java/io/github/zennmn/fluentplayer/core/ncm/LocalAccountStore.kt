@@ -119,6 +119,13 @@ class LocalAccountStore(context: Context) {
         writeData(data)
     }
 
+    fun removeHistorySong(songId: Long): List<NcmSong> = synchronized(lock) {
+        val data = readData()
+        data.history.removeAll { it.id == songId }
+        writeData(data)
+        data.history.toList()
+    }
+
     fun clearFavorites() = synchronized(lock) {
         val data = readData()
         data.favorites.clear()

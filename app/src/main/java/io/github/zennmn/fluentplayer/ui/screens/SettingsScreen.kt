@@ -72,6 +72,7 @@ import io.github.zennmn.fluentplayer.PlayerUiState
 import io.github.zennmn.fluentplayer.PlayerViewModel
 import io.github.zennmn.fluentplayer.formatFileSize
 import io.github.zennmn.fluentplayer.formatTime
+import io.github.zennmn.fluentplayer.core.AppStartDestination
 import io.github.zennmn.fluentplayer.core.PseudoWordGranularity
 import io.github.zennmn.fluentplayer.core.ncm.NcmAudioQuality
 import io.github.zennmn.fluentplayer.core.update.ApkUpdateInstaller
@@ -705,6 +706,51 @@ private fun AppearanceSection(
                     checked = state.playlistDoubleColumn,
                     onCheckedChange = { viewModel.setPlaylistDoubleColumn(it) },
                 )
+            }
+        }
+
+        FluentCard(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    FluentText("启动时打开界面位置", style = FluentTheme.typography.bodyStrong, color = colors.textPrimary)
+                    FluentText(
+                        text = state.appStartDestination.desc,
+                        style = FluentTheme.typography.caption,
+                        color = colors.textSecondary,
+                    )
+                }
+                val destRows = AppStartDestination.entries.chunked(2)
+                destRows.forEach { rowItems ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        rowItems.forEach { dest ->
+                            val selected = state.appStartDestination == dest
+                            FluentStandardButton(
+                                onClick = { viewModel.setAppStartDestination(dest) },
+                                backgroundColor = if (selected) colors.accentContainer else colors.controlFill,
+                                borderColor = if (selected) colors.accent else colors.controlStroke,
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                FluentText(
+                                    text = dest.label,
+                                    style = FluentTheme.typography.caption,
+                                    color = if (selected) colors.accent else colors.textPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                        if (rowItems.size == 1) Spacer(Modifier.weight(1f))
+                    }
+                }
             }
         }
     }

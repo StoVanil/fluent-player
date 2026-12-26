@@ -3,12 +3,15 @@ package io.github.zennmn.fluentplayer.ui.components
 import android.graphics.Bitmap
 import android.os.Build
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -17,9 +20,12 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.BlurredEdgeTreatment
@@ -32,12 +38,15 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.github.zennmn.fluentplayer.ui.theme.FluentIcons
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 
@@ -60,18 +69,27 @@ fun CoverSwipeCarousel(
     onSwipeNext: () -> Unit,
     onSwipePrevious: () -> Unit,
     onTap: (() -> Unit)? = null,
+    onDoubleTap: (() -> Unit)? = null,
+    isFavorited: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val density = LocalDensity.current
+    val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
     val motionProfile = LocalMotionCurvePreset.current.profile()
     val spacingPx = with(density) { (coverSize + 28.dp).toPx() }
     val thresholdPx = with(density) { (coverSize * 0.28f).coerceAtLeast(64.dp).toPx() }
     val offsetX = remember { Animatable(0f) }
+    val heartScale = remember { Animatable(0f) }
+    val heartAlpha = remember { Animatable(0f) }
+    var burstFavColor by remember { mutableStateOf(true) }
 
     val latestNext = rememberUpdatedState(onSwipeNext)
     val latestPrev = rememberUpdatedState(onSwipePrevious)
     val latestCanSkip = rememberUpdatedState(canSkip)
+    val latestTap = rememberUpdatedState(onTap)
+    val latestDoubleTap = rememberUpdatedState(onDoubleTap)
+    val latestIsFav = rememberUpdatedState(isFavorited)
 
     LaunchedEffect(trackKey) {
         offsetX.snapTo(0f)
@@ -129,7 +147,29 @@ fun CoverSwipeCarousel(
                 )
             }
             .then(
-                if (onTap != null) {
+                if (onDoubleTap != null) {
+                    Modifier.pointerInput(trackKey) {
+                        detectTapGestures(
+                            onTap = { latestTap.value?.invoke() },
+                            onDoubleTap = {
+                                burstFavColor = !latestIsFav.value
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                latestDoubleTap.value?.invoke()
+                                scope.launch {
+                                    heartScale.snapTo(0.45f)
+                                    heartAlpha.snapTo(1f)
+                                    heartScale.animateTo(
+                                        1.18f,
+                                        animationSpec = spring(dampingRatio = 0.52f, stiffness = Spring.StiffnessMediumLow),
+                                    )
+                                    delay(160L)
+                                    heartAlpha.animateTo(0f, tween(320))
+                                    heartScale.snapTo(0f)
+                                }
+                            },
+                        )
+                    }
+                } else if (onTap != null) {
                     Modifier.clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
@@ -195,6 +235,21 @@ fun CoverSwipeCarousel(
                 scaleY = s
             },
         )
+
+        if (heartAlpha.value > 0.01f) {
+            FluentIcon(
+                imageVector = if (burstFavColor) FluentIcons.HeartFilled else FluentIcons.Heart,
+                contentDescription = null,
+                tint = if (burstFavColor) Color(0xFFFF4D6D) else Color.White.copy(alpha = 0.92f),
+                modifier = Modifier
+                    .size(coverSize * 0.34f)
+                    .graphicsLayer {
+                        scaleX = heartScale.value
+                        scaleY = heartScale.value
+                        alpha = heartAlpha.value
+                    },
+            )
+        }
     }
 }
 

@@ -1,10 +1,14 @@
 package io.github.zennmn.fluentplayer.service
 
+import android.app.ForegroundServiceStartNotAllowedException
+import android.content.ComponentName
 import android.content.Intent
+import android.os.Build
 import androidx.annotation.OptIn
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
+import io.github.zennmn.fluentplayer.core.CrashLogStore
 
 /**
  * Foreground Media3 MediaSessionService for Android media notification, lock screen
@@ -16,7 +20,38 @@ class PlaybackService : MediaSessionService() {
 
     override fun onCreate() {
         super.onCreate()
+        setListener(
+            object : MediaSessionService.Listener {
+                override fun onForegroundServiceStartNotAllowedException() {
+                    CrashLogStore.recordError(
+                        "PlaybackService",
+                        "MediaSessionService blocked from starting foreground service in background",
+                    )
+                }
+            },
+        )
+        PlaybackSessionHost.registerSleepTimerReceiver(this)
         session = PlaybackSessionHost.getOrCreateSession(this)
+    }
+
+    override fun startForegroundService(service: Intent?): ComponentName? {
+        return try {
+            super.startForegroundService(service)
+        } catch (e: Exception) {
+            val isFgsBlocked = (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                e is ForegroundServiceStartNotAllowedException) ||
+                e is IllegalStateException
+            if (isFgsBlocked) {
+                CrashLogStore.recordError(
+                    "PlaybackService",
+                    "Caught ForegroundServiceStartNotAllowedException in MediaNotificationManager",
+                    e,
+                )
+                null
+            } else {
+                throw e
+            }
+        }
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? {
@@ -31,6 +66,7 @@ class PlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        PlaybackSessionHost.unregisterSleepTimerReceiver(this)
         session = null
         PlaybackSessionHost.releaseSessionOnly()
         super.onDestroy()
