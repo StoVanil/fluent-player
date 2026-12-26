@@ -145,6 +145,11 @@ enum class MotionCurvePreset(
         label = "柔和疾速",
         description = "CurveDemo 1.3.55 关键帧缓动（PowerEase 5.5 + BackEase 0.15）",
     ),
+    MEILOX_APPLE(
+        id = "meilox_apple",
+        label = "MeiloX",
+        description = "移植 MeiloX / Apple Music 丝滑阻尼弹簧（容器无过冲 · 封面/歌词双源联动）",
+    ),
 }
 
 data class MotionCurveProfile(
@@ -173,6 +178,11 @@ data class MotionCurveProfile(
             stiffness = 480f,
             visibilityThreshold = visibilityThreshold,
         )
+        MotionCurvePreset.MEILOX_APPLE -> spring(
+            dampingRatio = MeiloXMotionConstants.LyricMorphDamping,
+            stiffness = MeiloXMotionConstants.LyricMorphStiffness,
+            visibilityThreshold = visibilityThreshold,
+        )
         MotionCurvePreset.FLUENT_2 -> tween(durationMillis = enterDurationMs, easing = enterSpatial)
     }
 
@@ -186,6 +196,11 @@ data class MotionCurveProfile(
         MotionCurvePreset.CURVE_DEMO_POWER -> spring(
             dampingRatio = 0.72f,
             stiffness = 460f,
+            visibilityThreshold = visibilityThreshold,
+        )
+        MotionCurvePreset.MEILOX_APPLE -> spring(
+            dampingRatio = MeiloXMotionConstants.CoverPlayDamping,
+            stiffness = MeiloXMotionConstants.FavoriteSettleStiffness,
             visibilityThreshold = visibilityThreshold,
         )
         MotionCurvePreset.FLUENT_2 -> spring(
@@ -205,6 +220,11 @@ data class MotionCurveProfile(
         MotionCurvePreset.CURVE_DEMO_POWER -> spring(
             dampingRatio = 0.86f,
             stiffness = 400f,
+            visibilityThreshold = visibilityThreshold,
+        )
+        MotionCurvePreset.MEILOX_APPLE -> spring(
+            dampingRatio = MeiloXMotionConstants.PlayerSheetDamping,
+            stiffness = MeiloXMotionConstants.PlayerSheetStiffness,
             visibilityThreshold = visibilityThreshold,
         )
         MotionCurvePreset.FLUENT_2 -> spring(
@@ -257,6 +277,20 @@ fun MotionCurvePreset.profile(): MotionCurveProfile = when (this) {
         drawerEnterDurationMs = 400,
         drawerExitDurationMs = 250,
         cardRevealDurationMs = 360,
+    )
+    MotionCurvePreset.MEILOX_APPLE -> MotionCurveProfile(
+        preset = this,
+        enterSpatial = MeiloXMotionConstants.CoverPauseEasing,
+        enterOpacity = MeiloXMotionConstants.EaseOutQuad,
+        standard = MeiloXMotionConstants.CoverPauseEasing,
+        exit = MeiloXMotionConstants.EaseOutQuad,
+        backBounce = MeiloXMotionConstants.CoverPauseEasing,
+        enterDurationMs = 360,
+        exitDurationMs = 220,
+        standardDurationMs = 280,
+        drawerEnterDurationMs = 420,
+        drawerExitDurationMs = 260,
+        cardRevealDurationMs = 380,
     )
 }
 
@@ -403,10 +437,13 @@ fun fluentTabSlideTransition(
         val delta = (width * 0.06f).toInt().coerceAtLeast(1)
         if (forward) -delta else delta
     }
-    val slideInSpec: FiniteAnimationSpec<IntOffset> = if (preset == MotionCurvePreset.CURVE_DEMO_SPRING) {
-        spring(dampingRatio = 0.62f, stiffness = 340f)
-    } else {
-        tween(durationMillis = p.enterDurationMs, easing = p.enterSpatial)
+    val slideInSpec: FiniteAnimationSpec<IntOffset> = when (preset) {
+        MotionCurvePreset.CURVE_DEMO_SPRING -> spring(dampingRatio = 0.62f, stiffness = 340f)
+        MotionCurvePreset.MEILOX_APPLE -> spring(
+            dampingRatio = MeiloXMotionConstants.PlayerSheetDamping,
+            stiffness = MeiloXMotionConstants.PlayerSheetStiffness,
+        )
+        else -> tween(durationMillis = p.enterDurationMs, easing = p.enterSpatial)
     }
     return (
         slideInHorizontally(
@@ -432,10 +469,13 @@ fun fluentDrillTransition(
     val p = preset.profile()
     val fadeInDur = (p.enterDurationMs - 20).coerceAtLeast(140)
     val fadeOutDur = (p.exitDurationMs - 10).coerceAtLeast(100)
-    val scaleInSpec: FiniteAnimationSpec<Float> = if (preset == MotionCurvePreset.CURVE_DEMO_SPRING) {
-        spring(dampingRatio = 0.62f, stiffness = 340f)
-    } else {
-        tween(durationMillis = p.enterDurationMs, easing = p.enterSpatial)
+    val scaleInSpec: FiniteAnimationSpec<Float> = when (preset) {
+        MotionCurvePreset.CURVE_DEMO_SPRING -> spring(dampingRatio = 0.62f, stiffness = 340f)
+        MotionCurvePreset.MEILOX_APPLE -> spring(
+            dampingRatio = MeiloXMotionConstants.PlayerSheetDamping,
+            stiffness = MeiloXMotionConstants.PlayerSheetStiffness,
+        )
+        else -> tween(durationMillis = p.enterDurationMs, easing = p.enterSpatial)
     }
     return if (drillingIn) {
         (
@@ -782,7 +822,9 @@ fun Modifier.fluentPressSpringScale(
 }
 
 /**
- * Smooth Play ↔ Pause icon morph with subtle scale + fade bounce.
+ * MeiloX Apple Music Play ↔ Pause icon morph:
+ * shrinks current glyph to `0.3f` in `60ms EaseOutQuad`, swaps glyph cleanly, then expands to `1.0f`
+ * in `220ms EaseOutQuad`.
  */
 @Composable
 fun AnimatedPlayPauseIcon(
@@ -792,30 +834,37 @@ fun AnimatedPlayPauseIcon(
     iconSize: Dp,
     modifier: Modifier = Modifier,
 ) {
-    val motionProfile = LocalMotionCurvePreset.current.profile()
-    AnimatedContent(
-        targetState = isPlaying,
-        transitionSpec = {
-            (
-                scaleIn(
-                    initialScale = 0.68f,
-                    animationSpec = motionProfile.bounceSpring(visibilityThreshold = 0.005f),
-                ) + fadeIn(animationSpec = tween(durationMillis = 140))
-                ) togetherWith (
-                scaleOut(
-                    targetScale = 0.72f,
-                    animationSpec = tween(durationMillis = 120),
-                ) + fadeOut(animationSpec = tween(durationMillis = 110))
-                )
-        },
-        modifier = modifier,
-        label = "playPauseIconMorph",
-    ) { playing ->
-        FluentIcon(
-            imageVector = if (playing) FluentIcons.Pause else FluentIcons.Play,
-            contentDescription = contentDescription,
-            tint = tint,
-            modifier = Modifier.size(iconSize),
-        )
+    var displayedPlaying by remember { mutableStateOf(isPlaying) }
+    val scale = remember { Animatable(1f) }
+    LaunchedEffect(isPlaying) {
+        if (isPlaying != displayedPlaying) {
+            scale.animateTo(
+                targetValue = MeiloXMotionConstants.PlayIconMidScale,
+                animationSpec = tween(
+                    durationMillis = MeiloXMotionConstants.PlayIconShrinkMs,
+                    easing = MeiloXMotionConstants.EaseOutQuad,
+                ),
+            )
+            displayedPlaying = isPlaying
+            scale.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(
+                    durationMillis = MeiloXMotionConstants.PlayIconGrowMs,
+                    easing = MeiloXMotionConstants.EaseOutQuad,
+                ),
+            )
+        }
     }
+    FluentIcon(
+        imageVector = if (displayedPlaying) FluentIcons.Pause else FluentIcons.Play,
+        contentDescription = contentDescription,
+        tint = tint,
+        modifier = modifier
+            .size(iconSize)
+            .graphicsLayer {
+                scaleX = scale.value
+                scaleY = scale.value
+                alpha = (scale.value / 1f).coerceIn(0.3f, 1f)
+            },
+    )
 }

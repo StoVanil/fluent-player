@@ -38,16 +38,20 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
@@ -77,11 +81,13 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
@@ -93,6 +99,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
@@ -131,6 +138,9 @@ import io.github.zennmn.fluentplayer.ui.components.ImmersiveWhitePalette
 import io.github.zennmn.fluentplayer.ui.components.LocalBlurPipeline
 import io.github.zennmn.fluentplayer.ui.components.LocalMotionCurvePreset
 import io.github.zennmn.fluentplayer.ui.components.LyricsSurface
+import io.github.zennmn.fluentplayer.ui.components.MeiloXMotionConstants
+import io.github.zennmn.fluentplayer.ui.components.MeiloXSheetRelease
+import io.github.zennmn.fluentplayer.ui.components.MeiloXSkipIconButton
 import io.github.zennmn.fluentplayer.ui.components.MiuixFlowBackground
 import io.github.zennmn.fluentplayer.ui.components.MorphRect
 import io.github.zennmn.fluentplayer.ui.components.PlayerBackdropRenderer
@@ -141,6 +151,16 @@ import io.github.zennmn.fluentplayer.ui.components.fluentCrossfadeTransition
 import io.github.zennmn.fluentplayer.ui.components.fluentPressSpringScale
 import io.github.zennmn.fluentplayer.ui.components.fluentTabSlideTransition
 import io.github.zennmn.fluentplayer.ui.components.lerpMorphRect
+import io.github.zennmn.fluentplayer.ui.components.meiloXArtworkVisualFrame
+import io.github.zennmn.fluentplayer.ui.components.meiloXClosingDragFrame
+import io.github.zennmn.fluentplayer.ui.components.meiloXCoverPlaybackSpec
+import io.github.zennmn.fluentplayer.ui.components.meiloXLyricMorphSpring
+import io.github.zennmn.fluentplayer.ui.components.meiloXLyricsAlpha
+import io.github.zennmn.fluentplayer.ui.components.meiloXLyricsTranslationY
+import io.github.zennmn.fluentplayer.ui.components.meiloXReleaseFrame
+import io.github.zennmn.fluentplayer.ui.components.meiloXSharedInfoOffset
+import io.github.zennmn.fluentplayer.ui.components.meiloXSheetFrame
+import io.github.zennmn.fluentplayer.ui.components.meiloXSheetSpring
 import io.github.zennmn.fluentplayer.ui.components.normalizeRootRectToLocal
 import io.github.zennmn.fluentplayer.ui.components.profile
 import io.github.zennmn.fluentplayer.ui.components.rememberAnimatedSliderFraction
@@ -187,6 +207,10 @@ fun NowPlayingDrawer(
     onOpenAlbum: () -> Unit = {},
     miniArtworkRect: Rect? = null,
     miniTitleRect: Rect? = null,
+    miniContainerRect: Rect? = null,
+    miniContainerCornerDp: Float = 8f,
+    miniSurfaceColor: Color = Color(0xFF1F242D),
+    miniBorderColor: Color = Color.White.copy(alpha = 0.14f),
     miniTitleColor: Color = Color.White,
     miniSubtitleColor: Color = Color.White.copy(alpha = 0.72f),
     externalDragOffsetPx: Float = 0f,
@@ -249,7 +273,8 @@ fun NowPlayingDrawer(
     }
 
     // Pure mode state machine: HIDDEN -> VISIBLE_FULL (3s hold) / PEEK_SCROLL (scroll-only brief peek)
-    val motionProfile = LocalMotionCurvePreset.current.profile()
+    val curvePreset = LocalMotionCurvePreset.current
+    val motionProfile = curvePreset.profile()
     var pureChromeMode by remember { mutableStateOf(PureChromeMode.VISIBLE_FULL) }
     var pureTouchNonce by remember { mutableIntStateOf(0) }
     var pureShownAtMs by remember { mutableStateOf(0L) }
@@ -356,71 +381,179 @@ fun NowPlayingDrawer(
     ) {
         val containerW = maxWidth
         val containerH = maxHeight
+        val containerWPx = with(density) { containerW.toPx() }.coerceAtLeast(1f)
         val screenHeightPx = with(density) { containerH.toPx() }.coerceAtLeast(1f)
-        val drawerOffsetY = remember { Animatable(screenHeightPx) }
+        val hostBounds = remember(containerWPx, screenHeightPx) {
+            MorphRect(left = 0f, top = 0f, width = containerWPx, height = screenHeightPx, cornerDp = 0f)
+        }
+        val fallbackMiniContainer = remember(containerWPx, screenHeightPx, density) {
+            val pad = with(density) { 12.dp.toPx() }
+            val h = with(density) { 64.dp.toPx() }
+            MorphRect(
+                left = pad,
+                top = screenHeightPx - h - with(density) { 24.dp.toPx() },
+                width = (containerWPx - pad * 2f).coerceAtLeast(1f),
+                height = h,
+                cornerDp = miniContainerCornerDp,
+            )
+        }
+        val expandAnim = remember { Animatable(if (visible) 1f else 0f) }
+        val sheetRelease = remember { MeiloXSheetRelease() }
         var isRendered by remember { mutableStateOf(visible) }
+        var isClosingDrag by remember { mutableStateOf(false) }
+        var closingDragOffsetY by remember { mutableFloatStateOf(0f) }
+        var isReleasingFromDrag by remember { mutableStateOf(false) }
+        var releaseStartCornerDp by remember { mutableFloatStateOf(0f) }
+        var releaseTargetOpen by remember { mutableStateOf(true) }
+        var frozenSourceContainer by remember { mutableStateOf<MorphRect?>(null) }
+        var frozenSourceArtwork by remember { mutableStateOf<Rect?>(null) }
+        var frozenSourceTitle by remember { mutableStateOf<Rect?>(null) }
+
+        val resolveCurrentMiniContainer: () -> MorphRect = {
+            miniContainerRect?.let { r ->
+                normalizeRootRectToLocal(
+                    left = r.left,
+                    top = r.top,
+                    right = r.right,
+                    bottom = r.bottom,
+                    containerOriginX = drawerOriginInRoot.x,
+                    containerOriginY = drawerOriginInRoot.y,
+                    cornerDp = miniContainerCornerDp,
+                )
+            } ?: fallbackMiniContainer
+        }
+        val freezeTransitionSources: () -> Unit = {
+            frozenSourceContainer = resolveCurrentMiniContainer()
+            frozenSourceArtwork = miniArtworkRect
+            frozenSourceTitle = miniTitleRect
+        }
 
         LaunchedEffect(isExternalDragging, externalDragOffsetPx, screenHeightPx) {
             if (isExternalDragging) {
+                if (!isRendered) {
+                    freezeTransitionSources()
+                }
                 isRendered = true
-                drawerOffsetY.snapTo((screenHeightPx + externalDragOffsetPx).coerceIn(0f, screenHeightPx))
+                isClosingDrag = false
+                isReleasingFromDrag = false
+                val dragRange = (screenHeightPx * MeiloXMotionConstants.PlayerClosingDragRangeFraction).coerceAtLeast(1f)
+                expandAnim.snapTo((-externalDragOffsetPx / dragRange).coerceIn(0f, 1f))
             }
         }
 
-        LaunchedEffect(visible, isExternalDragging, externalReleaseNonce, screenHeightPx) {
-            if (isExternalDragging) return@LaunchedEffect
+        LaunchedEffect(visible, isExternalDragging, externalReleaseNonce, screenHeightPx, curvePreset) {
+            if (isExternalDragging || isClosingDrag || isReleasingFromDrag) return@LaunchedEffect
             if (visible) {
-                isRendered = true
-                if (drawerOffsetY.value > screenHeightPx) {
-                    drawerOffsetY.snapTo(screenHeightPx)
+                if (!isRendered || frozenSourceContainer == null) {
+                    freezeTransitionSources()
                 }
-                drawerOffsetY.animateTo(
-                    targetValue = 0f,
-                    initialVelocity = externalReleaseVelocityY,
-                    animationSpec = motionProfile.detentSpring(visibilityThreshold = 0.5f),
+                isRendered = true
+                val dragRange = (screenHeightPx * MeiloXMotionConstants.PlayerClosingDragRangeFraction).coerceAtLeast(1f)
+                val initialVel = (-externalReleaseVelocityY / dragRange).coerceAtLeast(0f)
+                expandAnim.animateTo(
+                    targetValue = 1f,
+                    initialVelocity = initialVel,
+                    animationSpec = meiloXSheetSpring(preset = curvePreset, visibilityThreshold = 0.001f),
                 )
+                frozenSourceContainer = null
+                frozenSourceArtwork = null
+                frozenSourceTitle = null
             } else if (isRendered) {
-                drawerOffsetY.animateTo(
-                    targetValue = screenHeightPx,
-                    initialVelocity = externalReleaseVelocityY.coerceAtLeast(0f),
-                    animationSpec = spring(dampingRatio = 0.92f, stiffness = 460f, visibilityThreshold = 0.5f),
+                if (frozenSourceContainer == null) freezeTransitionSources()
+                expandAnim.animateTo(
+                    targetValue = 0f,
+                    animationSpec = meiloXSheetSpring(preset = curvePreset, visibilityThreshold = 0.001f),
                 )
                 isRendered = false
+                frozenSourceContainer = null
+                frozenSourceArtwork = null
+                frozenSourceTitle = null
                 onExpandProgressChanged(0f)
             } else {
-                drawerOffsetY.snapTo(screenHeightPx)
+                expandAnim.snapTo(0f)
                 onExpandProgressChanged(0f)
             }
         }
 
         if (!isRendered && !isExternalDragging) return@BoxWithConstraints
 
-        val effectiveOffsetY = drawerOffsetY.value.coerceIn(0f, screenHeightPx)
-        val expandProgress = (1f - effectiveOffsetY / screenHeightPx).coerceIn(0f, 1f)
+        val activeSourceContainer = frozenSourceContainer ?: resolveCurrentMiniContainer()
+        val activeSourceArtwork = frozenSourceArtwork ?: miniArtworkRect
+        val activeSourceTitle = frozenSourceTitle ?: miniTitleRect
+
+        val sheetFrame = when {
+            isClosingDrag -> meiloXClosingDragFrame(hostBounds = hostBounds, dragOffsetY = closingDragOffsetY)
+            isReleasingFromDrag -> meiloXReleaseFrame(
+                miniBounds = activeSourceContainer,
+                hostBounds = hostBounds,
+                morph = sheetRelease.morph.value,
+                topY = sheetRelease.top.value,
+                startCornerDp = releaseStartCornerDp,
+            )
+            else -> meiloXSheetFrame(
+                miniBounds = activeSourceContainer,
+                hostBounds = hostBounds,
+                progress = expandAnim.value,
+            )
+        }
+        val expandProgress = sheetFrame.progress
         LaunchedEffect(expandProgress) {
             onExpandProgressChanged(expandProgress)
         }
 
         val dismissThresholdPx = minOf(screenHeightPx * 0.16f, with(density) { 96.dp.toPx() })
         val dismissVelocityPxPerSec = with(density) { 850.dp.toPx() }
-        val backdropAlpha = (1f - (effectiveOffsetY / screenHeightPx) * 0.85f).coerceIn(0f, 1f)
 
         val onPullDrag: (Float) -> Unit = { deltaY ->
-            scope.launch {
-                val next = (drawerOffsetY.value + deltaY).coerceIn(0f, screenHeightPx)
-                drawerOffsetY.snapTo(next)
+            if (!isReleasingFromDrag) {
+                if (!isClosingDrag) {
+                    freezeTransitionSources()
+                    isClosingDrag = true
+                }
+                closingDragOffsetY = (closingDragOffsetY + deltaY).coerceIn(0f, screenHeightPx)
             }
         }
         val onPullRelease: (Float) -> Unit = { velocityY ->
-            if (drawerOffsetY.value > dismissThresholdPx || velocityY > dismissVelocityPxPerSec) {
-                onDismiss()
-            } else {
+            if (isClosingDrag) {
+                val shouldClose = closingDragOffsetY > dismissThresholdPx || velocityY > dismissVelocityPxPerSec
+                val startFrame = meiloXClosingDragFrame(hostBounds = hostBounds, dragOffsetY = closingDragOffsetY)
+                releaseStartCornerDp = startFrame.container.cornerDp
+                releaseTargetOpen = !shouldClose
+                isClosingDrag = false
+                isReleasingFromDrag = true
+                val targetSource = frozenSourceContainer ?: resolveCurrentMiniContainer()
                 scope.launch {
-                    drawerOffsetY.animateTo(
-                        targetValue = 0f,
-                        initialVelocity = velocityY,
-                        animationSpec = motionProfile.detentSpring(visibilityThreshold = 0.5f),
-                    )
+                    sheetRelease.snap(morphValue = 1f, topValue = startFrame.container.top)
+                    if (shouldClose) {
+                        sheetRelease.animateTo(
+                            targetMorph = 0f,
+                            targetTop = targetSource.top,
+                            initialTopVelocity = velocityY.coerceAtLeast(0f),
+                            preset = curvePreset,
+                        )
+                        expandAnim.snapTo(0f)
+                        closingDragOffsetY = 0f
+                        isReleasingFromDrag = false
+                        isRendered = false
+                        frozenSourceContainer = null
+                        frozenSourceArtwork = null
+                        frozenSourceTitle = null
+                        onExpandProgressChanged(0f)
+                        onDismiss()
+                    } else {
+                        sheetRelease.animateTo(
+                            targetMorph = 1f,
+                            targetTop = 0f,
+                            initialTopVelocity = velocityY,
+                            preset = curvePreset,
+                        )
+                        expandAnim.snapTo(1f)
+                        closingDragOffsetY = 0f
+                        isReleasingFromDrag = false
+                        frozenSourceContainer = null
+                        frozenSourceArtwork = null
+                        frozenSourceTitle = null
+                    }
                 }
             }
         }
@@ -441,26 +574,26 @@ fun NowPlayingDrawer(
         )
         val topShiftPx = with(density) { 8.dp.toPx() }
         val bottomShiftPx = with(density) { 12.dp.toPx() }
-        val drawerCornerDp = (22f * (1f - expandProgress)).dp
+        val shellCornerDp = sheetFrame.container.cornerDp.dp
+        val shellShape = RoundedCornerShape(shellCornerDp)
         var activeCoverLocalMorph by remember { mutableStateOf<MorphRect?>(null) }
         var activeTitleLocalMorph by remember { mutableStateOf<MorphRect?>(null) }
         var activeTitleSp by remember { mutableFloatStateOf(22f) }
         var activeArtistSp by remember { mutableFloatStateOf(14f) }
-        val hideMorphArtwork = miniArtworkRect != null && expandProgress in 0.005f..0.985f
+        val hideMorphArtwork = activeSourceArtwork != null && !isClosingDrag && sheetFrame.progress in 0.005f..0.985f
         val updateCoverRect: (Rect, Float) -> Unit = { rect, corner ->
-            if (rect.width > 1f && rect.height > 1f) {
+            // Ignore scaled bounds while the container shell is morphing to prevent size poisoning.
+            if (rect.width > 1f && rect.height > 1f && sheetFrame.progress >= 0.995f && !isClosingDrag && !isReleasingFromDrag) {
                 val local = normalizeRootRectToLocal(
                     left = rect.left,
                     top = rect.top,
                     right = rect.right,
                     bottom = rect.bottom,
                     containerOriginX = drawerOriginInRoot.x,
-                    containerOriginY = drawerOriginInRoot.y + effectiveOffsetY,
+                    containerOriginY = drawerOriginInRoot.y,
                     cornerDp = corner,
                 )
-                if (expandProgress >= 0.96f || activeCoverLocalMorph == null) {
-                    activeCoverLocalMorph = local
-                }
+                activeCoverLocalMorph = local
             }
         }
         val updateCoverMorphDirect: (MorphRect) -> Unit = { morph ->
@@ -478,36 +611,119 @@ fun NowPlayingDrawer(
 
         CompositionLocalProvider(LocalOpenQualitySheet provides onOpenQuality) {
         Box(modifier = Modifier.fillMaxSize()) {
+        // MeiloX Container Transform Shell: stretches MiniPlayer capsule -> full screen (and rigid pull-down)
         Box(
             modifier = Modifier
-                .fillMaxSize()
-                .offset { IntOffset(0, effectiveOffsetY.roundToInt().coerceAtLeast(0)) }
-                .clip(RoundedCornerShape(topStart = drawerCornerDp, topEnd = drawerCornerDp))
-                .graphicsLayer {
-                    alpha = backdropAlpha.coerceAtLeast(0.18f)
-                },
-        ) {
-            // Live blur source driven by the 3 configurable playback background engines
-            FluentBlurSourceBox(
-                hazeState = playerHazeState,
-                onBlurTargetChanged = { playerBlurTarget = it },
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(darkBase),
-            ) {
-                PlayerBackdropRenderer(
-                    config = state.playerBackgroundConfig,
-                    artworkBitmap = artwork,
-                    seedColor = seed,
-                    darkBase = darkBase,
-                    accentGlow = accentGlow,
-                    isPlaying = state.isPlaying,
-                    isWide = windowInfo.isWide,
-                    isAppleImmersive = isAppleImmersive,
-                    whitePalette = whitePalette,
-                    lightweightMode = state.lightweightMode,
-                    modifier = Modifier.fillMaxSize(),
+                .offset { IntOffset(sheetFrame.container.left.roundToInt(), sheetFrame.container.top.roundToInt()) }
+                .size(
+                    width = with(density) { sheetFrame.container.width.toDp() },
+                    height = with(density) { sheetFrame.container.height.toDp() },
                 )
+                .shadow(
+                    elevation = if (sheetFrame.progress < 0.995f || isClosingDrag) (16f * (1f - sheetFrame.progress * 0.4f)).dp else 0.dp,
+                    shape = shellShape,
+                    ambientColor = Color.Black.copy(alpha = 0.35f),
+                    spotColor = Color.Black.copy(alpha = 0.35f),
+                )
+                .clip(shellShape),
+        ) {
+            // Shell Layer 1: Mini surface base & inline controls fading out by p = 0.80f
+            if (sheetFrame.progress < 0.999f && !isClosingDrag) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(miniSurfaceColor)
+                        .border(1.dp, miniBorderColor.copy(alpha = (1f - sheetFrame.backgroundAlpha).coerceIn(0f, 1f)), shellShape),
+                )
+                if (sheetFrame.miniContentAlpha > 0.01f) {
+                    val miniProgress = if (state.durationMs > 0L) {
+                        (state.positionMs.toFloat() / state.durationMs.toFloat()).coerceIn(0f, 1f)
+                    } else 0f
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer { alpha = sheetFrame.miniContentAlpha },
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(2.5.dp)
+                                .background(miniTitleColor.copy(alpha = 0.08f)),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth(miniProgress)
+                                    .height(2.5.dp)
+                                    .background(FluentTheme.colors.accent),
+                            )
+                        }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 10.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            // Artwork slot left blank so the single flying artwork layer owns it strictly
+                            Spacer(Modifier.size(42.dp))
+                            Spacer(Modifier.width(10.dp))
+                            Spacer(Modifier.weight(1f))
+                            FluentIcon(
+                                imageVector = FluentIcons.Queue,
+                                contentDescription = null,
+                                tint = miniSubtitleColor,
+                                modifier = Modifier
+                                    .padding(horizontal = 8.dp)
+                                    .size(17.dp),
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .clip(RoundedCornerShape(FluentTheme.shapes.controlRadius))
+                                    .background(FluentTheme.colors.accent),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                FluentIcon(
+                                    imageVector = if (state.isPlaying) FluentIcons.Pause else FluentIcons.Play,
+                                    contentDescription = null,
+                                    tint = FluentTheme.colors.onAccent,
+                                    modifier = Modifier.size(17.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Shell Layer 2: Full-screen player backdrop fading in with easeInCubic(p / 0.99f)
+            if (sheetFrame.backgroundAlpha > 0.005f) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .requiredSize(containerW, containerH)
+                        .graphicsLayer { alpha = sheetFrame.backgroundAlpha },
+                ) {
+                    FluentBlurSourceBox(
+                        hazeState = playerHazeState,
+                        onBlurTargetChanged = { playerBlurTarget = it },
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(darkBase),
+                    ) {
+                        PlayerBackdropRenderer(
+                            config = state.playerBackgroundConfig,
+                            artworkBitmap = artwork,
+                            seedColor = seed,
+                            darkBase = darkBase,
+                            accentGlow = accentGlow,
+                            isPlaying = state.isPlaying,
+                            isWide = windowInfo.isWide,
+                            isAppleImmersive = isAppleImmersive,
+                            whitePalette = whitePalette,
+                            lightweightMode = state.lightweightMode,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
+                }
             }
 
             // TouchSink as first interactive child: consumes any unhandled taps/drags so they
@@ -528,10 +744,19 @@ fun NowPlayingDrawer(
                     },
             )
 
-            // Main content area spans edge-to-edge under the status bar (horizontal cutout only so top NEVER shows a grey band).
+            // Shell Layer 3: Full player UI rendered at full host size, width-scaled inside container
+            // with asymmetric fade-in `easeInCubic((p - 0.30f) / 0.60f)`
             Box(
                 modifier = Modifier
-                    .fillMaxSize()
+                    .align(Alignment.TopCenter)
+                    .requiredSize(containerW, containerH)
+                    .graphicsLayer {
+                        val s = sheetFrame.fullContentScale
+                        scaleX = s
+                        scaleY = s
+                        transformOrigin = TransformOrigin(0.5f, 0f)
+                        alpha = sheetFrame.fullContentAlpha
+                    }
                     .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal)),
             ) {
                 if (isSplit) {
@@ -832,10 +1057,12 @@ fun NowPlayingDrawer(
                             .pullDownToDismiss(onPullDrag, onPullRelease),
                     )
                 } else {
-                    // Classic Fluent Portrait layout with measured, IDENTICAL bottom controls height across Cover & Lyrics!
-                    var topBarHeightPx by remember { mutableIntStateOf(with(density) { 64.dp.roundToPx() }) }
+                    // Classic Fluent Portrait layout with real WindowInsets initial metrics (eliminates frame-0 jump)
+                    val statusBarTopDp = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+                    val navBarBottomDp = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+                    var topBarHeightPx by remember { mutableIntStateOf(with(density) { (statusBarTopDp + 58.dp).roundToPx() }) }
                     var miniHeaderHeightPx by remember { mutableIntStateOf(with(density) { 62.dp.roundToPx() }) }
-                    var bottomControlsHeightPx by remember { mutableIntStateOf(with(density) { 166.dp.roundToPx() }) }
+                    var bottomControlsHeightPx by remember { mutableIntStateOf(with(density) { (navBarBottomDp + 166.dp).roundToPx() }) }
                     // Subtract empty upper touch padding inside the slider so lyrics reach right to the top of the progress bar control.
                     val progressBarTopInsetPx = with(density) { (if (isAppleImmersive) 8.dp else 9.dp).toPx() }
                     val effectiveTopObsPx = (topBarHeightPx + if (activeTab == 1) miniHeaderHeightPx else 0) * chromeAlpha
@@ -843,21 +1070,24 @@ fun NowPlayingDrawer(
                     val bottomReserveDp = with(density) { bottomControlsHeightPx.toDp() }
                     val topReserveDp = with(density) { topBarHeightPx.toDp() }
 
-                    // Continuous shared-element Classic Portrait layout: Cover & Track Metadata
+                    // MeiloX Apple Music shared-element Classic Portrait layout: Cover & Track Metadata
                     // morph seamlessly between centered Album View and top Lyrics Header Card!
                     val tabMorph by animateFloatAsState(
                         targetValue = if (activeTab == 1) 1f else 0f,
-                        animationSpec = motionProfile.spatialSpring(visibilityThreshold = 0.001f),
+                        animationSpec = meiloXLyricMorphSpring(
+                            preset = curvePreset,
+                            visibilityThreshold = MeiloXMotionConstants.LyricMorphVisibilityThreshold,
+                        ),
                         label = "classicTabMorph",
                     )
                     val tabMorphClamped = tabMorph.coerceIn(0f, 1f)
                     val artScale by animateFloatAsState(
                         targetValue = if (state.isPlaying) 1f else 0.88f,
-                        animationSpec = motionProfile.bounceSpring(visibilityThreshold = 0.002f),
+                        animationSpec = meiloXCoverPlaybackSpec(isPlaying = state.isPlaying, preset = curvePreset),
                         label = "classicSharedArtScale",
                     )
 
-                                    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
                         val fullW = maxWidth
                         val fullH = maxHeight
                         val fullWPx = with(density) { fullW.toPx() }
@@ -886,17 +1116,26 @@ fun NowPlayingDrawer(
                             cornerDp = 6f,
                         )
                         val currentCoverRect = lerpMorphRect(albumRect, lyricsRect, tabMorph)
-                        val metaLeftPx = with(density) { (24f + (78f - 24f) * tabMorph).dp.toPx() }
+                        val scaleFactor = 1f - (1f - artScale) * (1f - tabMorphClamped)
+                        val visualCoverRect = meiloXArtworkVisualFrame(currentCoverRect, scaleFactor)
+                        val albumInfoOrigin = Offset(
+                            x = with(density) { 24.dp.toPx() },
+                            y = with(density) { albumMetaTopDp.toPx() },
+                        )
+                        val lyricsInfoOrigin = Offset(
+                            x = with(density) { 78.dp.toPx() },
+                            y = with(density) { (topReserveDp + 10.dp).toPx() },
+                        )
+                        val infoOffset = meiloXSharedInfoOffset(albumInfoOrigin, lyricsInfoOrigin, tabMorph)
+                        val metaLeftPx = infoOffset.x
                         val metaRightPx = with(density) { (24f + (26f - 24f) * tabMorphClamped).dp.toPx() }
-                        val metaTopPx = with(density) {
-                            (albumMetaTopDp.value + ((topReserveDp + 10.dp).value - albumMetaTopDp.value) * tabMorph).dp.toPx()
-                        }
+                        val metaTopPx = infoOffset.y
                         val metaWidthPx = (fullWPx - metaLeftPx - metaRightPx).coerceAtLeast(120f)
                         val metaHeightPx = with(density) { (58f - 14f * tabMorphClamped).dp.toPx() }
                         val titleSizeSpFloat = 22f + (15f - 22f) * tabMorphClamped
                         val artistSizeSpFloat = 14f + (12f - 14f) * tabMorphClamped
-                        LaunchedEffect(currentCoverRect, metaLeftPx, metaTopPx, metaWidthPx, metaHeightPx, titleSizeSpFloat, artistSizeSpFloat) {
-                            updateCoverMorphDirect(currentCoverRect)
+                        LaunchedEffect(visualCoverRect, metaLeftPx, metaTopPx, metaWidthPx, metaHeightPx, titleSizeSpFloat, artistSizeSpFloat) {
+                            updateCoverMorphDirect(visualCoverRect)
                             updateTitleMorphDirect(
                                 MorphRect(metaLeftPx, metaTopPx, metaWidthPx, metaHeightPx, 0f),
                                 titleSizeSpFloat,
@@ -906,7 +1145,8 @@ fun NowPlayingDrawer(
 
                         // Layer A: Lyrics surface glides up smoothly and strictly honors measured control bounds
                         if (tabMorphClamped > 0.01f) {
-                            val lyricAlpha = ((tabMorphClamped - 0.08f) / 0.92f).coerceIn(0f, 1f)
+                            val lyricAlpha = meiloXLyricsAlpha(tabMorphClamped)
+                            val lyricShiftY = meiloXLyricsTranslationY(tabMorph, with(density) { 28.dp.toPx() })
                             LyricsSurface(
                                 viewModel = viewModel,
                                 hasLyrics = state.preparedLyric != null,
@@ -946,7 +1186,7 @@ fun NowPlayingDrawer(
                                     .fillMaxSize()
                                     .graphicsLayer {
                                         alpha = lyricAlpha
-                                        translationY = with(density) { 28.dp.toPx() } * (1f - tabMorph)
+                                        translationY = lyricShiftY
                                     },
                             )
                         } else {
@@ -1230,15 +1470,16 @@ fun NowPlayingDrawer(
         }
 
         // Continuous pixel-exact shared-element Cover + Title flying between MiniPlayer & NowPlaying
-        if (hideMorphArtwork && miniArtworkRect != null) {
+        val flyingArtworkRect = activeSourceArtwork
+        if (hideMorphArtwork && flyingArtworkRect != null) {
             val fallbackSizePx = with(density) { minOf(containerW * 0.68f, containerH * 0.34f).toPx() }
-            val fallbackLeft = (with(density) { containerW.toPx() } - fallbackSizePx) * 0.5f
+            val fallbackLeft = (containerWPx - fallbackSizePx) * 0.5f
             val fallbackTop = with(density) { 128.dp.toPx() }
             val startCover = normalizeRootRectToLocal(
-                left = miniArtworkRect.left,
-                top = miniArtworkRect.top,
-                right = miniArtworkRect.right,
-                bottom = miniArtworkRect.bottom,
+                left = flyingArtworkRect.left,
+                top = flyingArtworkRect.top,
+                right = flyingArtworkRect.right,
+                bottom = flyingArtworkRect.bottom,
                 containerOriginX = drawerOriginInRoot.x,
                 containerOriginY = drawerOriginInRoot.y,
                 cornerDp = 6f,
@@ -1279,12 +1520,13 @@ fun NowPlayingDrawer(
 
             // Flying Title + Artist synced directly with Cover expansion
             val targetTitle = activeTitleLocalMorph
-            if (miniTitleRect != null && targetTitle != null && currentTrack != null) {
+            val flyingTitleRect = activeSourceTitle
+            if (flyingTitleRect != null && targetTitle != null && currentTrack != null) {
                 val startTitle = normalizeRootRectToLocal(
-                    left = miniTitleRect.left,
-                    top = miniTitleRect.top,
-                    right = miniTitleRect.right,
-                    bottom = miniTitleRect.bottom,
+                    left = flyingTitleRect.left,
+                    top = flyingTitleRect.top,
+                    right = flyingTitleRect.right,
+                    bottom = flyingTitleRect.bottom,
                     containerOriginX = drawerOriginInRoot.x,
                     containerOriginY = drawerOriginInRoot.y,
                     cornerDp = 0f,
@@ -1588,10 +1830,11 @@ private fun LyricsDockControls(
                     size = 38.dp,
                     iconSize = 19.dp,
                 )
-                FluentSubtleIconButton(
+                MeiloXSkipIconButton(
                     onClick = { viewModel.skipPrevious() },
                     imageVector = FluentIcons.SkipPrevious,
                     contentDescription = "上一首",
+                    direction = -1,
                     tint = Color.White,
                     size = 42.dp,
                     iconSize = 22.dp,
@@ -1610,10 +1853,11 @@ private fun LyricsDockControls(
                         iconSize = 22.dp,
                     )
                 }
-                FluentSubtleIconButton(
+                MeiloXSkipIconButton(
                     onClick = { viewModel.skipNext() },
                     imageVector = FluentIcons.SkipNext,
                     contentDescription = "下一首",
+                    direction = 1,
                     tint = Color.White,
                     size = 42.dp,
                     iconSize = 22.dp,
@@ -1752,20 +1996,15 @@ private fun AppleImmersiveWhiteControls(
                 glassStyle = glassStyle,
                 onClick = { viewModel.cycleRepeatMode() },
             )
-            Box(
-                modifier = Modifier
-                    .size(skipBtnSize)
-                    .clip(CircleShape)
-                    .clickable { viewModel.skipPrevious() },
-                contentAlignment = Alignment.Center,
-            ) {
-                FluentIcon(
-                    imageVector = FluentIcons.SkipPrevious,
-                    contentDescription = "上一首",
-                    tint = Color.White.copy(alpha = palette.primaryAlpha),
-                    modifier = Modifier.size(if (compact) 28.dp else 32.dp),
-                )
-            }
+            MeiloXSkipIconButton(
+                onClick = { viewModel.skipPrevious() },
+                imageVector = FluentIcons.SkipPrevious,
+                contentDescription = "上一首",
+                direction = -1,
+                tint = Color.White.copy(alpha = palette.primaryAlpha),
+                size = skipBtnSize,
+                iconSize = if (compact) 28.dp else 32.dp,
+            )
             // Luminous transparent Play / Pause button (no background fill, no border)
             val applePlayInteraction = remember { MutableInteractionSource() }
             Box(
@@ -1787,20 +2026,15 @@ private fun AppleImmersiveWhiteControls(
                     iconSize = if (compact) 30.dp else 36.dp,
                 )
             }
-            Box(
-                modifier = Modifier
-                    .size(skipBtnSize)
-                    .clip(CircleShape)
-                    .clickable { viewModel.skipNext() },
-                contentAlignment = Alignment.Center,
-            ) {
-                FluentIcon(
-                    imageVector = FluentIcons.SkipNext,
-                    contentDescription = "下一首",
-                    tint = Color.White.copy(alpha = palette.primaryAlpha),
-                    modifier = Modifier.size(if (compact) 28.dp else 32.dp),
-                )
-            }
+            MeiloXSkipIconButton(
+                onClick = { viewModel.skipNext() },
+                imageVector = FluentIcons.SkipNext,
+                contentDescription = "下一首",
+                direction = 1,
+                tint = Color.White.copy(alpha = palette.primaryAlpha),
+                size = skipBtnSize,
+                iconSize = if (compact) 28.dp else 32.dp,
+            )
             Box(
                 modifier = Modifier
                     .height(if (compact) 34.dp else 38.dp)
@@ -2518,14 +2752,29 @@ internal fun TitleRightActionButtons(
     val isFav = currentNcmId != null && currentNcmId in state.activeFavoriteSongIds
     val btnSize = if (compact) 34.dp else 38.dp
     val iconSize = if (compact) 18.dp else 20.dp
-    val motionProfile = LocalMotionCurvePreset.current.profile()
+    val haptic = LocalHapticFeedback.current
     val heartBounce = remember { Animatable(1f) }
     var lastFavState by remember(currentNcmId) { mutableStateOf(isFav) }
     LaunchedEffect(isFav, currentNcmId) {
-        if (isFav && !lastFavState) {
-            heartBounce.snapTo(1f)
-            heartBounce.animateTo(1.24f, spring(dampingRatio = 0.45f, stiffness = 700f))
-            heartBounce.animateTo(1f, motionProfile.bounceSpring(visibilityThreshold = 0.005f))
+        if (isFav != lastFavState) {
+            if (isFav) {
+                haptic.performHapticFeedback(HapticFeedbackType.ToggleOn)
+                heartBounce.snapTo(1f)
+                heartBounce.animateTo(
+                    targetValue = MeiloXMotionConstants.FavoritePeakScale,
+                    animationSpec = tween(durationMillis = MeiloXMotionConstants.FavoriteGrowMs),
+                )
+                heartBounce.animateTo(
+                    targetValue = 1f,
+                    animationSpec = spring(
+                        dampingRatio = MeiloXMotionConstants.FavoriteSettleDamping,
+                        stiffness = MeiloXMotionConstants.FavoriteSettleStiffness,
+                        visibilityThreshold = 0.005f,
+                    ),
+                )
+            } else {
+                haptic.performHapticFeedback(HapticFeedbackType.ToggleOff)
+            }
         }
         lastFavState = isFav
     }
@@ -2642,14 +2891,16 @@ private fun TransportAndQuickActions(
                 size = if (compact) 36.dp else 44.dp,
                 iconSize = if (compact) 18.dp else 20.dp,
             )
-            FluentSubtleIconButton(
+            MeiloXSkipIconButton(
                 onClick = { viewModel.skipPrevious() },
                 imageVector = FluentIcons.SkipPrevious,
                 contentDescription = "上一首",
+                direction = -1,
                 tint = Color.White,
                 containerColor = Color.White.copy(alpha = 0.10f),
                 size = if (compact) 40.dp else 48.dp,
                 iconSize = if (compact) 20.dp else 24.dp,
+                shape = RoundedCornerShape(FluentTheme.shapes.controlRadius),
             )
             FluentAccentButton(
                 onClick = { viewModel.togglePlayPause() },
@@ -2665,14 +2916,16 @@ private fun TransportAndQuickActions(
                     iconSize = if (compact) 22.dp else 28.dp,
                 )
             }
-            FluentSubtleIconButton(
+            MeiloXSkipIconButton(
                 onClick = { viewModel.skipNext() },
                 imageVector = FluentIcons.SkipNext,
                 contentDescription = "下一首",
+                direction = 1,
                 tint = Color.White,
                 containerColor = Color.White.copy(alpha = 0.10f),
                 size = if (compact) 40.dp else 48.dp,
                 iconSize = if (compact) 20.dp else 24.dp,
+                shape = RoundedCornerShape(FluentTheme.shapes.controlRadius),
             )
             FluentStandardButton(
                 onClick = {

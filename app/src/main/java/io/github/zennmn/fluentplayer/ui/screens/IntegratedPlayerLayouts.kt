@@ -35,6 +35,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
@@ -53,6 +54,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -86,11 +88,19 @@ import io.github.zennmn.fluentplayer.ui.components.FluentText
 import io.github.zennmn.fluentplayer.ui.components.ImmersiveWhitePalette
 import io.github.zennmn.fluentplayer.ui.components.LocalMotionCurvePreset
 import io.github.zennmn.fluentplayer.ui.components.LyricsSurface
+import io.github.zennmn.fluentplayer.ui.components.MeiloXMotionConstants
+import io.github.zennmn.fluentplayer.ui.components.MeiloXSkipIconButton
 import io.github.zennmn.fluentplayer.ui.components.MorphRect
 import io.github.zennmn.fluentplayer.ui.components.PlayerLayoutStyle
 import io.github.zennmn.fluentplayer.ui.components.fluentCrossfadeTransition
 import io.github.zennmn.fluentplayer.ui.components.fluentPressSpringScale
 import io.github.zennmn.fluentplayer.ui.components.lerpMorphRect
+import io.github.zennmn.fluentplayer.ui.components.meiloXArtworkVisualFrame
+import io.github.zennmn.fluentplayer.ui.components.meiloXCoverPlaybackSpec
+import io.github.zennmn.fluentplayer.ui.components.meiloXLyricMorphSpring
+import io.github.zennmn.fluentplayer.ui.components.meiloXLyricsAlpha
+import io.github.zennmn.fluentplayer.ui.components.meiloXLyricsTranslationY
+import io.github.zennmn.fluentplayer.ui.components.meiloXSharedInfoOffset
 import io.github.zennmn.fluentplayer.ui.components.profile
 import io.github.zennmn.fluentplayer.ui.components.rememberAnimatedSliderFraction
 import io.github.zennmn.fluentplayer.ui.theme.FluentIcons
@@ -157,10 +167,11 @@ fun IntegratedPortraitPlayerBody(
         )
     }
 
-    var topBarHeightPx by remember { mutableIntStateOf(with(density) { 48.dp.roundToPx() }) }
-    var bottomDockHeightPx by remember { mutableIntStateOf(with(density) { 184.dp.roundToPx() }) }
-    var songInfoHeightPx by remember { mutableIntStateOf(with(density) { 64.dp.roundToPx() }) }
     val statusBarTopDp = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    val navBarBottomDp = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    var topBarHeightPx by remember { mutableIntStateOf(with(density) { (statusBarTopDp + 50.dp).roundToPx() }) }
+    var bottomDockHeightPx by remember { mutableIntStateOf(with(density) { (navBarBottomDp + 184.dp).roundToPx() }) }
+    var songInfoHeightPx by remember { mutableIntStateOf(with(density) { 64.dp.roundToPx() }) }
     val topShadowFeatherDp = 24.dp
     val bottomShadowFeatherDp = 28.dp
     val topBarHeightDp = with(density) { topBarHeightPx.toDp() }
@@ -184,13 +195,16 @@ fun IntegratedPortraitPlayerBody(
         val fullHPx = with(density) { fullH.toPx() }
         val styleMorph by animateFloatAsState(
             targetValue = if (layoutStyle == PlayerLayoutStyle.LYRICS_INTEGRATED) 1f else 0f,
-            animationSpec = motionProfile.spatialSpring(visibilityThreshold = 0.001f),
+            animationSpec = meiloXLyricMorphSpring(
+                preset = curvePreset,
+                visibilityThreshold = MeiloXMotionConstants.LyricMorphVisibilityThreshold,
+            ),
             label = "integratedStyleMorph",
         )
         val styleMorphClamped = styleMorph.coerceIn(0f, 1f)
         val artScale by animateFloatAsState(
             targetValue = if (state.isPlaying) 1f else 0.88f,
-            animationSpec = motionProfile.bounceSpring(visibilityThreshold = 0.002f),
+            animationSpec = meiloXCoverPlaybackSpec(isPlaying = state.isPlaying, preset = curvePreset),
             label = "minimalCoverScale",
         )
 
@@ -218,17 +232,28 @@ fun IntegratedPortraitPlayerBody(
             cornerDp = 8f,
         )
         val currentRect = lerpMorphRect(minimalRect, integratedRect, styleMorph)
-        val startPadDp = 24f + (80f - 24f) * styleMorphClamped
+        val visualScaleFactor = 1f - (1f - artScale) * (1f - styleMorphClamped)
+        val visualCoverRect = meiloXArtworkVisualFrame(currentRect, visualScaleFactor)
+        val albumInfoOrigin = Offset(
+            x = with(density) { 24.dp.toPx() },
+            y = metaTopPx + with(density) { 10.dp.toPx() },
+        )
+        val lyricsInfoOrigin = Offset(
+            x = with(density) { 80.dp.toPx() },
+            y = metaTopPx + with(density) { 10.dp.toPx() },
+        )
+        val infoOffset = meiloXSharedInfoOffset(albumInfoOrigin, lyricsInfoOrigin, styleMorph)
+        val startPadDp = with(density) { infoOffset.x.toDp().value }.coerceAtLeast(0f)
         val endPadDp = 24f + (22f - 24f) * styleMorphClamped
         val titleSizeSpFloat = 22f + (16f - 22f) * styleMorphClamped
         val artistSizeSpFloat = 14f + (12f - 14f) * styleMorphClamped
-        LaunchedEffect(currentRect, fullWPx, metaTopPx, startPadDp, endPadDp, titleSizeSpFloat, artistSizeSpFloat) {
-            onCoverMorphChanged?.invoke(currentRect)
-            val mLeft = with(density) { startPadDp.dp.toPx() }
+        LaunchedEffect(visualCoverRect, fullWPx, infoOffset, endPadDp, titleSizeSpFloat, artistSizeSpFloat) {
+            onCoverMorphChanged?.invoke(visualCoverRect)
+            val mLeft = infoOffset.x
             val mRight = with(density) { (endPadDp + 44f).dp.toPx() }
             val mWidth = (fullWPx - mLeft - mRight).coerceAtLeast(100f)
             onTitleMorphChanged?.invoke(
-                MorphRect(mLeft, metaTopPx + with(density) { 10.dp.toPx() }, mWidth, with(density) { 46.dp.toPx() }, 0f),
+                MorphRect(mLeft, infoOffset.y, mWidth, with(density) { 46.dp.toPx() }, 0f),
                 titleSizeSpFloat,
                 artistSizeSpFloat,
             )
@@ -238,7 +263,8 @@ fun IntegratedPortraitPlayerBody(
         if (styleMorphClamped > 0.01f) {
             val effectiveTopObsPx = topBarHeightPx * chromeAlpha
             val effectiveBotObsPx = (bottomDockHeightPx + songInfoHeightPx).toFloat() * chromeAlpha
-            val lyricAlpha = ((styleMorphClamped - 0.08f) / 0.92f).coerceIn(0f, 1f)
+            val lyricAlpha = meiloXLyricsAlpha(styleMorphClamped)
+            val lyricShiftY = meiloXLyricsTranslationY(styleMorph, with(density) { 28.dp.toPx() })
             LyricsSurface(
                 viewModel = viewModel,
                 hasLyrics = state.preparedLyric != null,
@@ -276,7 +302,7 @@ fun IntegratedPortraitPlayerBody(
                     .padding(horizontal = 6.dp)
                     .graphicsLayer {
                         alpha = lyricAlpha
-                        translationY = with(density) { 28.dp.toPx() } * (1f - styleMorph)
+                        translationY = lyricShiftY
                     },
             )
         }
@@ -594,10 +620,11 @@ fun IntegratedPortraitPlayerBody(
                     size = 44.dp,
                     iconSize = 22.dp,
                 )
-                FluentSubtleIconButton(
+                MeiloXSkipIconButton(
                     onClick = { viewModel.skipPrevious() },
                     imageVector = FluentIcons.SkipPrevious,
                     contentDescription = "上一首",
+                    direction = -1,
                     tint = Color.White.copy(alpha = whitePalette.primaryAlpha),
                     containerColor = Color.Transparent,
                     size = 48.dp,
@@ -623,10 +650,11 @@ fun IntegratedPortraitPlayerBody(
                         iconSize = 36.dp,
                     )
                 }
-                FluentSubtleIconButton(
+                MeiloXSkipIconButton(
                     onClick = { viewModel.skipNext() },
                     imageVector = FluentIcons.SkipNext,
                     contentDescription = "下一首",
+                    direction = 1,
                     tint = Color.White.copy(alpha = whitePalette.primaryAlpha),
                     containerColor = Color.Transparent,
                     size = 48.dp,

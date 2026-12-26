@@ -370,7 +370,7 @@ private fun FluentPlayerApp(
             viewModel.recordNavigationPosition(selectedTab, ncmSubTab)
         }
     }
-    var activePlayerTab by rememberSaveable { mutableIntStateOf(1) } // 0 = 专辑, 1 = 歌词
+    var activePlayerTab by rememberSaveable { mutableIntStateOf(0) } // 0 = 专辑, 1 = 歌词
     var pureMode by rememberSaveable { mutableStateOf(false) }
     var paneExpandedPref by rememberSaveable { mutableStateOf<Boolean?>(null) }
     var showTagsSheet by remember { mutableStateOf(false) }
@@ -387,6 +387,8 @@ private fun FluentPlayerApp(
     var showQualitySheet by remember { mutableStateOf(false) }
     var miniArtworkRect by remember { mutableStateOf<Rect?>(null) }
     var miniTitleRect by remember { mutableStateOf<Rect?>(null) }
+    var miniContainerRect by remember { mutableStateOf<Rect?>(null) }
+    var miniContainerCornerDp by remember { mutableFloatStateOf(8f) }
     var miniDragOffsetPx by remember { mutableFloatStateOf(0f) }
     var isMiniDragging by remember { mutableStateOf(false) }
     var miniReleaseVelocityY by remember { mutableFloatStateOf(0f) }
@@ -572,9 +574,19 @@ private fun FluentPlayerApp(
                                         viewModel = viewModel,
                                         hazeState = mainHazeState,
                                         blurTarget = mainBlurTarget,
-                                        hideArtwork = playerExpandProgress in 0.005f..0.985f,
-                                        onArtworkBoundsChanged = { miniArtworkRect = it },
-                                        onTitleBoundsChanged = { miniTitleRect = it },
+                                        hideArtwork = playerExpandProgress > 0.005f,
+                                        onContainerBoundsChanged = { rect, corner ->
+                                            if (playerExpandProgress <= 0.001f) {
+                                                miniContainerRect = rect
+                                                miniContainerCornerDp = corner
+                                            }
+                                        },
+                                        onArtworkBoundsChanged = {
+                                            if (playerExpandProgress <= 0.001f) miniArtworkRect = it
+                                        },
+                                        onTitleBoundsChanged = {
+                                            if (playerExpandProgress <= 0.001f) miniTitleRect = it
+                                        },
                                         onExpand = { isPlayerExpanded = true },
                                         onOpenQueue = { showQueueSheet = true },
                                         onOpenOnlineLyrics = { showOnlineLyricsSheet = true },
@@ -666,9 +678,19 @@ private fun FluentPlayerApp(
                                             state = state,
                                             hazeState = mainHazeState,
                                             blurTarget = mainBlurTarget,
-                                            hideArtwork = playerExpandProgress in 0.005f..0.985f,
-                                            onArtworkBoundsChanged = { miniArtworkRect = it },
-                                            onTitleBoundsChanged = { miniTitleRect = it },
+                                            hideArtwork = playerExpandProgress > 0.005f,
+                                            onContainerBoundsChanged = { rect, corner ->
+                                                if (playerExpandProgress <= 0.001f) {
+                                                    miniContainerRect = rect
+                                                    miniContainerCornerDp = corner
+                                                }
+                                            },
+                                            onArtworkBoundsChanged = {
+                                                if (playerExpandProgress <= 0.001f) miniArtworkRect = it
+                                            },
+                                            onTitleBoundsChanged = {
+                                                if (playerExpandProgress <= 0.001f) miniTitleRect = it
+                                            },
                                             onExpand = { isPlayerExpanded = true },
                                             onTogglePlayPause = { viewModel.togglePlayPause() },
                                             onSkipNext = { viewModel.skipNext() },
@@ -769,19 +791,31 @@ private fun FluentPlayerApp(
                                     val density = LocalDensity.current
                                     val openThresholdPx = with(density) { 110.dp.toPx() }
                                     val openVelThresholdPx = with(density) { 750.dp.toPx() }
+                                    val miniHiddenByShell = playerExpandProgress > 0.005f || isMiniDragging
                                     FluentMiniPlayerBar(
                                         state = state,
                                         hazeState = mainHazeState,
                                         blurTarget = mainBlurTarget,
-                                        hideArtwork = playerExpandProgress in 0.005f..0.985f,
-                                        containerAlpha = (1f - (playerExpandProgress * 2.2f).coerceIn(0f, 1f)),
+                                        hideArtwork = miniHiddenByShell,
+                                        containerAlpha = if (miniHiddenByShell) 0f else 1f,
+                                        isShellActive = miniHiddenByShell,
                                         onExpand = { isPlayerExpanded = true },
                                         onTogglePlayPause = { viewModel.togglePlayPause() },
                                         onSkipNext = { viewModel.skipNext() },
                                         onSkipPrevious = { viewModel.skipPrevious() },
                                         onOpenQueue = { showQueueSheet = true },
-                                        onArtworkBoundsChanged = { miniArtworkRect = it },
-                                        onTitleBoundsChanged = { miniTitleRect = it },
+                                        onContainerBoundsChanged = { rect, corner ->
+                                            if (!miniHiddenByShell) {
+                                                miniContainerRect = rect
+                                                miniContainerCornerDp = corner
+                                            }
+                                        },
+                                        onArtworkBoundsChanged = {
+                                            if (!miniHiddenByShell) miniArtworkRect = it
+                                        },
+                                        onTitleBoundsChanged = {
+                                            if (!miniHiddenByShell) miniTitleRect = it
+                                        },
                                         onVerticalSwipeDrag = { dy ->
                                             isMiniDragging = true
                                             miniDragOffsetPx = (miniDragOffsetPx + dy).coerceAtMost(0f)
@@ -1079,6 +1113,10 @@ private fun FluentPlayerApp(
                         },
                         miniArtworkRect = miniArtworkRect,
                         miniTitleRect = miniTitleRect,
+                        miniContainerRect = miniContainerRect,
+                        miniContainerCornerDp = miniContainerCornerDp,
+                        miniSurfaceColor = FluentTheme.colors.cardFill,
+                        miniBorderColor = FluentTheme.colors.cardStroke,
                         miniTitleColor = FluentTheme.colors.textPrimary,
                         miniSubtitleColor = FluentTheme.colors.textSecondary,
                         externalDragOffsetPx = miniDragOffsetPx,
@@ -1531,6 +1569,7 @@ private fun FluentDesktopTransportBar(
     hazeState: HazeState?,
     blurTarget: BlurTarget? = null,
     hideArtwork: Boolean = false,
+    onContainerBoundsChanged: ((Rect, Float) -> Unit)? = null,
     onArtworkBoundsChanged: ((Rect) -> Unit)? = null,
     onTitleBoundsChanged: ((Rect) -> Unit)? = null,
     onExpand: () -> Unit,
@@ -1550,7 +1589,11 @@ private fun FluentDesktopTransportBar(
         showTopHighlight = true,
         showBottomDivider = false,
         ambientColor = state.artworkSeedColor ?: colors.accent,
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .onGloballyPositioned { coords ->
+                if (!hideArtwork) onContainerBoundsChanged?.invoke(coords.boundsInRoot(), 0f)
+            },
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             FluentDivider(color = colors.divider)
@@ -1792,6 +1835,7 @@ private fun FluentCompactLandscapeBar(
     hazeState: HazeState?,
     blurTarget: BlurTarget? = null,
     hideArtwork: Boolean = false,
+    onContainerBoundsChanged: ((Rect, Float) -> Unit)? = null,
     onArtworkBoundsChanged: ((Rect) -> Unit)? = null,
     onTitleBoundsChanged: ((Rect) -> Unit)? = null,
     onExpand: () -> Unit,
@@ -1814,7 +1858,11 @@ private fun FluentCompactLandscapeBar(
         blurRadius = 24.dp,
         showTopHighlight = true,
         ambientColor = state.artworkSeedColor ?: colors.accent,
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .onGloballyPositioned { coords ->
+                if (!hideArtwork) onContainerBoundsChanged?.invoke(coords.boundsInRoot(), 0f)
+            },
     ) {
         Column(
             modifier = Modifier
@@ -1979,11 +2027,13 @@ private fun FluentMiniPlayerBar(
     blurTarget: BlurTarget? = null,
     hideArtwork: Boolean = false,
     containerAlpha: Float = 1f,
+    isShellActive: Boolean = false,
     onExpand: () -> Unit,
     onTogglePlayPause: () -> Unit,
     onSkipNext: () -> Unit,
     onSkipPrevious: () -> Unit,
     onOpenQueue: () -> Unit,
+    onContainerBoundsChanged: ((Rect, Float) -> Unit)? = null,
     onArtworkBoundsChanged: ((Rect) -> Unit)? = null,
     onTitleBoundsChanged: ((Rect) -> Unit)? = null,
     onVerticalSwipeDrag: ((Float) -> Unit)? = null,
@@ -1995,7 +2045,8 @@ private fun FluentMiniPlayerBar(
     val scope = rememberCoroutineScope()
     val motionProfile = LocalMotionCurvePreset.current.profile()
     val track = state.queue.currentTrack ?: return
-    val shape = RoundedCornerShape(FluentTheme.shapes.cardRadius)
+    val cornerDp = FluentTheme.shapes.cardRadius
+    val shape = RoundedCornerShape(cornerDp)
     val progress = if (state.durationMs > 0L) {
         (state.positionMs.toFloat() / state.durationMs.toFloat()).coerceIn(0f, 1f)
     } else 0f
@@ -2004,14 +2055,9 @@ private fun FluentMiniPlayerBar(
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
     val pressScale by animateFloatAsState(
-        targetValue = if (isPressed) 0.98f else 1f,
+        targetValue = if (isPressed) 0.985f else 1f,
         animationSpec = motionProfile.bounceSpring(visibilityThreshold = 0.002f),
         label = "miniPlayerPressScale",
-    )
-    val pressDimAlpha by animateFloatAsState(
-        targetValue = if (isPressed) 0.14f else 0f,
-        animationSpec = tween(durationMillis = if (isPressed) 90 else 220),
-        label = "miniPlayerPressDim",
     )
 
     FluentAcrylicSurface(
@@ -2026,6 +2072,11 @@ private fun FluentMiniPlayerBar(
         showTopHighlight = true,
         modifier = modifier
             .fillMaxWidth()
+            .onGloballyPositioned { coords ->
+                if (!isShellActive && !isPressed && containerAlpha > 0.99f) {
+                    onContainerBoundsChanged?.invoke(coords.boundsInRoot(), cornerDp.value)
+                }
+            }
             .graphicsLayer {
                 alpha = containerAlpha.coerceIn(0f, 1f)
                 scaleX = pressScale
@@ -2121,7 +2172,7 @@ private fun FluentMiniPlayerBar(
                     modifier = Modifier
                         .size(42.dp)
                         .onGloballyPositioned { coords ->
-                            if (!hideArtwork && !isPressed && containerAlpha > 0.99f) {
+                            if (!isShellActive && !hideArtwork && !isPressed && containerAlpha > 0.99f) {
                                 onArtworkBoundsChanged?.invoke(coords.boundsInRoot())
                             }
                         }
@@ -2153,7 +2204,7 @@ private fun FluentMiniPlayerBar(
                     modifier = Modifier
                         .weight(1f)
                         .onGloballyPositioned { coords ->
-                            if (!hideArtwork && !isPressed && containerAlpha > 0.99f) {
+                            if (!isShellActive && !hideArtwork && !isPressed && containerAlpha > 0.99f) {
                                 onTitleBoundsChanged?.invoke(coords.boundsInRoot())
                             }
                         }
@@ -2205,16 +2256,6 @@ private fun FluentMiniPlayerBar(
                     )
                 }
             }
-        }
-        if (pressDimAlpha > 0.005f) {
-            Box(
-                modifier = Modifier
-                    .matchParentSize()
-                    .background(
-                        color = (if (colors.isDark) Color.White else Color.Black).copy(alpha = pressDimAlpha),
-                        shape = shape,
-                    ),
-            )
         }
         }
     }

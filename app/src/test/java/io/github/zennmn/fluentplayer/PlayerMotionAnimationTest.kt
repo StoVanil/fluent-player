@@ -2,6 +2,8 @@ package io.github.zennmn.fluentplayer
 
 import androidx.compose.animation.core.SpringSpec
 import androidx.compose.animation.core.TweenSpec
+import androidx.compose.ui.geometry.Offset
+import io.github.zennmn.fluentplayer.ui.components.MeiloXMotionConstants
 import io.github.zennmn.fluentplayer.ui.components.MorphRect
 import io.github.zennmn.fluentplayer.ui.components.MotionCurvePreset
 import io.github.zennmn.fluentplayer.ui.components.computeHeroTitleHandoff
@@ -9,6 +11,20 @@ import io.github.zennmn.fluentplayer.ui.components.computeXProfileHeaderMetrics
 import io.github.zennmn.fluentplayer.ui.components.fluentDrillTransition
 import io.github.zennmn.fluentplayer.ui.components.fluentTabSlideTransition
 import io.github.zennmn.fluentplayer.ui.components.lerpMorphRect
+import io.github.zennmn.fluentplayer.ui.components.meiloXArtworkVisualFrame
+import io.github.zennmn.fluentplayer.ui.components.meiloXBackgroundAlpha
+import io.github.zennmn.fluentplayer.ui.components.meiloXClosingDragFrame
+import io.github.zennmn.fluentplayer.ui.components.meiloXContainerRect
+import io.github.zennmn.fluentplayer.ui.components.meiloXCoverPlaybackSpec
+import io.github.zennmn.fluentplayer.ui.components.meiloXFullContentAlpha
+import io.github.zennmn.fluentplayer.ui.components.meiloXLyricMorphSpring
+import io.github.zennmn.fluentplayer.ui.components.meiloXLyricsAlpha
+import io.github.zennmn.fluentplayer.ui.components.meiloXLyricsTranslationY
+import io.github.zennmn.fluentplayer.ui.components.meiloXMiniContentAlpha
+import io.github.zennmn.fluentplayer.ui.components.meiloXReleaseFrame
+import io.github.zennmn.fluentplayer.ui.components.meiloXSharedInfoOffset
+import io.github.zennmn.fluentplayer.ui.components.meiloXSheetFrame
+import io.github.zennmn.fluentplayer.ui.components.meiloXSheetSpring
 import io.github.zennmn.fluentplayer.ui.components.normalizeRootRectToLocal
 import io.github.zennmn.fluentplayer.ui.components.profile
 import org.junit.Assert.assertEquals
@@ -197,5 +213,98 @@ class PlayerMotionAnimationTest {
         assertEquals(84f, local.width, 1e-4f)
         assertEquals(84f, local.height, 1e-4f)
         assertEquals(6f, local.cornerDp, 1e-4f)
+    }
+
+    @Test
+    fun meiloXApplePresetAndHybridSpringsMatchSpec() {
+        val meiloX = MotionCurvePreset.MEILOX_APPLE.profile()
+        assertEquals("meilox_apple", MotionCurvePreset.MEILOX_APPLE.id)
+        assertTrue(meiloX.spatialSpring<Float>() is SpringSpec<Float>)
+        assertTrue(meiloX.bounceSpring<Float>() is SpringSpec<Float>)
+        assertTrue(meiloX.detentSpring<Float>() is SpringSpec<Float>)
+        assertEquals(1.2f, (meiloX.spatialSpring<Float>() as SpringSpec<Float>).dampingRatio, 1e-4f)
+        assertEquals(1.0f, (meiloX.detentSpring<Float>() as SpringSpec<Float>).dampingRatio, 1e-4f)
+
+        // Hybrid container & lyric morph springs
+        val fluentSheet = meiloXSheetSpring<Float>(MotionCurvePreset.FLUENT_2) as SpringSpec<Float>
+        val meiloXSheet = meiloXSheetSpring<Float>(MotionCurvePreset.MEILOX_APPLE) as SpringSpec<Float>
+        val briskSheet = meiloXSheetSpring<Float>(MotionCurvePreset.CURVE_DEMO_SPRING) as SpringSpec<Float>
+        assertEquals(1.0f, fluentSheet.dampingRatio, 1e-4f)
+        assertEquals(1.0f, meiloXSheet.dampingRatio, 1e-4f)
+        assertEquals(0.78f, briskSheet.dampingRatio, 1e-4f)
+        assertEquals(MeiloXMotionConstants.PlayerSheetStiffness, briskSheet.stiffness, 1e-4f)
+
+        val fluentLyric = meiloXLyricMorphSpring<Float>(MotionCurvePreset.FLUENT_2) as SpringSpec<Float>
+        val briskLyric = meiloXLyricMorphSpring<Float>(MotionCurvePreset.CURVE_DEMO_SPRING) as SpringSpec<Float>
+        assertEquals(1.2f, fluentLyric.dampingRatio, 1e-4f)
+        assertEquals(800f, fluentLyric.stiffness, 1e-4f)
+        assertEquals(0.70f, briskLyric.dampingRatio, 1e-4f)
+        assertEquals(420f, briskLyric.stiffness, 1e-4f)
+
+        assertTrue(meiloXCoverPlaybackSpec(isPlaying = true, preset = MotionCurvePreset.MEILOX_APPLE) is SpringSpec<Float>)
+        assertTrue(meiloXCoverPlaybackSpec(isPlaying = false, preset = MotionCurvePreset.MEILOX_APPLE) is TweenSpec<Float>)
+        assertNotNull(fluentTabSlideTransition(forward = true, preset = MotionCurvePreset.MEILOX_APPLE))
+        assertNotNull(fluentDrillTransition(drillingIn = true, preset = MotionCurvePreset.MEILOX_APPLE))
+    }
+
+    @Test
+    fun meiloXContainerTransformAndAsymmetricAlphasAreAccurate() {
+        val mini = MorphRect(left = 24f, top = 1800f, width = 952f, height = 128f, cornerDp = 8f)
+        val host = MorphRect(left = 0f, top = 0f, width = 1000f, height = 2000f, cornerDp = 0f)
+
+        val rectMid = meiloXContainerRect(mini, host, 0.5f)
+        assertEquals(12f, rectMid.left, 1e-4f)
+        assertEquals(900f, rectMid.top, 1e-4f)
+        assertEquals(976f, rectMid.width, 1e-4f)
+        assertEquals(1064f, rectMid.height, 1e-4f)
+        assertEquals(4f, rectMid.cornerDp, 1e-4f)
+
+        // Asymmetric fade curves match MeiloX thresholds
+        assertEquals(0f, meiloXBackgroundAlpha(0f), 1e-4f)
+        assertEquals(1f, meiloXBackgroundAlpha(0.99f), 1e-4f)
+        assertEquals(1f, meiloXMiniContentAlpha(0f), 1e-4f)
+        assertEquals(0f, meiloXMiniContentAlpha(0.80f), 1e-4f)
+        assertEquals(0f, meiloXFullContentAlpha(0.30f), 1e-4f)
+        assertTrue(meiloXFullContentAlpha(0.60f) in 0.05f..0.3f)
+        assertEquals(1f, meiloXFullContentAlpha(0.90f), 1e-4f)
+
+        val frameMid = meiloXSheetFrame(mini, host, 0.5f)
+        assertEquals(0.976f, frameMid.fullContentScale, 1e-4f)
+
+        // Rigid pull-down drag keeps full host size and rounds top corners 0..24.dp
+        val drag = meiloXClosingDragFrame(host, dragOffsetY = 280f)
+        assertEquals(1000f, drag.container.width, 1e-4f)
+        assertEquals(2000f, drag.container.height, 1e-4f)
+        assertEquals(280f, drag.container.top, 1e-4f)
+        assertEquals(24f, drag.container.cornerDp, 1e-4f)
+        assertEquals(1f, drag.fullContentScale, 1e-4f)
+        assertEquals(1f, drag.backgroundAlpha, 1e-4f)
+
+        // Dual-channel release preserves independent topY while morph shrinks container
+        val release = meiloXReleaseFrame(mini, host, morph = 0.5f, topY = 420f, startCornerDp = 24f)
+        assertEquals(420f, release.container.top, 1e-4f)
+        assertEquals(976f, release.container.width, 1e-4f)
+        assertEquals(16f, release.container.cornerDp, 1e-4f)
+    }
+
+    @Test
+    fun meiloXArtworkVisualFrameAndSharedInfoOffsetFoldPausedScale() {
+        val rawAlbum = MorphRect(left = 100f, top = 200f, width = 400f, height = 400f, cornerDp = 12f)
+        val paused = meiloXArtworkVisualFrame(rawAlbum, playbackScale = 0.88f)
+        // Center stays pinned at (300, 400) while width/height shrink 12%
+        assertEquals(300f, paused.left + paused.width * 0.5f, 1e-3f)
+        assertEquals(400f, paused.top + paused.height * 0.5f, 1e-3f)
+        assertEquals(352f, paused.width, 1e-3f)
+        assertEquals(352f, paused.height, 1e-3f)
+        assertEquals(10.56f, paused.cornerDp, 1e-3f)
+
+        val infoMid = meiloXSharedInfoOffset(Offset(24f, 620f), Offset(78f, 110f), 0.5f)
+        assertEquals(51f, infoMid.x, 1e-4f)
+        assertEquals(365f, infoMid.y, 1e-4f)
+
+        assertEquals(0f, meiloXLyricsAlpha(0.08f), 1e-4f)
+        assertEquals(1f, meiloXLyricsAlpha(0.90f), 1e-4f)
+        assertEquals(14f, meiloXLyricsTranslationY(0.5f, 28f), 1e-4f)
+        assertEquals(0f, meiloXLyricsTranslationY(1f, 28f), 1e-4f)
     }
 }
